@@ -43,7 +43,12 @@ def render(compose_file, stub):
          "--env-file", "compose/versions.env", "--env-file", "compose/.env.example",
          "--env-file", "hosts/lab2/compose.env", "--env-file", str(stub),
          "-f", str(compose_file), "config", "--format", "json"],
-        cwd=ROOT, check=True, capture_output=True, text=True)
+        cwd=ROOT, capture_output=True, text=True)
+    if result.returncode:
+        # An annotation: unlike the job's log, the API serves it without a login.
+        reason = result.stderr.strip().replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+        print(f"::error::{compose_file.parent.name}: Compose cannot render it: {reason}", flush=True)
+        sys.exit(1)
     return json.loads(result.stdout)["services"]
 
 
