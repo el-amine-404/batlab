@@ -56,8 +56,11 @@ never merges alone: it can't start on the old major's data.
 Pull-request automerge left eligible PRs open for two weeks here (2026-09).
 
 Stopped containers are never started, so services the data disk guard or you
-stopped stay stopped. A tag that failed once is not retried until a newer one
-lands. The updater refuses to pull over local changes and says so in `#alerts`.
+stopped stay stopped. A tag that failed to start or to become healthy is not
+retried until a newer one lands. A download that fails (a registry's rate limit,
+an outage) is not a failed tag: it is tried 3 times, 2 minutes apart, then
+again each night, with one `#alerts` message after 3 nights in a row; the old
+version keeps running meanwhile. The updater refuses to pull over local changes and says so in `#alerts`.
 
 The PDF gateway is built as one unit (`update_pdf_gateway`): when its code, pins
 or the provider's files change, the updater runs its `install.sh` and

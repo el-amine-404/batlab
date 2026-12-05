@@ -12,6 +12,11 @@ readonly NO_HEALTHCHECK_GRACE="${UPDATER_NO_HEALTHCHECK_GRACE:-60}"
 readonly BRANCH="${UPDATER_BRANCH:-main}"
 readonly DRY_RUN="${UPDATER_DRY_RUN:-0}"
 readonly NOTIFY="${UPDATER_NOTIFY:-1}"
+# A download that fails is tried again this many times, this many seconds apart.
+readonly PULL_TRIES="${UPDATER_PULL_TRIES:-3}"
+readonly PULL_WAIT="${UPDATER_PULL_WAIT:-120}"
+# Nights in a row a download may fail before it is told.
+readonly PULL_ALERT_NIGHTS="${UPDATER_PULL_ALERT_NIGHTS:-3}"
 PULLED_FROM=""
 
 cd "$REPO_DIR"
@@ -320,10 +325,27 @@ report_stuck_updates() {
   done < <(python3 -I "$SCRIPT_DIR/stuck_updates.py")
 }
 
+# A registry's download can fail for a while (radarr's on 2026-11-16: a rate
+# limit) without anything being wrong with the version. Tried again here and,
+# failing that, every night: only a version that fails to start is given up on.
+pull_image() {
+  local compose_file="$1" service="$2" try
+  for ((try = 1; try <= PULL_TRIES; try++)); do
+    docker compose "${ENV_ARGS[@]}" -f "$compose_file" pull --quiet "$service" && return 0
+    ((try < PULL_TRIES)) && { echo "Download of $service failed (try $try of $PULL_TRIES); again in ${PULL_WAIT}s" >&2; sleep "$PULL_WAIT"; }
+  done
+  return 1
+}
+
+# Nights in a row the download of "$1" (service and image) failed, one line each.
+pull_failed_nights() {
+  grep -cxF "$1" "$STATE_DIR/pull-failed" 2>/dev/null || true
+}
+
 update_service() {
   local stack="$1" service="$2" container="$3" old_image="$4" new_image="$5" built="$6" key="$7"
   local compose_file="compose/$stack/docker-compose.yml" reason override old_id new_id
-  local fetch=(pull --quiet) start=(up -d --no-deps) previous="$old_image" keep="$old_image"
+  local start=(up -d --no-deps) previous="$old_image" keep="$old_image"
   # A locally built image is rebuilt from the new pins and code; there is
   # nothing to pull. Started with --no-build (pull_policy: build would build it
   # a second time) and recreated whatever Compose thinks: the image name is
@@ -347,8 +369,22 @@ update_service() {
   local fetched=0
   if [[ "$built" == "yes" ]]; then
     build_local "$compose_file" "$service" && fetched=1
+  elif pull_image "$compose_file" "$service"; then
+    fetched=1
+    sed -i "\\|^$service |d" "$STATE_DIR/pull-failed" 2>/dev/null || true
   else
-    docker compose "${ENV_ARGS[@]}" -f "$compose_file" "${fetch[@]}" "$service" && fetched=1
+    # Nothing was recreated: the old version still runs. Tomorrow's run tries
+    # again; told once, when it keeps failing.
+    remember "$key" pull-failed
+    local nights
+    nights="$(pull_failed_nights "$key")"
+    echo "Download of $new_image failed ($nights night(s) in a row); $service stays on $old_image" >&2
+    if ((nights == PULL_ALERT_NIGHTS)); then
+      notify alerts "Update stuck: $service" failure \
+        "Tried" "$new_image" "Reason" "Download failed $nights nights in a row" \
+        "Result" "Still on $old_image" "Logs" "journalctl -u batlab-updater -n 100"
+    fi
+    return 1
   fi
   if ((fetched)); then
     new_id="$(docker image inspect -f '{{.Id}}' "$new_image" 2>/dev/null || true)"
