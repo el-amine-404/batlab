@@ -1,0 +1,45 @@
+name: ${HOMEBOX_PROJECT_NAME}
+services:
+  homebox:
+    image: ${IMAGE_HOMEBOX}:${TAG_HOMEBOX}
+    container_name: homebox
+    restart: unless-stopped
+    user: "${PUID}:${PGID}"
+    volumes:
+      - ${VOLUMES_ROOT}/homebox:/data
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      - TZ=${TZ}
+      - HBOX_MODE=production
+      - HBOX_LOG_LEVEL=info
+      - HBOX_LOG_FORMAT=text
+      # Required since 0.27: the server panics without 32 bytes or more.
+      - HBOX_AUTH_API_KEY_PEPPER=${HOMEBOX_API_KEY_PEPPER}
+      # Registering is the only way to make the first account: true until then.
+      - HBOX_OPTIONS_ALLOW_REGISTRATION=${HOMEBOX_ALLOW_REGISTRATION}
+      - HBOX_OPTIONS_TRUST_PROXY=true
+      - HBOX_OPTIONS_ALLOW_ANALYTICS=false
+      # Renovate and the updater bring new versions.
+      - HBOX_OPTIONS_CHECK_GITHUB_RELEASE=false
+    ports:
+      - ${HOST_LOOPBACK_IP}:${HOMEBOX_HTTP_PORT}:7745
+    networks:
+      - home_server
+    read_only: true
+    tmpfs:
+      - /tmp:uid=${PUID},gid=${PGID}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # A GET: the status answers HEAD (wget --spider) with 405.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--tries=1", "http://127.0.0.1:7745/api/v1/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+networks:
+  home_server:
+    external: true
+    name: home_server

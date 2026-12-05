@@ -15,6 +15,7 @@ stanzarr
 filebrowser
 frigate
 gotenberg
+homebox
 homepage
 immich
 isponsorblocktv

@@ -145,6 +145,7 @@
         "!ghcr.io/flaresolverr/flaresolverr",
         "!deluan/navidrome",
         "!filebrowser/filebrowser",
+        "!ghcr.io/sysadminsmedia/homebox",
         "!louislam/uptime-kuma",
         "!amir20/dozzle",
         "!ghcr.io/netalertx/netalertx",
@@ -213,6 +214,7 @@
         "ghcr.io/flaresolverr/flaresolverr",
         "deluan/navidrome",
         "filebrowser/filebrowser",
+        "ghcr.io/sysadminsmedia/homebox",
         "louislam/uptime-kuma",
         "amir20/dozzle",
         "ghcr.io/netalertx/netalertx",
@@ -238,6 +240,18 @@
         "dependencies",
         "major"
       ]
+    },
+    {
+      "description": "Homebox: majors merge by themselves too, by choice. The updater's health check catches a bad start, but its rollback can't undo a database migration; restic's nightly copy of the volume is the way back",
+      "matchPackageNames": [
+        "ghcr.io/sysadminsmedia/homebox"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": true,
+      "automergeType": "branch",
+      "ignoreTests": true
     },
     {
       "description": "Compose files are only read for Scanloom, the one app that pins its images there",

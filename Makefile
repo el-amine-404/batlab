@@ -194,6 +194,7 @@ setup: check-env
 		$(VOLUMES_ROOT)/diun/data \
 		$(VOLUMES_ROOT)/dozzle \
 		$(VOLUMES_ROOT)/filebrowser \
+		$(VOLUMES_ROOT)/homebox \
 		$(VOLUMES_ROOT)/frigate/config \
 		$(VOLUMES_ROOT)/frigate/media \
 		$(VOLUMES_ROOT)/frigate/carwatch \
@@ -273,6 +274,7 @@ setup: check-env
 		$(VOLUMES_ROOT)/caddy/config \
 		$(VOLUMES_ROOT)/diun/data \
 		$(VOLUMES_ROOT)/filebrowser \
+		$(VOLUMES_ROOT)/homebox \
 		$(VOLUMES_ROOT)/tv-remote \
 		$(VOLUMES_ROOT)/isponsorblocktv \
 		$(VOLUMES_ROOT)/homepage/icons \

@@ -17,6 +17,8 @@ recyclarr
 flaresolverr
 navidrome
 filebrowser
+# Homebox takes majors too: an explicit choice, see its rule in renovate.json.
+homebox
 uptime-kuma
 dozzle
 netalertx

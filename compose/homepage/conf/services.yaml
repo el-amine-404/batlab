@@ -228,6 +228,17 @@
           type: paperlessngx
           url: http://paperless:8000
           key: "{{HOMEPAGE_VAR_PAPERLESS_API_TOKEN}}"
+    - Homebox:
+        icon: homebox
+        href: http://homebox.homelab.lan
+        description: The things you own, warranties and where they are
+        siteMonitor: http://homebox:7745/api/v1/status
+        widget:
+          type: homebox
+          url: http://homebox:7745
+          username: "{{HOMEPAGE_VAR_HOMEBOX_USER}}"
+          password: "{{HOMEPAGE_VAR_HOMEBOX_PASS}}"
+          fields: ["items", "locations", "totalWithWarranty"]
     - FileBrowser:
         icon: filebrowser
         href: http://filebrowser.homelab.lan

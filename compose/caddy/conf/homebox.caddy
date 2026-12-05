@@ -1,0 +1,4 @@
+http://homebox.homelab.lan {
+  import localSubnets
+	reverse_proxy @localSubnets http://homebox:7745
+}

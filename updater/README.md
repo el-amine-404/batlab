@@ -76,7 +76,7 @@ A service updates itself only when it appears in **both** places:
 
 Leave DNS, the reverse proxy, the VPN, databases, and anything with schema
 migrations out of both. A third-party major never automerges, whatever the list
-says.
+says; Homebox is the one exception, by choice (its own rule in `renovate.json`).
 
 ## One-time installation on the server
 
