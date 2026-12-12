@@ -1,5 +1,5 @@
-# syntax=docker/dockerfile:1.28
-FROM node:26.13.0-alpine3.24@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94 AS build
+# syntax=docker/dockerfile:1.29
+FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS build
 # Where the page is in the repo, beside lib/batlab-ui (the context "ui", the
 # frame shared by batlab's apps), so the relative paths hold in both.
 WORKDIR /batlab/compose/pdf-gateway/app/web
@@ -12,7 +12,7 @@ COPY public ./public
 COPY src ./src
 RUN npm run build
 
-FROM caddy:2@sha256:36c24ad91a7ff7bc4c87fe22bfa8df3c4b18da0773d73fc12ee2c52b98c0bb7e
+FROM caddy:2@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
 # The image's caddy carries a file capability (bind :80), which cannot exec under
 # no-new-privileges with all capabilities dropped. We listen on 8080, so run a
 # copy without it (cp does not carry file capabilities).
