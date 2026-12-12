@@ -1,0 +1,105 @@
+name: ${GRAMPSWEB_PROJECT_NAME}
+
+# Gramps Web: the family tree. Parents fill it in from a browser with their own
+# accounts; the tree exports as GEDCOM, so it never depends on this app.
+# The web app and the worker share one image and one configuration: the worker
+# runs exports, imports, media and search indexing.
+x-grampsweb: &grampsweb
+  image: ${IMAGE_GRAMPSWEB}:${TAG_GRAMPSWEB}
+  restart: unless-stopped
+  user: "${PUID}:${PGID}"
+  environment: &grampsweb-env
+    TZ: ${TZ}
+    GRAMPSWEB_TREE: Family Tree
+    GRAMPSWEB_BASE_URL: http://family.homelab.lan
+    # Caddy is the one proxy in front: trust its X-Forwarded-For.
+    GRAMPSWEB_PROXY_FIX_X_FOR: "1"
+    GRAMPSWEB_DISABLE_TELEMETRY: "true"
+    GRAMPSWEB_CELERY_CONFIG__broker_url: redis://grampsweb-redis:6379/0
+    GRAMPSWEB_CELERY_CONFIG__result_backend: redis://grampsweb-redis:6379/0
+    GRAMPSWEB_RATELIMIT_STORAGE_URI: redis://grampsweb-redis:6379/1
+    # The image puts Gramps' own files under /root; as PUID they go to the volume.
+    HOME: /app/home
+    GRAMPSHOME: /app/home
+    GRAMPS_DATABASE_PATH: /app/home/grampsdb
+    GUNICORN_NUM_WORKERS: "2"
+  volumes:
+    - ${VOLUMES_ROOT}/grampsweb/users:/app/users
+    - ${VOLUMES_ROOT}/grampsweb/indexdir:/app/indexdir
+    - ${VOLUMES_ROOT}/grampsweb/thumbnail_cache:/app/thumbnail_cache
+    - ${VOLUMES_ROOT}/grampsweb/cache:/app/cache
+    # The entrypoint writes the Flask secret here on first start.
+    - ${VOLUMES_ROOT}/grampsweb/secret:/app/secret
+    - ${VOLUMES_ROOT}/grampsweb/home:/app/home
+    - ${VOLUMES_ROOT}/grampsweb/media:/app/media
+    - /etc/localtime:/etc/localtime:ro
+  networks:
+    - home_server
+  read_only: true
+  tmpfs:
+    - /tmp:uid=${PUID},gid=${PGID}
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  grampsweb:
+    <<: *grampsweb
+    container_name: grampsweb
+    ports:
+      - ${HOST_LOOPBACK_IP}:${GRAMPSWEB_HTTP_PORT}:5000
+    depends_on:
+      grampsweb-redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/ready', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    cpus: ${GRAMPSWEB_CPUS:?set in hosts/<profile>/compose.env}
+    mem_limit: ${GRAMPSWEB_MEM_LIMIT:?set in hosts/<profile>/compose.env}
+    mem_reservation: ${GRAMPSWEB_MEM_RESERVATION:?set in hosts/<profile>/compose.env}
+
+  grampsweb-celery:
+    <<: *grampsweb
+    container_name: grampsweb-celery
+    command: ["celery", "-A", "gramps_webapi.celery", "worker", "--loglevel=INFO", "--concurrency=1"]
+    depends_on:
+      grampsweb-redis:
+        condition: service_healthy
+      grampsweb:
+        condition: service_started
+    cpus: ${GRAMPSWEB_CELERY_CPUS:?set in hosts/<profile>/compose.env}
+    mem_limit: ${GRAMPSWEB_CELERY_MEM_LIMIT:?set in hosts/<profile>/compose.env}
+    mem_reservation: ${GRAMPSWEB_CELERY_MEM_RESERVATION:?set in hosts/<profile>/compose.env}
+
+  grampsweb-redis:
+    image: ${IMAGE_GRAMPSWEB_REDIS}:${TAG_GRAMPSWEB_REDIS}
+    container_name: grampsweb-redis
+    user: ${PUID}:${PGID}
+    # Only a queue and rate limits: nothing to keep across restarts.
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    networks:
+      - home_server
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    cpus: ${GRAMPSWEB_REDIS_CPUS:?set in hosts/<profile>/compose.env}
+    mem_limit: ${GRAMPSWEB_REDIS_MEM_LIMIT:?set in hosts/<profile>/compose.env}
+    mem_reservation: ${GRAMPSWEB_REDIS_MEM_RESERVATION:?set in hosts/<profile>/compose.env}
+
+networks:
+  home_server:
+    external: true
+    name: home_server

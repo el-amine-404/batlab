@@ -15,6 +15,7 @@ stanzarr
 filebrowser
 frigate
 gotenberg
+grampsweb
 homebox
 homepage
 immich

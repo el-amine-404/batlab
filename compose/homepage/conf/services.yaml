@@ -228,6 +228,11 @@
           type: paperlessngx
           url: http://paperless:8000
           key: "{{HOMEPAGE_VAR_PAPERLESS_API_TOKEN}}"
+    - Family Tree:
+        icon: gramps-web
+        href: http://family.homelab.lan
+        description: Gramps Web, who is who in the family
+        siteMonitor: http://grampsweb:5000/ready
     - Homebox:
         icon: homebox
         href: http://homebox.homelab.lan

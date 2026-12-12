@@ -195,6 +195,13 @@ setup: check-env
 		$(VOLUMES_ROOT)/dozzle \
 		$(VOLUMES_ROOT)/filebrowser \
 		$(VOLUMES_ROOT)/homebox \
+		$(VOLUMES_ROOT)/grampsweb/users \
+		$(VOLUMES_ROOT)/grampsweb/indexdir \
+		$(VOLUMES_ROOT)/grampsweb/thumbnail_cache \
+		$(VOLUMES_ROOT)/grampsweb/cache \
+		$(VOLUMES_ROOT)/grampsweb/secret \
+		$(VOLUMES_ROOT)/grampsweb/home \
+		$(VOLUMES_ROOT)/grampsweb/media \
 		$(VOLUMES_ROOT)/frigate/config \
 		$(VOLUMES_ROOT)/frigate/media \
 		$(VOLUMES_ROOT)/frigate/carwatch \
@@ -275,6 +282,7 @@ setup: check-env
 		$(VOLUMES_ROOT)/diun/data \
 		$(VOLUMES_ROOT)/filebrowser \
 		$(VOLUMES_ROOT)/homebox \
+		$(VOLUMES_ROOT)/grampsweb \
 		$(VOLUMES_ROOT)/tv-remote \
 		$(VOLUMES_ROOT)/isponsorblocktv \
 		$(VOLUMES_ROOT)/homepage/icons \

@@ -1,0 +1,4 @@
+http://family.homelab.lan {
+  import localSubnets
+	reverse_proxy @localSubnets http://grampsweb:5000
+}
