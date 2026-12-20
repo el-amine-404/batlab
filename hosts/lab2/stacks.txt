@@ -6,6 +6,7 @@ apprise
 arr
 aurral
 caddy
+camclips
 subfeed
 clipseerr
 diun

@@ -251,3 +251,43 @@ make restart STACK=homepage
   `camera_2`.
 - The data disk, once reliable (`hosts/lab2/README.md`), could hold a bigger
   image.
+
+## Clips (camclips)
+
+http://clips.homelab.lan (`compose/camclips`, built here) makes a video of any
+stretch the DVR holds: pick a camera, a day and a time, check the first and
+last frame, and download an MP4 named after when it starts in Morocco's time
+(`2026-12-18 14-32-05.mp4`). Sign in as `admin` (`CAMCLIPS_ADMIN_PASSWORD` in
+`compose/.env`); `docker exec -it camclips admin reset-password admin` changes
+it.
+
+- **Source: the DVR, not Frigate.** The DVR records both cameras around the
+  clock on its 2 TB disk (full, so it overwrites the oldest: about ten weeks,
+  since 2026-10-08 when this was written); Frigate keeps only motion and
+  detections for a few days. ISAPI's download sends a whole ~1 GB block (1 to
+  6 hours) at about 40 MB/s, whatever window is asked, so a video costs about
+  25 s of download per block it touches; the blocks are kept (6 GB) and a
+  second video of the same hours skips it. RTSP playback is real time and
+  ignores its end time: only one frame (the previews) comes that way.
+- **The video**: H.264 High 4.1, 1920x1080, TV range, AAC 48 kHz, index first
+  (`+faststart`), at most 30 minutes; no tags, no encoder name, no creation
+  time, no SEI. The iGPU encodes (VAAPI), else the CPU on two threads. Videos
+  are removed after 7 days (20 GB at most).
+- **Clocks.** The DVR's searches say `…Z` but mean its own clock, a fixed
+  offset (`CST-1:00:00`, UTC+1) that doesn't follow Morocco (UTC+0 since
+  2026-09-20, tzdata 2026e): its on-screen time reads an hour ahead. camclips
+  takes Morocco's time from the image's tzdata (Ramadan and any future change
+  come with a newer Python base image, bumped by Renovate), reads the DVR's
+  offset every ten minutes, and keeps its history (table `dvr_offsets`): each
+  recording block is read on the clock it started with, which is also how the
+  DVR indexes it.
+- **Setting the DVR's clock is off** (`CAMCLIPS_SYNC_DVR_CLOCK=false`). On
+  2026-12-18 camclips set the time zone to UTC+0 through ISAPI: the DVR then
+  *reported* UTC+0, but its on-screen clock and its recording index stayed on
+  UTC+1, so it was put back within minutes. Changing it for real likely needs
+  the DVR's own menu or web page (Configuration > System > Time Settings) and
+  maybe a reboot; camclips notices such a change on its next check and reads
+  newer blocks with it (the hour the clock repeats is the one place a time
+  can be read two ways).
+- **Failures** are said on the page in a sentence (DVR off, nothing recorded
+  then, older than the DVR holds, disk full) and in `docker logs camclips`.

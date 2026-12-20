@@ -265,6 +265,11 @@
           type: frigate
           # Port 5000 has no login and is only reachable on home_server.
           url: http://frigate:5000
+    - camclips:
+        icon: /icons/tools/camclips.svg
+        href: http://clips.homelab.lan
+        description: Camera recordings as phone videos
+        siteMonitor: http://camclips:8860/api/v1/health
     - TV Remote:
         icon: /icons/tools/tv-remote.svg
         href: https://tv.homelab.lan

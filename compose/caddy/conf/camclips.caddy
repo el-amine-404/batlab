@@ -1,0 +1,4 @@
+http://clips.homelab.lan {
+	import localSubnets
+	reverse_proxy @localSubnets http://camclips:8860
+}

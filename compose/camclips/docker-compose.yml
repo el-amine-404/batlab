@@ -1,0 +1,85 @@
+name: ${CAMCLIPS_PROJECT_NAME:-camclips}
+# A stretch of the home cameras' recordings as a video any phone plays
+# (docs/cameras.md, "Clips"): pick a camera, a day and a time at
+# http://clips.homelab.lan, get an H.264 MP4 without metadata named after when
+# it starts in Morocco's time. The recordings come from the DVR's own disk
+# (about ten weeks, around the clock), not Frigate's (a few days, motion only).
+# It also keeps the DVR's clock on Morocco's (camclips/keeper.py).
+services:
+  camclips:
+    image: local/batlab-camclips
+    build:
+      context: ./app
+      additional_contexts:
+        common: ../../lib/batlab-common
+        ui: ../../lib/batlab-ui
+      network: host
+      args:
+        BASE_IMAGE: ${IMAGE_CAMCLIPS_BASE}:${TAG_CAMCLIPS_BASE}
+        NODE_IMAGE: ${IMAGE_CAMCLIPS_NODE}:${TAG_CAMCLIPS_NODE}
+    # Rebuild on every `make up`, so code changes are always deployed.
+    pull_policy: build
+    container_name: camclips
+    user: "${PUID}:${PGID}"
+    environment:
+      - TZ=${TZ}
+      - CAMCLIPS_PORT=8860
+      # The DVR, with Frigate's login (compose/.env, URL-encoded).
+      - CAMCLIPS_DVR_HOST=${FRIGATE_DVR_HOST:?set in compose/.env}
+      - CAMCLIPS_DVR_USER=${FRIGATE_RTSP_USER:?set in compose/.env}
+      - CAMCLIPS_DVR_PASSWORD=${FRIGATE_RTSP_PASSWORD:?set in compose/.env}
+      # DVR channel 1 is the rooftop, 2 the street (docs/cameras.md).
+      - CAMCLIPS_CAMERAS=rooftop=1:Rooftop,street=2:Street
+      # The account made on the first start; later, `docker exec -it camclips
+      # admin reset-password admin` changes its password.
+      - CAMCLIPS_ADMIN_USER=${CAMCLIPS_ADMIN_USER:-admin}
+      - CAMCLIPS_ADMIN_PASSWORD=${CAMCLIPS_ADMIN_PASSWORD:?set in compose/.env}
+      - CAMCLIPS_MAX_MINUTES=30
+      - CAMCLIPS_KEEP_DAYS=7
+      # Videos made, and the DVR's 1 GB blocks kept for the next video.
+      - CAMCLIPS_CLIPS_GB=20
+      - CAMCLIPS_CACHE_GB=6
+      # Off: on this DVR (V4.25.001) a time zone set through ISAPI changes what
+      # ISAPI reports but not the on-screen clock nor the recordings (2026-12-18).
+      # On, the DVR's time zone would follow Morocco's, the change to #cameras.
+      - CAMCLIPS_SYNC_DVR_CLOCK=false
+      - CAMCLIPS_APPRISE_URL=http://apprise:8000/notify/camwatch
+      - CAMCLIPS_APPRISE_TAG=cameras
+    volumes:
+      # The database (account, videos, the DVR's clock history), the videos and the kept blocks.
+      - ${VOLUMES_ROOT}/camclips:/state
+    # The iGPU encodes the videos (VAAPI), as Frigate decodes.
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${RENDER_GID:?set in hosts/<profile>/compose.env}"
+    tmpfs:
+      - /tmp
+    read_only: true
+    healthcheck:
+      test: ["CMD", "/opt/camclips/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8860/api/v1/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - home_server
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # lab2 runs hot: ffmpeg on two cores at most when the iGPU can't encode.
+    cpus: 2
+    mem_limit: 768m
+    pids_limit: 128
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  home_server:
+    external: true
+    name: home_server

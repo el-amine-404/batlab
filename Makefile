@@ -249,6 +249,7 @@ setup: check-env
 		$(VOLUMES_ROOT)/soularr \
 		$(VOLUMES_ROOT)/clipseerr \
 		$(VOLUMES_ROOT)/subfeed \
+		$(VOLUMES_ROOT)/camclips \
 		$(VOLUMES_ROOT)/videodrop \
 		$(VOLUMES_ROOT)/musicguard
 
@@ -315,6 +316,7 @@ setup: check-env
 		$(VOLUMES_ROOT)/soularr \
 		$(VOLUMES_ROOT)/clipseerr \
 		$(VOLUMES_ROOT)/subfeed \
+		$(VOLUMES_ROOT)/camclips \
 		$(VOLUMES_ROOT)/videodrop \
 		$(VOLUMES_ROOT)/musicguard \
 		$(DATA_ROOT)/media/music \

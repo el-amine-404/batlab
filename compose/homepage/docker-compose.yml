@@ -13,6 +13,7 @@ services:
       # The icons of the tools built here: the files each tool serves, so one copy.
       - ${CONFIGS_ROOT}/clipseerr/app/frontend/public/favicon.svg:/app/public/icons/tools/clipseerr.svg:ro
       - ${CONFIGS_ROOT}/subfeed/app/frontend/public/favicon.svg:/app/public/icons/tools/subfeed.svg:ro
+      - ${CONFIGS_ROOT}/camclips/app/frontend/public/favicon.svg:/app/public/icons/tools/camclips.svg:ro
       - ${CONFIGS_ROOT}/videodrop/app/frontend/public/favicon.svg:/app/public/icons/tools/videodrop.svg:ro
       - ${CONFIGS_ROOT}/songdrop/app/frontend/public/favicon.svg:/app/public/icons/tools/songdrop.svg:ro
       - ${CONFIGS_ROOT}/stanzarr/app/frontend/public/favicon.svg:/app/public/icons/tools/stanzarr.svg:ro
