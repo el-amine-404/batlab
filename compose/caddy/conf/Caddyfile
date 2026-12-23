@@ -6,8 +6,8 @@
 # Only the home network: anyone else has the connection closed. Without the
 # abort, a request the reverse_proxy matcher skipped got an empty 200.
 (localSubnets) {
-	@localSubnets remote_ip private_ranges
-	@outside not remote_ip private_ranges
+	@localSubnets remote_ip private_ranges 100.64.0.0/10
+	@outside not remote_ip private_ranges 100.64.0.0/10
 	abort @outside
 }
 
