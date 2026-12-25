@@ -82,6 +82,28 @@ class TimesTest(unittest.TestCase):
                          (datetime(2026, 12, 18, 10, 0), datetime(2026, 12, 18, 10, 59, 59)))
         self.assertEqual(self.offsets.spread(), H)
 
+    def test_the_hour_that_happened_twice(self):
+        """2026-12-25: the DVR's clock went from 14:58 back to 13:58. Its recordings around that, by its clock."""
+        self.offsets.add(0, H)
+        self.offsets.add(utc(2026, 12, 25, 13, 58, 10).timestamp(), timedelta())
+
+        def wall(*at):
+            return datetime(2026, 12, 25, *at)
+
+        before = (wall(11, 49, 53), wall(14, 29, 13))
+        last = (wall(14, 29, 13), wall(14, 58, 12))
+        want = [utc(2026, 12, 25, 10, 49, 53), utc(2026, 12, 25, 13, 58, 17), utc(2026, 12, 25, 13, 29, 13)]
+        for end, now in ((wall(13, 58, 45), utc(2026, 12, 25, 13, 58, 47)), (wall(14, 20), utc(2026, 12, 25, 14, 20)),
+                         (wall(15, 40), utc(2026, 12, 27))):
+            for hour in (11, 12, 13, 14, 15):  # whatever is asked about
+                near = (utc(2026, 12, 25, hour), utc(2026, 12, 25, hour, 1))
+                self.assertEqual(self.offsets.starts([before, (wall(13, 58, 17), end), last], near, now), want)
+        # Cut by the search to its window, as the DVR does.
+        near = (utc(2026, 12, 25, 15, 20), utc(2026, 12, 25, 15, 21))
+        cut = [(wall(14, 15), wall(14, 29, 13)), (wall(14, 15), wall(15, 40)), last]
+        self.assertEqual(self.offsets.starts(cut, near, utc(2026, 12, 27)),
+                         [utc(2026, 12, 25, 13, 15), utc(2026, 12, 25, 14, 15), utc(2026, 12, 25, 13, 29, 13)])
+
     def test_block_keeps_its_start_clock(self):
         """The block recording when the DVR went back an hour goes on with the
         old clock: 01:36 UTC in it is 02:36 on its index, not 01:36."""

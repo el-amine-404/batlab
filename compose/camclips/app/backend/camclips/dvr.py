@@ -250,7 +250,7 @@ class Dvr:
         query_start = first_wall - pad
         wall_start, wall_end = search_time(query_start), search_time(last_wall + pad)
         search_id = str(uuid.uuid4()).upper()
-        blocks: list[Block] = []
+        found: list[tuple[str, int, str, datetime, datetime]] = []
         position = 0
         for _page in range(pages):
             body = ('<?xml version="1.0" encoding="UTF-8"?><CMSearchDescription>'
@@ -275,14 +275,19 @@ class Dvr:
                     wall_last = parse_dvr_wall(_text(item, ".//{*}endTime"))
                 except ValueError:
                     continue
-                first = self.offsets.from_wall(wall_first, near)
-                last = first + (wall_last - wall_first)
-                if name and last > first and last > start and first < end:
-                    blocks.append(Block(name, size, first, last, uri, wall_first,
-                                        clipped=abs((wall_first - query_start).total_seconds()) < 2))
+                if name and wall_last > wall_first:
+                    found.append((name, size, uri, wall_first, wall_last))
             if status != "MORE" or not items:
                 break
             position += len(items)
+        # All together: in an hour the DVR's clock repeated, they tell each other apart.
+        blocks = []
+        firsts = self.offsets.starts([(f[3], f[4]) for f in found], near)
+        for (name, size, uri, wall_first, wall_last), first in zip(found, firsts, strict=True):
+            last = first + (wall_last - wall_first)
+            if last > start and first < end:
+                blocks.append(Block(name, size, first, last, uri, wall_first,
+                                    clipped=abs((wall_first - query_start).total_seconds()) < 2))
         blocks.sort(key=lambda b: b.start)
         return blocks
 

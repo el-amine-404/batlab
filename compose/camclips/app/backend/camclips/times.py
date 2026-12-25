@@ -142,16 +142,51 @@ class Offsets:
         a wall time happened twice, and after it went forward one never did:
         of the readings each period allows, the one nearest `near` (the UTC
         window being asked about) wins."""
+        return self._nearest([moment for moment, _until in self._readings(wall)], near)
+
+    def _readings(self, wall: datetime) -> list[tuple[datetime, float]]:
+        """What a wall time can be in UTC, and until when the clock it was read on ran."""
         rows = self.rows() or [(0.0, timedelta())]
-        candidates = []
+        found = []
         for n, (since, offset) in enumerate(rows):
             moment = (wall - offset).replace(tzinfo=timezone.utc)
             until = rows[n + 1][0] if n + 1 < len(rows) else float("inf")
             if (n == 0 or since <= moment.timestamp()) and moment.timestamp() < until:
-                candidates.append(moment)
-        if not candidates:
-            # In the hour a forward change skipped: the offset from before it.
-            candidates = [(wall - offset).replace(tzinfo=timezone.utc) for _since, offset in rows]
+                found.append((moment, until))
+        # None: in the hour a forward change skipped. The offset from before it, then.
+        return found or [((wall - offset).replace(tzinfo=timezone.utc), float("inf")) for _since, offset in rows]
+
+    def starts(self, spans: list[tuple[datetime, datetime]], near: tuple[datetime, datetime],
+               now: datetime | None = None) -> list[datetime]:
+        """When each of a track's recordings (start and end on the DVR's wall clock) began, in UTC.
+        In the hour the clock repeated, a wall time alone doesn't say: but a camera makes one recording
+        at a time, none is from the future, and the DVR ends the one it is making when its clock changes."""
+        slack = timedelta(seconds=5)
+        latest = (now or datetime.now(timezone.utc)) + slack
+        known: dict[int, datetime] = {}
+        open_: dict[int, list[datetime]] = {}
+        for n, (first, last) in enumerate(spans):
+            readings = self._readings(first)
+            can = [m for m, until in readings
+                   if m <= latest and (m + (last - first) - slack).timestamp() <= until]
+            open_[n] = can or [m for m, _until in readings]
+        while True:
+            for n in [n for n, can in open_.items() if len(can) == 1]:
+                known[n] = open_.pop(n)[0]
+            changed = False
+            for n, can in open_.items():
+                length = spans[n][1] - spans[n][0]
+                free = [m for m in can if not any(
+                    m + slack < start + (spans[k][1] - spans[k][0]) and start + slack < m + length
+                    for k, start in known.items())]
+                if free and len(free) < len(can):
+                    open_[n], changed = free, True
+            if not changed:
+                break
+        return [known[n] if n in known else self._nearest(open_[n], near) for n in range(len(spans))]
+
+    @staticmethod
+    def _nearest(candidates: list[datetime], near: tuple[datetime, datetime]) -> datetime:
         low, high = near
 
         def distance(moment: datetime) -> float:

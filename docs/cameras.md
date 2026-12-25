@@ -304,20 +304,20 @@ admin reset-password admin` changes it.
   network or through Tailscale, until the video is deleted.
 - **Not backed up**: photos and saved videos (`restic/conf/excludes.txt`).
 - **Clocks.** The DVR's searches say `…Z` but mean its own clock, a fixed
-  offset (`CST-1:00:00`, UTC+1) that doesn't follow Morocco (UTC+0 since
-  2026-09-20, tzdata 2026e): its on-screen time reads an hour ahead. camclips
-  takes Morocco's time from the image's tzdata (Ramadan and any future change
-  come with a newer Python base image, bumped by Renovate), reads the DVR's
-  offset every ten minutes, and keeps its history (table `dvr_offsets`): each
-  recording block is read on the clock it started with, which is also how the
-  DVR indexes it.
-- **Setting the DVR's clock is off** (`CAMCLIPS_SYNC_DVR_CLOCK=false`). On
-  2026-12-18 camclips set the time zone to UTC+0 through ISAPI: the DVR then
-  *reported* UTC+0, but its on-screen clock and its recording index stayed on
-  UTC+1, so it was put back within minutes. Changing it for real likely needs
-  the DVR's own menu or web page (Configuration > System > Time Settings) and
-  maybe a reboot; camclips notices such a change on its next check and reads
-  newer blocks with it (the hour the clock repeats is the one place a time
-  can be read two ways).
+  offset. It was UTC+1 until 2026-12-25 13:58 UTC, and is UTC+0 since, as
+  Morocco (since 2026-09-20, tzdata 2026e). camclips takes Morocco's time from
+  the image's tzdata (any future change comes with a newer Python base image,
+  bumped by Renovate), reads the DVR's offset every ten minutes, and keeps its
+  history (table `dvr_offsets`): each recording block is read on the clock it
+  started with, which is also how the DVR indexes it. Recordings from before
+  the change still have the old hour printed on them.
+- **Changing the DVR's time zone takes two steps**: the zone (`PUT
+  /ISAPI/System/time`), then a time sync, or the printed time and the index
+  stay as they were (that failed on 2026-12-18). A new `synchronizeInterval`
+  in `/ISAPI/System/time/ntpServers` syncs at once; the same one does nothing.
+  camclips doesn't do it by itself (`CAMCLIPS_SYNC_DVR_CLOCK=false`).
+- **The hour that happened twice**: 13:58 to 14:58 on the DVR's clock on
+  2026-12-25. camclips tells its recordings apart (`times.py`, `starts`), but
+  playing asks the DVR by its clock, and it may answer with the other one.
 - **Failures** are said on the page in a sentence (DVR off, nothing recorded
   then, older than the DVR holds, disk full) and in `docker logs camclips`.
