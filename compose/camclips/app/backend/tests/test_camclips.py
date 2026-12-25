@@ -590,6 +590,39 @@ class ApiTest(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_who_leaves_live_leaves_nothing_running(self):
+        """The page closed: the server cancels the answer, again at each wait, as Starlette does."""
+        import anyio
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        source = Path(folder.name) / "feed.ts"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x192:rate=12:duration=6", "-c:v",
+                        "libx264", "-pix_fmt", "yuv420p", "-g", "12", "-bf", "0", "-f", "mpegts", "-mpegts_flags",
+                        "+pat_pmt_at_frames", str(source)], check=True)
+        player = self.services.player
+
+        async def run():
+            feed = player.feeds["street"]
+            feed.push(source.read_bytes())
+            feed._recent = bytearray(source.read_bytes())
+            pieces = await player.live("viewer-one", self.services.camera("street"), "sd")
+            proc = player.lives["viewer-one"].proc
+
+            async def watch():
+                async for _ in pieces:
+                    pass
+
+            async with anyio.create_task_group() as group:
+                group.start_soon(watch)
+                await asyncio.sleep(0.5)
+                self.assertIsNone(proc.returncode)
+                group.cancel_scope.cancel()
+            await asyncio.wait_for(proc.wait(), 2)
+            await asyncio.sleep(0.1)
+            self.assertFalse(player.lives or feed._viewers)
+
+        asyncio.run(run())
+
     def test_watching_what_is_being_recorded(self):
         self.services.dvr.block_start = datetime.now(timezone.utc) - H
         asyncio.run(self.services.dvr.ensure_offsets())

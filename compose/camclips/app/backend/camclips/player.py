@@ -193,6 +193,7 @@ async def _stop(proc: asyncio.subprocess.Process) -> None:
 class Player:
     def __init__(self, config: Config, dvr: Dvr, clock: Clock, encoder, feeds: dict[str, Feed] | None = None):
         self.feeds = feeds or {}
+        self._stopping: set[asyncio.Task] = set()
         self.config = config
         self.dvr = dvr
         self.clock = clock
@@ -294,9 +295,16 @@ class Player:
             del self.lives[live.viewer]
         if live.feeding:
             live.feeding.cancel()
-        if live.proc and live.proc.returncode is None:
-            await _stop(live.proc)
         live.said.close()
+        if live.proc and live.proc.returncode is None:
+            if live.feeding:  # waiting for its feed, ffmpeg doesn't hear a polite stop; the DVR has no part in it
+                with contextlib.suppress(ProcessLookupError):
+                    live.proc.kill()
+            # In a task of its own: a viewer who leaves cancels this one, at every wait.
+            stopping = asyncio.create_task(_stop(live.proc))
+            self._stopping.add(stopping)
+            stopping.add_done_callback(self._stopping.discard)
+            await asyncio.shield(stopping)
 
     async def _room(self) -> None:
         """Makes sure there is place for one more."""
