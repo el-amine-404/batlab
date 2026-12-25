@@ -51,7 +51,7 @@ services:
     volumes:
       # The database (accounts, videos, the DVR's clock history) and the kept blocks.
       - ${VOLUMES_ROOT}/camclips:/state
-      # The photos (about 40 GB for ten weeks) and the saved videos. Not created
+      # The photos (about 10 GB for ten weeks) and the saved videos. Not created
       # by Docker: without the data disk it must not start on the SSD instead.
       - type: bind
         source: ${DATA_ROOT}/camclips
