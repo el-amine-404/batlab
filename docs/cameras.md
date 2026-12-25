@@ -286,8 +286,10 @@ admin reset-password admin` changes it.
   a reserve of 0.2 to 2 s, as much as the connection needs. RTSP over UDP gained
   nothing against TCP; WebRTC wouldn't either while Tailscale goes through a
   relay, which is TCP. Browsers that take nothing else get HLS, 5 s behind.
-- **The DVR's clock is about 1.1 s slow** (2026-12-25): the time printed on a live
-  picture reads a second older than it is.
+- **The DVR's clock runs up to about a second slow, and no setting fixes it.** It
+  does sync (NTP, time.google.com, every hour), but coarsely: syncs left it 0.4 to
+  1.1 s behind (measured 2026-12-25). The time printed on a live picture reads
+  that much older than it is.
 - **The sub streams are not recorded.** The DVR can (`isSupportMainAndSubRecord`),
   but it would hold about a third fewer days.
 - **Saved videos** (`camclips/jobs.py`): Original is the DVR's own H.265, cut
