@@ -46,6 +46,14 @@ Two things keep that from happening again:
   when it is over. A DVR that doesn't answer proves nothing here: that is
   camwatch's. The DVR only answers small questions (6 to 90 ms, its processor
   stays at 5%); its own detections (tampering, line crossing) stay off.
+- **Inputs 3 and 4 are not recorded** (since 2026-12-25; they have no camera, and
+  the DVR filled about 10% of its disk with their empty picture). **A camera
+  plugged in there needs its recording turned on**: the DVR's menu or web page,
+  Storage > Recording Schedule. Through ISAPI, `Enable` false or `Record` false
+  changes nothing (the DVR says OK and goes on); taking the `ScheduleAction`s
+  out of `/ISAPI/ContentMgmt/record/tracks/301` and `401` does it. The settings
+  from before are in camclips' state folder (`track-301-before.xml`,
+  `track-401-before.xml`): sent back with PUT, it records again.
 - **The DVR's disk has run for almost 12 years** (104,016 hours on 2026-12-25,
   2 TB), without a bad sector so far.
 
