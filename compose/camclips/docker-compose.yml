@@ -79,8 +79,9 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    # lab2 runs hot: ffmpeg on two cores at most when the iGPU can't encode.
-    cpus: 2
+    # lab2 runs hot: three of its eight cores at most. With two, the photos used
+    # them all and live was held up with them (measured 2026-12-25).
+    cpus: 3
     # Both cameras at full size take 640 MB, most of it the iGPU's pictures
     # (measured 2026-12-25); photos and a video being made come on top.
     mem_limit: 2g
