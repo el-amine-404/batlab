@@ -12,7 +12,7 @@ from .. import schemas
 from ..catalog.models import (AlbumPage, ArtistPage, ArtistSummary, CategoryGroup, Credits, Lyrics, SearchResults, Shelf, Video,
                               VideoDetail, Versions)
 from ..cache import tracking
-from ..catalog.preview import Busy
+from ..catalog.reader import Busy
 from ..context import catalog, clips, frames, http, known, library, reader, requests, settings
 from ..problems import Problem
 
@@ -286,18 +286,22 @@ async def preview_file(youtube_id: str):
              "it's ready: 404 when the video has none, 429 when previews are resting",
              responses={404: {"model": schemas.Problem}, 429: {"model": schemas.Problem}})
 async def prepare_preview(youtube_id: str, request: Request):
-    clip, left = asyncio.ensure_future(_clip(youtube_id)), asyncio.ensure_future(_left(request))
-    try:
-        await asyncio.wait((clip, left), return_when=asyncio.FIRST_COMPLETED)
-        if clip.done():
-            clip.result()
-            return Response(status_code=204)
-        # The pointer left the card: its clip isn't waited for any more. Nobody reads this answer.
+    if await _while_wanted(request, _clip(youtube_id)) is None:
         return Response(status_code=499)
+    return Response(status_code=204)
+
+
+async def _while_wanted(request: Request, asked):
+    """asked's answer, or None once the page has hung up (the pointer left the
+    card, another page opened): it is dropped then, and nobody reads the answer."""
+    work, left = asyncio.ensure_future(asked), asyncio.ensure_future(_left(request))
+    try:
+        await asyncio.wait((work, left), return_when=asyncio.FIRST_COMPLETED)
+        return work.result() if work.done() else None
     finally:
         # Never waited for: the server's receive may swallow a cancel and wait on for the page to
         # hang up, which kept a clip that was ready from being answered. Both end by themselves.
-        clip.cancel()
+        work.cancel()
         left.cancel()
 
 
@@ -305,6 +309,37 @@ async def _left(request: Request) -> None:
     """Answers once the page has hung up."""
     while (await request.receive())["type"] != "http.disconnect":
         pass
+
+
+class Stream(BaseModel):
+    url: str = Field(description="An MP4 on YouTube's servers, picture and sound: a browser plays it by itself.")
+    height: int | None
+    expires_at: int | None
+
+
+@router.get("/streams/{youtube_id}", summary="Where a video plays from directly, without YouTube's player: 404 when "
+            "YouTube has no such file, 429 when it is left alone", response_model=Stream,
+            responses={404: {"model": schemas.Problem}, 429: {"model": schemas.Problem}})
+async def stream(youtube_id: str, request: Request,
+                 fresh: bool = Query(False, description="A new address: the last one didn't play.")):
+    if not _YOUTUBE_ID.fullmatch(youtube_id):
+        raise Problem(404, "No such video.")
+    try:
+        found = await _while_wanted(request, _stream(youtube_id, fresh))
+    except Busy as busy:
+        raise Problem(429, f"YouTube is left alone for {max(1, busy.seconds // 60)} min.") from None
+    except LookupError as error:
+        raise Problem(404, "YouTube didn't give this video.") from error
+    if found is None:
+        return Response(status_code=499)
+    return found
+
+
+async def _stream(youtube_id: str, fresh: bool) -> dict:
+    found = await reader.single(youtube_id, fresh)
+    if not found:
+        raise Problem(404, "YouTube has no direct file of this video.")
+    return found
 
 
 @router.get("/files/{token}", summary="Download a file of a library, by the url /videos/{id}/files gave",

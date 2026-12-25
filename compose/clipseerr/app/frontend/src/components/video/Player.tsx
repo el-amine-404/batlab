@@ -1,32 +1,40 @@
-import { ExternalLink, Film, Music2, Play, Sparkles } from "lucide-react";
+import { ExternalLink, Film, Keyboard, Music2, Play, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { api, type VideoDetail } from "@/lib/api";
-import { listen, playback } from "@/lib/playback";
+import type { VideoDetail } from "@/lib/api";
+import { playback } from "@/lib/playback";
+import { useStream } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 import { BrandIcon, SITE_NAMES } from "@/components/ui/brand";
+import { Hint } from "@/components/ui/hint";
 
+import { prepare, Screen } from "./Screen";
 import { Thumb } from "./Thumb";
 
 type Mode = "video" | "audio" | "preview";
 
-function embed(id: string, start = 0) {
-  // enablejsapi: the player tells its time (lib/playback.ts), for the lyrics to follow.
-  const params = new URLSearchParams({ autoplay: "1", rel: "0", playsinline: "1", modestbranding: "1", iv_load_policy: "3",
-                                       enablejsapi: "1", origin: window.location.origin });
-  if (start > 0) params.set("start", String(Math.floor(start)));
-  return `https://www.youtube-nocookie.com/embed/${id}?${params}`;
+/** The player's keys (Video.js's own; Direct.tsx makes them work from anywhere on the page). */
+const SHORTCUTS = [["Space or K", "play, pause"], ["← →  or J L", "10 s back, forward"], ["↑ ↓", "volume"], ["M", "mute"],
+                   ["F", "full screen"], ["I", "small window"], ["0 – 9", "jump to 0 – 90 %"], ["< >", "slower, faster"]];
+
+function Shortcuts() {
+  return (
+    <span className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+      {SHORTCUTS.map(([keys, does]) => [<b key={keys} className="font-semibold">{keys}</b>, <span key={does}>{does}</span>])}
+    </span>
+  );
 }
 
 /**
  * Watch the video, or listen to the song (its official audio on YouTube
- * Music), or Apple's 30 s preview. Nothing loads from YouTube until play is
- * pressed: the page stays light, and nothing plays by surprise.
+ * Music), or Apple's 30 s preview. Nothing plays until play is pressed; only
+ * where it plays from is found ahead (a few seconds' work), so that it
+ * starts at once. How it plays, and what else is tried, is Screen's.
  */
 export function Player({ video }: { video: VideoDetail }) {
   const modes: Mode[] = [];
-  if (video.youtube_id && video.embeddable) modes.push("video");
+  if (video.youtube_id) modes.push("video");
   if (video.audio) modes.push("audio");
   if (video.preview_url) modes.push("preview");
   const [mode, setMode] = useState<Mode | null>(modes[0] ?? null);
@@ -44,9 +52,11 @@ export function Player({ video }: { video: VideoDetail }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modes.join()]);
 
-  const [start, setStart] = useState(0);
-  const choose = (next: Mode) => {
+  // Each press of play is a new Screen: from this second, with every way to play it ahead.
+  const [from, setFrom] = useState({ start: 0, turn: 0 });
+  const choose = (next: Mode, start = 0) => {
     setMode(next);
+    setFrom((last) => ({ start, turn: last.turn + 1 }));
     setPlaying(true);
   };
 
@@ -55,18 +65,16 @@ export function Player({ video }: { video: VideoDetail }) {
     const jump = (event: Event) => {
       const seconds = (event as CustomEvent<number>).detail;
       if (!modes.includes("video")) return;
-      if (playing && mode === "video") playback.seek(seconds);
-      else {
-        setStart(seconds);
-        choose("video");
-      }
+      if (!(playing && mode === "video" && playback.seek(seconds))) choose("video", seconds);
       window.scrollTo({ top: 0, behavior: "smooth" });
     };
     window.addEventListener("clipseerr:jump", jump);
     return () => window.removeEventListener("clipseerr:jump", jump);
   });
 
-  const source = mode === "audio" ? video.audio?.youtube_id : video.youtube_id;
+  const source = (mode === "audio" ? video.audio?.youtube_id : mode === "video" ? video.youtube_id : null) ?? null;
+  useStream(source);
+  useEffect(prepare, []);
 
   // Nothing plays any more: whoever follows the player stops.
   useEffect(() => () => {
@@ -77,19 +85,9 @@ export function Player({ video }: { video: VideoDetail }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="relative overflow-hidden rounded-2xl bg-black shadow-2xl shadow-black/50 ring-1 ring-white/10">
-        {playing && mode === "preview" && video.preview_url ? (
-          <video src={api.applePreview(video.id)} poster={video.thumbnail ?? undefined} controls autoPlay playsInline className="aspect-video w-full bg-black" />
-        ) : playing && mode && source ? (
-          <iframe
-            onLoad={(event) => listen(event.currentTarget, mode, source)}
-            key={`${mode}-${source}-${start}`}
-            src={embed(source, mode === "video" ? start : 0)}
-            title={`${video.artist} – ${video.title}`}
-            className="aspect-video w-full"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            referrerPolicy="strict-origin-when-cross-origin"
-            allowFullScreen
-          />
+        {playing && mode && (source || mode === "preview") ? (
+          <Screen key={`${mode}-${source}-${from.turn}`} video={video} mode={mode} id={source} start={from.start}
+                  title={`${video.artist} – ${video.title}`} />
         ) : (
           <button
             type="button"
@@ -105,7 +103,7 @@ export function Player({ video }: { video: VideoDetail }) {
                 <Play className="ml-1 size-7 fill-current sm:size-8" />
               </span>
             ) : (
-              <span className="absolute inset-x-0 bottom-0 p-5 text-sm text-white/85">YouTube doesn't let other pages play this one.</span>
+              <span className="absolute inset-x-0 bottom-0 p-5 text-sm text-white/85">There is nothing to play yet.</span>
             )}
           </button>
         )}
@@ -135,7 +133,15 @@ export function Player({ video }: { video: VideoDetail }) {
             })}
           </div>
         )}
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap items-center gap-1">
+          {playing && (
+            <Hint wide text={<Shortcuts />} className="pointer-coarse:hidden">
+              <button type="button" aria-label="Keyboard shortcuts"
+                      className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
+                <Keyboard className="size-4" />
+              </button>
+            </Hint>
+          )}
           {Object.entries(video.links ?? {}).map(([name, href]) => (
             <a key={name} href={href} target="_blank" rel="noreferrer"
                className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground">

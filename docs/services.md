@@ -114,7 +114,7 @@ end up. The senders, and the name and avatar each shows on Discord, are in
 | `download-issues` | musicguard, songdrop, videodrop, vpnguard, dubkeeper | files quarantined, suspect, flagged or held; songs missing after a download, back, or given up; videos that failed, the media disk nearly full; VPN reconnects; upgrades that lost audio |
 | `requests` | clipseerr | a song or a music video asked for, got, or not found by any service |
 | `cameras` | camwatch, carwatch | a camera dark, and back; the Clio 4 or the Ford left its spot, or is back, with a close-up, the street, the way it went and the clip |
-| `alerts` | Netdata, NetAlertX, watchdog (data disk, self-test, SMART), mediascan, updater (failures), subfeed | something is wrong with the machine or the network; a feed failing, and working again |
+| `alerts` | Netdata, NetAlertX, watchdog (data disk, self-test, SMART), mediascan, updater (failures), subfeed, clipseerr | something is wrong with the machine or the network; a feed failing, and working again; a clipseerr page or request that crashed, videos that no longer play (once a day each) |
 | `updates` | updater, Diun | a service updated, a manual update waiting, a new image |
 
 Each message has a title, a Markdown body and a type (`info`, `success`,

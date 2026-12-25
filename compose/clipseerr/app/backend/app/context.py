@@ -5,7 +5,7 @@ import time
 
 from batlab_common.lyrics import Stanzarr
 
-from . import config, credits, events, libraries, notifications, outbound, services
+from . import __version__, config, credits, events, libraries, notifications, outbound, services
 from .accounts import open_accounts
 from .cache import Cache
 from .catalog.frames import Frames
@@ -18,6 +18,7 @@ from .hotlist import HotList
 from .integrations import Integrations
 from .known import Known
 from .settings import SettingsStore
+from .troubles import Troubles
 from .tracker.engine import Engine
 from .tracker.store import Requests
 
@@ -36,6 +37,9 @@ catalog.stanzarr = Stanzarr(conf.stanzarr_url, conf.stanzarr_api_key, "clipseerr
 catalog.verdicts = Verdicts(cache, on_judged=lambda: cache.forget("hot:"))
 # yt-dlp, in a process of its own (catalog/reader.py).
 reader = Reader()
+# What breaks in clipseerr itself, told on Discord.
+troubles = Troubles(db, url=conf.apprise_url if conf.alerts_tag else "", tag=conf.alerts_tag, version=__version__)
+reader.on_trouble = troubles.tell
 clips = Clips(conf.state_dir / "previews", reader)
 # A video's moments: frames from YouTube's storyboard (catalog/frames.py).
 frames = Frames(conf.state_dir / "frames", reader)

@@ -44,6 +44,8 @@ class Config:
     # Made on the first start only, when given (seed.py).
     apprise_url: str
     apprise_tag: str
+    # The channel clipseerr's own troubles go to (troubles.py), through the same Apprise; none: not told.
+    alerts_tag: str
     aurral_url: str
     aurral_api_key: str
     songdrop_url: str
@@ -80,6 +82,7 @@ def load() -> Config:
         hot_feeds_key=_text("CLIPSEERR_HOT_FEEDS_KEY"),
         apprise_url=_text("CLIPSEERR_APPRISE_URL"),
         apprise_tag=_text("CLIPSEERR_APPRISE_TAG"),
+        alerts_tag=_text("CLIPSEERR_ALERTS_TAG"),
         aurral_url=_text("CLIPSEERR_AURRAL_URL"),
         aurral_api_key=_text("CLIPSEERR_AURRAL_API_KEY"),
         songdrop_url=_text("CLIPSEERR_SONGDROP_URL"),

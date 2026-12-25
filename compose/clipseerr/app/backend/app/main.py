@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, integrations, problems, seed
 from .auth import RequestLog, gate, principal
 from .context import (accounts, cache, catalog, conf, credit_store, db, engine, frames, http, library, library_store,
-                      notification_store, notifier, reader, service_store)
+                      notification_store, notifier, reader, service_store, troubles)
 from .routes import PUBLIC, ROUTERS
 from .tracker import store as request_store
 
@@ -81,6 +81,7 @@ async def lifespan(_app: FastAPI):
     await library.stop()
     await reader.stop()
     await notifier.drain()
+    await troubles.drain()
     await http.aclose()
     db.close()
 
@@ -168,6 +169,9 @@ async def invalid_request(_request: Request, exc: RequestValidationError):
 async def unexpected(request: Request, exc: Exception):
     reference = request.scope.get("state", {}).get("request_id", "?")
     log.error("unhandled error in %s %s [%s]", request.method, request.url.path, reference, exc_info=exc)
+    route = getattr(request.scope.get("route"), "path", request.url.path)
+    troubles.tell(f"server:{type(exc).__name__}:{route}", "The server had an error", {
+        "Page": f"{request.method} {route}", "Error": f"{type(exc).__name__}: {exc}", "Reference": f"{reference} in clipseerr's log"})
     return _error(500, f"Something went wrong on the server (reference {reference}: clipseerr's log says what).")
 
 
@@ -196,8 +200,9 @@ def api_home():
 api_not_found(app, docs="/api/docs")
 
 
-# The page's own files; the videos' pictures from wherever their sites keep them; YouTube's player in a frame.
-PAGE_POLICY = ("default-src 'self'; img-src 'self' data: https:; media-src 'self'; style-src 'self' 'unsafe-inline'; "
+# The page's own files; the videos' pictures from wherever their sites keep them; a video straight from
+# YouTube's servers (GET /streams), or in YouTube's player, in a frame.
+PAGE_POLICY = ("default-src 'self'; img-src 'self' data: https:; media-src 'self' https://*.googlevideo.com; style-src 'self' 'unsafe-inline'; "
                "script-src 'self'; connect-src 'self'; frame-src https://www.youtube-nocookie.com https://www.youtube.com; "
                "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 

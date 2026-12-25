@@ -102,6 +102,35 @@ class Api(unittest.TestCase):
             server.should_exit = True
             thread.join(5)
 
+    def test_a_direct_video_and_why_there_is_none(self):
+        from app.catalog.reader import Busy
+        from app.context import reader
+
+        async def single(youtube_id, fresh=False):
+            if youtube_id[0] == "b":
+                raise Busy(3600)
+            if youtube_id[0] == "g":
+                raise LookupError("gone")
+            return {"url": "https://r1.googlevideo.com/v", "height": 360, "expires_at": 1} if youtube_id[0] == "v" else None
+
+        with mock.patch.object(reader, "single", single):
+            self.assertEqual(self.admin.get(f"/api/v1/streams/{'v' * 11}").json()["height"], 360)
+            for first, status in (("n", 404), ("g", 404), ("b", 429)):
+                self.assertEqual(self.admin.get(f"/api/v1/streams/{first * 11}").status_code, status)
+            self.assertEqual(TestClient(app).get(f"/api/v1/streams/{'v' * 11}").status_code, 401)
+        self.assertIn("media-src 'self' https://*.googlevideo.com;", self.admin.get("/").headers["content-security-policy"])
+
+    def test_the_page_says_what_broke(self):
+        from app.context import troubles
+
+        told = []
+        with mock.patch.object(troubles, "tell", lambda key, subject, lines, sure=1: told.append((subject, sure))):
+            for kind in ("page", "script"):
+                body = {"kind": kind, "message": "x is undefined", "where": "/watch/yt:a"}
+                self.assertEqual(self.sara.post("/api/v1/reports", json=body, headers=PAGE).status_code, 204)
+        self.assertEqual(told, [("A page crashed", 1), ("The page had an error", 3)])
+        self.assertEqual(TestClient(app).post("/api/v1/reports", json=body, headers=PAGE).status_code, 401)
+
     def test_each_sees_their_own_requests(self):
         mine = self.sara.get("/api/v1/requests").json()
         self.assertEqual([r["id"] for r in mine["requests"]], [self.hers])

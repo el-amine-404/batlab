@@ -67,6 +67,8 @@ services:
       # The first notification: Discord's #requests, through Apprise.
       - CLIPSEERR_APPRISE_URL=http://apprise:8000/notify/clipseerr
       - CLIPSEERR_APPRISE_TAG=requests
+      # What breaks in clipseerr itself (app/troubles.py) goes to #alerts, the same way.
+      - CLIPSEERR_ALERTS_TAG=alerts
     volumes:
       # The database: requests, services (with Aurral's API key), settings, cache.
       - ${VOLUMES_ROOT}/clipseerr:/state

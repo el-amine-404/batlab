@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { Link, useRouteError } from "react-router";
 
 import { Button } from "@/components/ui/button";
+import { report } from "@/lib/trouble";
 import { isStaleCode, reloadForUpdate } from "@/lib/reload";
 
 /**
@@ -15,7 +16,8 @@ export function RouteError() {
   const stale = isStaleCode(error);
   useEffect(() => {
     if (stale) reloadForUpdate();
-  }, [stale]);
+    else if (error instanceof Error) report("page", String(error));
+  }, [stale, error]);
 
   return (
     <div className="flex min-h-[60dvh] flex-col items-center justify-center gap-4 px-6 text-center" role="alert">

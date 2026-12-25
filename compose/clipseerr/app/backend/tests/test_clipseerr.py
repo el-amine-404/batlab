@@ -294,7 +294,7 @@ class _Reader:
     def __init__(self):
         self.asked = []
 
-    async def read(self, youtube_id, way="light", admit=None):
+    async def read(self, youtube_id, way="light", admit=None, fresh=False):
         if admit:
             admit()
         self.asked.append((youtube_id, way))
@@ -323,6 +323,8 @@ for line in sys.stdin:
     if q["id"] == "dies": sys.exit(1)
     if q["id"] == "hangs": time.sleep(60)
     if q["id"] == "bot": a = {"error": "Sign in to confirm you\u2019re not a bot."}
+    elif q["id"].startswith("private"): a = {"error": "Private video."}
+    elif q["id"].startswith("bad"): a = {"error": "Unable to extract"}
     elif q["id"] == "age": a = {"error": "Sign in to confirm your age."}
     else: a = {"duration": 1, "streams": [], "board": None, "pid": os.getpid()}
     print(json.dumps(a), flush=True)
@@ -393,7 +395,7 @@ for line in sys.stdin:
             await asyncio.gather(left, waiting, return_exceptions=True)
             self.assertEqual(counted, ["left"])
             self.assertEqual((await r.read("next"))["pid"], pid)
-            self.assertIn("left", r._kept)
+            self.assertIn(("left", "light"), r._kept)
             self.assertNotIn("never begun", r._kept)
 
         self.reading(scenario)
@@ -476,6 +478,125 @@ for line in sys.stdin:
         self.assertEqual(found["streams"], [{"url": "u", "headers": {"User-Agent": "b"}}])
         self.assertEqual((found["board"]["width"], found["board"]["sheets"]), (0, ["s0"]))
         self.assertIsNone(reader.digest({"duration": 9})["board"])
+
+    def test_the_one_file_a_browser_plays(self):
+        from app.catalog import reader
+
+        def fmt(height, ext="mp4", protocol="https", audio="mp4a", url="https://x/v?expire=1700&k=1"):
+            return {"url": url, "height": height, "ext": ext, "protocol": protocol, "vcodec": "avc1", "acodec": audio}
+
+        found = reader.digest({"formats": [fmt(360), fmt(1080, audio="none"), fmt(720, protocol="m3u8_native"),
+                                           fmt(480, ext="webm"), fmt(144)]})["single"]
+        self.assertEqual((found["height"], found["expires_at"]), (360, 1700))
+        self.assertIsNone(reader.digest({"formats": [fmt(1080, audio="none")]})["single"])
+
+    def test_a_full_answer_serves_both_ways_unless_a_fresh_one_is_asked(self):
+        async def scenario(r, _):
+            r.READS = 1
+            asked = [("a", "full", False), ("a", "light", False), ("a", "full", False), ("a", "full", True)]
+            return [(await r.read(v, way, fresh=fresh))["pid"] for v, way, fresh in asked]
+
+        first, light, full, fresh = self.reading(scenario)
+        self.assertEqual((first, first), (light, full))
+        self.assertNotEqual(first, fresh)
+
+    def test_one_file_the_quick_way_then_the_full_one(self):
+        from app.catalog import reader
+
+        async def scenario(r, _):
+            asked = []
+
+            async def read(youtube_id, way, fresh=False):
+                asked.append(way)
+                if youtube_id == "private":
+                    raise LookupError("Private video")
+                if way == "single" and youtube_id != "quick":
+                    raise LookupError("no such format")
+                return {"single": {"url": way}}
+
+            r.read = read
+            self.assertEqual((await r.single("quick"))["url"], "single")
+            self.assertEqual((await r.single("slow"))["url"], "full")
+            with self.assertRaises(LookupError):
+                await r.single("private")
+            self.assertEqual(asked, ["single", "single", "full", "single"])
+            self.assertIsNone(reader.GONE.search("Requested format is not available. Use --list-formats"))
+
+        self.reading(scenario)
+
+    def test_failures_of_several_videos_are_a_trouble_private_ones_are_not(self):
+        async def scenario(r, _):
+            told = []
+            r.on_trouble = lambda key, *_: told.append(key)
+            r.TROUBLE, r.TIMEOUT = 2, {"light": 10}
+            for v in ("age", "private1", "private2", "bad1"):
+                with self.assertRaises(LookupError):
+                    await r.read(v)
+            await r.read("fine")
+            with self.assertRaises(LookupError):
+                await r.read("bad2")
+            self.assertEqual(told, [])
+            with self.assertRaises(LookupError):
+                await r.read("bad3")
+            self.assertEqual(told, ["reader"])
+
+        self.reading(scenario)
+
+
+class TroublesTold(unittest.TestCase):
+    def setUp(self):
+        from app import troubles
+
+        self.sent = []
+        self.db = Database(Path(tempfile.mkdtemp()) / "t.db")
+        self.addCleanup(self.db.close)
+        self.make = lambda send=None: troubles.Troubles(
+            self.db, url="http://x/notify/y", tag="alerts", version="1.2.3",
+            send=send or (lambda url, title, body, **more: self.sent.append((title, body, more["tag"]))))
+
+    def run_with(self, *steps, send=None):
+        async def run():
+            t = self.make(send)
+            for step in steps:
+                step(t)
+            await t.drain()
+
+        asyncio.run(run())
+
+    def test_told_once_a_day_even_after_a_restart(self):
+        bug = lambda t: t.tell("k", "The server had an error", {"Error": "boom"})
+        self.run_with(bug, bug)
+        self.run_with(bug)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0][0], "The server had an error")
+        self.assertIn("**Version** 1.2.3", self.sent[0][1])
+
+    def test_only_when_sure_and_never_a_flood(self):
+        self.run_with(*[lambda t: t.tell("k", "s", {}, sure=3)] * 2)
+        self.assertEqual(self.sent, [])
+        self.run_with(*[lambda t, n=n: t.tell(f"k{n}", "s", {}) for n in range(40)])
+        self.assertEqual(len(self.sent), 10)
+
+    def test_one_video_is_not_a_trouble_several_are(self):
+        self.run_with(*[lambda t: t.unplayed("a", "A", "why")] * 5, lambda t: t.unplayed("b", "B", "why"))
+        self.assertEqual(self.sent, [])
+        self.run_with(*[lambda t, v=v: t.unplayed(v, v.upper(), "why") for v in "abc"])
+        self.assertIn("**Videos** A, B, C", self.sent[0][1])
+
+    def test_no_address_key_nor_mention_goes_out(self):
+        from app.troubles import clean
+
+        self.assertEqual(clean("GET https://r1.googlevideo.com/videoplayback?sig=SECRET failed\n@everyone"),
+                         "GET https://r1.googlevideo.com/videoplayback failed (at)everyone")
+
+    def test_not_sent_is_tried_again_next_time(self):
+        def down(*_, **__):
+            raise RuntimeError("Apprise is down")
+
+        bug = lambda t: t.tell("k", "s", {})
+        self.run_with(bug, send=down)
+        self.run_with(bug)
+        self.assertEqual(len(self.sent), 1)
 
 
 class PreviewRelay(unittest.TestCase):

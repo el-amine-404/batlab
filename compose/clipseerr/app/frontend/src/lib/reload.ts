@@ -21,7 +21,8 @@ export function reloadForUpdate(): boolean {
   } catch {
     // no storage: reload anyway, once per page load at most by the browser's own course
   }
-  window.location.reload();
+  // Only into a server that answers: with the line down, the page shown is better than the browser's error.
+  void fetch("/api/v1/health").then((answer) => { if (answer.ok) window.location.reload(); }).catch(() => undefined);
   return true;
 }
 

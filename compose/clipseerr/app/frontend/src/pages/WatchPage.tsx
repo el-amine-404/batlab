@@ -12,7 +12,7 @@ import type { Shelf, Version, Video, VideoDetail } from "@/lib/api";
 import { Moments } from "@/components/video/Moments";
 import { CreditsPanel, LyricsPanel } from "@/components/video/SongInfo";
 import { TagBadge } from "@/components/video/TagBadge";
-import { prefetchArtist, prefetchVideo, queryClient, useAlbum, useArtist, useCredits, useHotPick, useHotPicks, useLyrics, useVersions,
+import { prefetchArtist, prefetchVideo, queryClient, useAlbum, useArtist, useCredits, useHotPick, useHotPicks, useLyrics, useStream, useVersions,
          useVideo } from "@/lib/queries";
 import { ago, clock, cn, day, upcoming } from "@/lib/utils";
 
@@ -252,6 +252,8 @@ function MoreFrom({ video }: { video: VideoDetail }) {
 export function WatchPage() {
   const { id = "" } = useParams();
   const { data, error, refetch } = useVideo(id);
+  // Where it plays from takes the longest to find: asked first, not after its details.
+  useStream(id.startsWith("yt:") ? id.slice(3) : null);
   const preview = useMemo(() => (data ? undefined : listed(id)), [data, id]);
   const video = data ?? preview;
   // A YouTube video plays at once, from what its card knew; the details (its song, its links) follow.

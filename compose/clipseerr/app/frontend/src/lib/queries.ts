@@ -6,7 +6,7 @@
 import { keepPreviousData, QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { ACTIVE, api, errorText, type Family, type Kind, PAGE, type Page, type Request, type SearchResults, type Shelf, type TagSort } from "./api";
+import { ACTIVE, api, errorText, type Family, type Kind, PAGE, type Page, type Request, type SearchResults, type Shelf, type Stream, type TagSort } from "./api";
 
 const MINUTE = 60_000;
 
@@ -92,6 +92,43 @@ export const useArtist = (id: string, enabled = true) =>
   useQuery({ queryKey: keys.artist(id), queryFn: ({ signal }) => api.artist(id, signal), enabled: enabled && !!id });
 export const useVideo = (id: string) =>
   useQuery({ queryKey: keys.video(id), queryFn: ({ signal }) => api.video(id, signal), staleTime: 60 * MINUTE });
+
+/*
+ * Where a video plays from: YouTube's address of it, good for hours. Finding
+ * it takes a few seconds, so its page asks before play is pressed (useStream),
+ * and the player takes the answer (findStream).
+ */
+const stream = (youtubeId: string | null, fresh = false) => ({
+  queryKey: ["stream", youtubeId], retry: false, staleTime: 60 * MINUTE,
+  queryFn: ({ signal }: { signal: AbortSignal }) => api.stream(youtubeId!, fresh, signal),
+});
+export const useStream = (youtubeId: string | null) =>
+  useQuery({ ...stream(youtubeId), enabled: !!youtubeId, retryOnMount: false, refetchOnWindowFocus: false, refetchOnReconnect: false });
+
+/** Its answer waited for this long: past it, another way to play is sooner. */
+const STREAM_WAIT = 30_000;
+
+export async function findStream(youtubeId: string, fresh = false): Promise<string> {
+  const key = ["stream", youtubeId];
+  const known = queryClient.getQueryState<Stream, Error>(key);
+  if (!fresh) {
+    // Refused a moment ago: not asked twice.
+    if (known?.status === "error" && known.fetchStatus === "idle" && Date.now() - known.errorUpdatedAt < MINUTE) throw known.error;
+    if (known?.data?.expires_at && known.data.expires_at * 1000 < Date.now() + 10 * MINUTE) fresh = true;
+  }
+  let timer: number | undefined;
+  const late = new Promise<never>((_, fail) => {
+    timer = window.setTimeout(() => fail(new Error("YouTube took too long to give this video.")), STREAM_WAIT);
+  });
+  try {
+    if (!fresh) return (await Promise.race([queryClient.fetchQuery(stream(youtubeId)), late])).url;
+    const found = await Promise.race([api.stream(youtubeId, true), late]);
+    queryClient.setQueryData(key, found);
+    return found.url;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 export const useVersions = (id: string, enabled = true) =>
   useQuery({ queryKey: keys.versions(id), queryFn: ({ signal }) => api.versions(id, signal), enabled: enabled && !!id, staleTime: 60 * MINUTE });

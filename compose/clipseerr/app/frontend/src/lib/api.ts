@@ -9,6 +9,7 @@ type Schemas = components["schemas"];
 
 export type Video = Schemas["Video"];
 export type VideoDetail = Schemas["VideoDetail"];
+export type Stream = Schemas["Stream"];
 export type Shelf = Schemas["Shelf"];
 export type Checks = Schemas["Checks"];
 export type Version = Schemas["Version"];
@@ -33,7 +34,8 @@ export type Kind = Request["kind"];
 export type Attempt = Schemas["Attempt"];
 export type VideoRequests = Schemas["VideoRequests"];
 export type Integration = Schemas["Integration"];
-export type IntegrationIn = Schemas["IntegrationIn"];
+/** The body of every family of integrations (services, notifications…): each has its own types and events. */
+export type IntegrationIn = Omit<Schemas["NotificationsIn"], "type" | "events"> & { type: string; events?: string[] | null };
 export type IntegrationType = Schemas["IntegrationType"];
 export type IntegrationTypes = Schemas["IntegrationTypes"];
 export type IntegrationField = Schemas["IntegrationField"];
@@ -135,6 +137,9 @@ export const api = {
   album: (id: string, signal?: AbortSignal) => request<AlbumPage>(`/albums/${encodeURIComponent(id)}`, { signal }),
   artist: (id: string, signal?: AbortSignal) => request<ArtistPage>(`/artists/${encodeURIComponent(id)}`, { signal }),
   video: (id: string, signal?: AbortSignal) => request<VideoDetail>(`/videos/${encodeURIComponent(id)}`, { signal }),
+  /** Where a video plays from directly; fresh: the last address didn't play. */
+  stream: (youtubeId: string, fresh = false, signal?: AbortSignal) =>
+    request<Stream>(`/streams/${encodeURIComponent(youtubeId)}${fresh ? "?fresh=true" : ""}`, { signal }),
   versions: (id: string, signal?: AbortSignal) => request<Versions>(`/videos/${encodeURIComponent(id)}/versions`, { signal }),
   views: (youtubeIds: string[]) =>
     request<{ views: Record<string, string>; released?: Record<string, string> }>(`/views?ids=${youtubeIds.join(",")}`),

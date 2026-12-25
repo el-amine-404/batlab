@@ -538,8 +538,22 @@ Jellyfin play. Its API reference is at `/api/docs` on the service.
   available" when neither has them.
 - **Watch.** The video, or the song alone (its official audio on YouTube
   Music, found by title, artist and length: a video often runs longer than
-  its song), or Apple's 30 s preview. Nothing loads from YouTube until play
-  is pressed. Some videos refuse to play on other pages; they link to YouTube.
+  its song), or Apple's 30 s preview. Nothing plays until play
+  is pressed.
+- **How a video plays.** In clipseerr's own player ([Video.js 10](https://videojs.org):
+  keys, gestures, speed, small window, pictures over the time bar), straight
+  from YouTube's servers: the page asks `GET /streams/{id}` for the address of
+  the one file that holds picture and sound (360p) as soon as it opens
+  (5-10 s: YouTube refuses some addresses, and the next is tried). When the
+  video is refused or nothing moves for 10 s, it goes on from the same second
+  another way: the same address again, a new one, YouTube's player in a frame;
+  then a message with *Try again* and *Open on YouTube*
+  (`components/video/Screen.tsx`). With the line down it waits, and says so.
+- **Its own troubles** go to `#alerts` (`app/troubles.py`): a page or a request
+  that crashed, three videos within an hour that nothing plays, YouTube
+  blocking the address or no longer readable. Each at most once a day, ten a
+  day in all; a slow line, a private video or a failure that fixed itself is
+  not told. Off without `CLIPSEERR_ALERTS_TAG`.
 - **Previews and moments.** Resting on a card plays 15 s of its video, cut
   once and kept (500 MB at most); a video's page shows frames along it. yt-dlp
   finds both in one helper process (`catalog/reader.py`), one video at a time,

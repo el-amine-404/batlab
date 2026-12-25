@@ -316,7 +316,8 @@ class Clips:
             # YouTube refuses a stream now and then: the second time, asked the other way.
             for way in (LIGHT, FULL):
                 try:
-                    found = await self._reader.read(youtube_id, way, self._admit if way == LIGHT else None)
+                    found = await self._reader.read(youtube_id, way, self._admit if way == LIGHT else None,
+                                                    fresh=way == FULL)
                     await cut(found, out)
                     break
                 except Busy:

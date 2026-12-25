@@ -6,6 +6,7 @@ import { RouterProvider } from "react-router";
 import { router } from "./app/router";
 import { AuthGate } from "./lib/auth";
 import "./lib/reload";
+import "./lib/trouble";
 import { queryClient } from "./lib/queries";
 import "./index.css";
 
