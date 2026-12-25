@@ -599,6 +599,135 @@ class TroublesTold(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
 
 
+class HdStream(unittest.TestCase):
+    """YouTube's files handed on as HLS, against a YouTube made here."""
+
+    @staticmethod
+    def file(parts, version=0, pad=0):
+        import struct
+
+        sidx = struct.pack(">BxxxII", version, 1, 1000) + struct.pack(">QQ" if version else ">II", 0, 0)
+        sidx += struct.pack(">HH", 0, len(parts)) + b"".join(struct.pack(">III", len(p), 5000, 0) for p in parts)
+        moov = b"m" * (20 + pad)
+        return (struct.pack(">I4s", 8 + len(moov), b"moov") + moov + struct.pack(">I4s", 8 + len(sidx), b"sidx") + sidx
+                + b"".join(parts))
+
+    def setUp(self):
+        import httpx
+
+        from app.catalog import hd
+
+        self.hd = hd
+        self.parts = [bytes([n]) * (700_000 + n) for n in range(4)]
+        self.data = self.file(self.parts)
+        self.bad, self.asked, self.reads = set(), [], []
+
+        def youtube(request):
+            start, end = map(int, request.headers["range"].removeprefix("bytes=").split("-"))
+            self.asked.append(end - start + 1)
+            if request.url.path in self.bad:
+                return httpx.Response(403)
+            piece = self.data[start:end + 1]
+            return httpx.Response(206, stream=Arrives(piece),
+                                  headers={"Content-Range": f"bytes {start}-{start + len(piece) - 1}/{len(self.data)}"})
+
+        test = self
+        self.cut = []
+
+        class Arrives(httpx.AsyncByteStream):
+            """An answer that comes bit by bit; one of those in cut stops short."""
+
+            def __init__(self, data):
+                self.data = data
+
+            async def __aiter__(self):
+                for at in range(0, len(self.data), 65536):
+                    if at and test.cut:
+                        test.cut.pop()
+                        raise httpx.ReadError("cut off")
+                    yield self.data[at:at + 65536]
+
+        class Reads:
+            async def read(self, youtube_id, way, admit=None, fresh=False):
+                test.reads.append(fresh)
+                n = len(test.reads)
+                return {"tracks": [{"id": name, "height": h, "width": h * 2, "fps": 24, "codec": "c", "rate": 100.5, "size": 9,
+                                    "url": f"https://yt/{n}/{name}?expire={int(time.time()) + 9999}", "headers": {}}
+                                   for name, h in (("137", 1080), ("134", 360), ("140", 0))]}
+
+        self.make = lambda: hd.Hd(Reads(), httpx.AsyncClient(transport=httpx.MockTransport(youtube)))
+
+    def test_the_lists(self):
+        async def run():
+            h = self.make()
+            return await h.master("v"), await h.playlist("v", "134")
+
+        qualities, one = asyncio.run(run())
+        self.assertLess(qualities.index("134.m3u8"), qualities.index("137.m3u8"))
+        self.assertIn('URI="140.m3u8"', qualities)
+        begin = len(self.data) - sum(map(len, self.parts))
+        self.assertIn(f"#EXT-X-BYTERANGE:700000@{begin}\n134.mp4", one)
+        self.assertIn(f"#EXT-X-BYTERANGE:700001@{begin + 700000}\n", one)
+        self.assertIn("#EXT-X-TARGETDURATION:6", one)
+        self.assertEqual(self.reads, [False])
+
+    def test_an_index_of_either_kind_even_far_in(self):
+        for version, pad in ((1, 0), (0, 200_000)):
+            data = self.file([b"x" * 50], version, pad)
+            found = self.hd.index(data)
+            self.assertEqual((data[found.begin:], found.parts), (b"x" * 50, [(50, 5.0)]))
+            if pad:
+                self.assertGreater(self.hd.index(data[:65536]), pad)
+        with self.assertRaises(LookupError):
+            self.hd.index(b"\0\0\0\x08free")
+
+    def test_the_bytes_in_pieces_and_past_a_refused_address(self):
+        async def run():
+            h = self.make()
+            last, size, pieces = await h.read("v", "134", 10, 2_500_000)
+            got = b""
+            async for piece in pieces:
+                got += piece
+                # Half way through, YouTube stops taking the address.
+                if not self.bad:
+                    self.bad.add("/1/134")
+                    h._videos["v"].read_at -= 60
+            return last, size, got
+
+        last, size, got = asyncio.run(run())
+        self.assertEqual((last, size), (2_500_000, len(self.data)))
+        self.assertEqual(got, self.data[10:2_500_001])
+        self.assertLessEqual(max(self.asked), self.hd.PIECE)
+        self.assertEqual(self.reads, [False, True])
+
+    def test_an_answer_cut_off_goes_on_from_there(self):
+        async def run():
+            _, _, pieces = await self.make().read("v", "134", 0, None)
+            self.cut += [1, 1]
+            return b"".join([piece async for piece in pieces])
+
+        self.assertEqual(asyncio.run(run()), self.data)
+
+    def test_refused_for_good_ends_soon(self):
+        self.bad = {f"/{n}/134" for n in range(9)}
+        with self.assertRaises(LookupError):
+            asyncio.run(self.make().read("v", "134", 0, None))
+        self.assertLessEqual(len(self.reads), 2)
+
+    def test_which_files_are_handed_on(self):
+        from app.catalog import reader
+
+        def fmt(name, height, vcodec="avc1.4d", acodec="none", tbr=100, **more):
+            return {"format_id": name, "url": "https://x", "protocol": "https", "height": height, "width": height and height * 2,
+                    "vcodec": vcodec, "acodec": acodec, "tbr": tbr, **more}
+
+        found = reader._tracks({"formats": [
+            fmt("134", 360), fmt("134b", 360, tbr=200), fmt("137", 1080), fmt("400", 1440, "av01"), fmt("264", 1440), fmt("18", 360, acodec="mp4a"),
+            fmt("140", None, "none", "mp4a.40.2"), fmt("140-1", None, "none", "mp4a.40.2", 200, language_preference=-5),
+            fmt("251", None, "none", "opus")]})
+        self.assertEqual([(t["id"], t["height"]) for t in found], [("134b", 360), ("137", 1080), ("140", 0)])
+
+
 class PreviewRelay(unittest.TestCase):
     """ffmpeg's open reads, asked of a YouTube that refuses more than a piece at once."""
 

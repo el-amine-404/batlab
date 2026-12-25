@@ -1,10 +1,10 @@
 import { ExternalLink, Loader2, RotateCw } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ApiError, api, type VideoDetail } from "@/lib/api";
 import { listen, playback } from "@/lib/playback";
-import { findStream } from "@/lib/queries";
+import { findHd, findStream } from "@/lib/queries";
 import { report } from "@/lib/trouble";
 
 import type { Source, Why } from "./Direct";
@@ -75,19 +75,26 @@ function YouTube({ id, mode, start, title, onTrouble }: {
 }
 
 type Stage =
-  | { name: "finding"; note: string }
+  | { name: "finding" }
   | { name: "direct"; source: Source }
   | { name: "youtube"; at: number }
   | { name: "failed"; detail: string };
 
-/** What is tried, in order, when the video stops: the same address again, a new one, YouTube's own player. */
-type Step = "again" | "fresh" | "youtube";
+/**
+ * The ways to play a YouTube video, best first: at any quality, through
+ * clipseerr (HLS, found in about 2 s); again, with what clipseerr finds anew;
+ * the one 360p file, straight from YouTube's servers; at a new address;
+ * YouTube's own player.
+ */
+type Step = "hd" | "again" | "file" | "fresh" | "youtube";
+const STEPS: Step[] = ["hd", "again", "file", "fresh", "youtube"];
+const words = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const isDown = (error: unknown) => error instanceof ApiError && error.status === 0;
 
 /**
- * Plays a video, one way or another. First straight from YouTube's servers,
- * in our own player; whatever goes wrong, the next way goes on from the same
- * second. When none is left, it says so, with what to do. Never a black
- * picture that says nothing.
+ * Plays a video, one way or another. Whatever goes wrong, the next way goes
+ * on from the same second. When none is left, it says so, with what to do.
+ * Never a black picture that says nothing.
  */
 export function Screen({ video, mode, id, start, title }: {
   video: VideoDetail;
@@ -97,84 +104,96 @@ export function Screen({ video, mode, id, start, title }: {
   start: number;
   title: string;
 }) {
-  const [stage, setStage] = useState<Stage>({ name: "finding", note: "Getting the video…" });
+  const [stage, setStage] = useState<Stage>({ name: "finding" });
+  const [waiting, setWaiting] = useState<string | null>(null);
   const steps = useRef<Step[]>([]);
+  const current = useRef<Step>("hd");
   const whys = useRef<string[]>([]);
   const turn = useRef(0);
-  const alive = useRef(0);
-  const plan = useCallback((): Step[] => {
-    if (!id) return ["again"];
-    // The official audio plays anywhere; a video may not.
-    return mode === "audio" || video.embeddable ? ["again", "fresh", "youtube"] : ["again", "fresh"];
-  }, [id, mode, video.embeddable]);
+  const run = useRef(0);
+  // YouTube's player: the official audio plays anywhere, a video may not.
+  const framed = mode === "audio" || video.embeddable;
+  const after = (step: Step) => STEPS.slice(STEPS.indexOf(step) + 1).filter((next) => next !== "youtube" || framed);
 
-  const next = useCallback(async (at: number, why?: Why) => {
-    const run = alive.current;
-    const gone = () => run !== alive.current;
-    // An address that was refused is refused again.
-    if (why === "refused" && id) steps.current = steps.current.filter((step) => step !== "again");
-    const step = steps.current.shift();
-    if (!step) {
-      setStage({ name: "failed", detail: whys.current.at(-1) ?? "" });
-      if (id) report("player", whys.current.join(" · "), { video: id, title });
+  /** Waits for clipseerr to answer, when the line is down: nothing else would play either. False: the page has moved on. */
+  const line = async (mine: number): Promise<{ waited: boolean } | null> => {
+    for (let waited = false; ; waited = true) {
+      const up = await api.up();
+      if (mine !== run.current) return null;
+      if (up) {
+        setWaiting(null);
+        return { waited };
+      }
+      setWaiting("No connection. It goes on when it's back.");
+      await new Promise((done) => window.setTimeout(done, 3000));
+      if (mine !== run.current) return null;
+    }
+  };
+
+  const play = async (at: number, why?: Why) => {
+    const mine = ++run.current;
+    if (!id) {
+      if (why && why !== "back") setStage({ name: "failed", detail: "" });
+      else setStage({ name: "direct", source: { url: api.applePreview(video.id), kind: "file", turn: turn.current++, at } });
       return;
     }
-    if (step === "youtube") {
-      setStage({ name: "youtube", at });
-      return;
+    if (why) {
+      const found = await line(mine);
+      if (!found) return;
+      // It was the line: what played plays again.
+      if (found.waited || why === "back") steps.current = [current.current, ...after(current.current)];
+      else whys.current.push(`${current.current === "hd" || current.current === "again" ? "HD" : "The direct video"} ${
+        why === "refused" ? "was refused." : "stopped coming."}`);
     }
-    if (step === "again") {
-      setStage((now) => now.name === "direct" ? { name: "direct", source: { ...now.source, turn: ++turn.current, at } } : now);
-      return;
-    }
-    // Our own server doesn't answer: the line is down, and nothing else would play either. Waited for.
     for (;;) {
-      try {
-        const url = await findStream(id!, true);
-        if (!gone()) setStage({ name: "direct", source: { url, turn: ++turn.current, at } });
-        return;
-      } catch (error) {
-        if (gone()) return;
-        if (error instanceof ApiError && error.status === 0) {
-          setStage({ name: "finding", note: "No connection. It goes on when it's back." });
-          await new Promise((done) => window.setTimeout(done, 3000));
-          if (gone()) return;
-          continue;
-        }
-        whys.current.push(error instanceof Error ? error.message : String(error));
-        void next(at);
+      const step = steps.current.shift();
+      if (!step) {
+        setStage({ name: "failed", detail: whys.current.at(-1) ?? "" });
+        report("player", [...new Set(whys.current)].join(" · "), { video: id, title });
         return;
       }
+      current.current = step;
+      if (step === "youtube") {
+        setStage({ name: "youtube", at });
+        return;
+      }
+      try {
+        const hd = step === "hd" || step === "again";
+        const url = hd ? await findHd(id) : await findStream(id, step === "fresh");
+        if (mine !== run.current) return;
+        setStage({ name: "direct", source: { url, kind: hd ? "hd" : "file", turn: turn.current++, at } });
+        return;
+      } catch (error) {
+        if (mine !== run.current) return;
+        if (isDown(error)) {
+          const found = await line(mine);
+          if (!found) return;
+          // The line was down: the same again. It wasn't: that way is broken, and the next is tried.
+          if (found.waited) {
+            steps.current.unshift(step);
+            continue;
+          }
+        }
+        whys.current.push(words(error));
+        // Not in HD: asked again, the answer would be the same. Nor for the file.
+        const same: Step[] = step === "hd" ? ["again"] : step === "file" ? ["fresh"] : [];
+        steps.current = steps.current.filter((next) => !same.includes(next));
+      }
     }
-  }, [id, title]);
+  };
 
-  const begin = useCallback(async (at: number) => {
-    const run = ++alive.current;
-    steps.current = plan();
+  const begin = (at: number) => {
+    steps.current = ["hd", ...after("hd")];
     whys.current = [];
     turn.current = 0;
-    if (!id) {
-      setStage({ name: "direct", source: { url: api.applePreview(video.id), turn: 0, at: 0 } });
-      return;
-    }
-    setStage({ name: "finding", note: "Getting the video…" });
-    try {
-      const url = await findStream(id);
-      if (run === alive.current) setStage({ name: "direct", source: { url, turn: 0, at } });
-    } catch (error) {
-      if (run !== alive.current) return;
-      const down = error instanceof ApiError && error.status === 0;
-      if (!down) whys.current.push(error instanceof Error ? error.message : String(error));
-      // YouTube said no a moment ago: its own player next, not the same question.
-      steps.current = steps.current.filter((step) => step === "youtube" || (down && step === "fresh"));
-      void next(at);
-    }
-  }, [id, next, plan, video.id]);
+    setStage({ name: "finding" });
+    void play(at);
+  };
 
   useEffect(() => {
-    void begin(start);
+    begin(start);
     return () => {
-      alive.current += 1;
+      run.current += 1;
       playback.attach(null);
     };
     // A new start or video is a new Screen (its key).
@@ -182,7 +201,7 @@ export function Screen({ video, mode, id, start, title }: {
   }, []);
 
   if (stage.name === "finding") {
-    return <Over video={video}><Loader2 className="size-8 animate-spin" />{stage.note}</Over>;
+    return <Over video={video}><Loader2 className="size-8 animate-spin" />{waiting ?? "Getting the video…"}</Over>;
   }
   if (stage.name === "failed") {
     return (
@@ -190,7 +209,7 @@ export function Screen({ video, mode, id, start, title }: {
         <p className="text-base font-semibold">{id ? "This video doesn't play here" : "The preview doesn't play"}</p>
         {stage.detail && <p className="max-w-sm text-white/75">{stage.detail}</p>}
         <div className="flex flex-wrap justify-center gap-2">
-          <Button size="sm" onClick={() => void begin(start)}><RotateCw /> Try again</Button>
+          <Button size="sm" onClick={() => begin(start)}><RotateCw /> Try again</Button>
           {id && (
             <Button size="sm" variant="ghost" asChild>
               <a href={`https://www.youtube.com/watch?v=${id}`} target="_blank" rel="noreferrer"><ExternalLink /> Open on YouTube</a>
@@ -205,7 +224,7 @@ export function Screen({ video, mode, id, start, title }: {
       <YouTube id={id} mode={mode} start={stage.at} title={title}
                onTrouble={() => {
                  whys.current.push("YouTube's own player didn't start either.");
-                 void next(stage.at);
+                 void play(Math.max(stage.at, playback.get().time));
                }} />
     );
   }
@@ -214,14 +233,12 @@ export function Screen({ video, mode, id, start, title }: {
     <Suspense fallback={<Over video={video}><Loader2 className="size-8 animate-spin" />Getting the player…</Over>}>
       <Direct source={stage.source} id={id ?? video.id} mode={mode} title={title}
               moments={mode === "video" ? video.id : undefined}
+              waiting={waiting}
               onFine={() => {
-                steps.current = plan();
+                steps.current = [...(current.current === "again" ? ["again" as const] : []), ...after(current.current)];
                 whys.current = [];
               }}
-              onTrouble={(why, at) => {
-                whys.current.push(why === "refused" ? "YouTube refused the direct video." : "The direct video stopped coming.");
-                void next(at, why);
-              }} />
+              onTrouble={(why, at) => void play(at, why)} />
     </Suspense>
   );
 }

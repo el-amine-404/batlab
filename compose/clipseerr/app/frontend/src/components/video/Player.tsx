@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import type { VideoDetail } from "@/lib/api";
 import { playback } from "@/lib/playback";
-import { useStream } from "@/lib/queries";
+import { useHd } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 import { BrandIcon, SITE_NAMES } from "@/components/ui/brand";
@@ -73,7 +73,7 @@ export function Player({ video }: { video: VideoDetail }) {
   });
 
   const source = (mode === "audio" ? video.audio?.youtube_id : mode === "video" ? video.youtube_id : null) ?? null;
-  useStream(source);
+  useHd(source);
   useEffect(prepare, []);
 
   // Nothing plays any more: whoever follows the player stops.

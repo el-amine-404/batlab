@@ -9,6 +9,7 @@ from . import __version__, config, credits, events, libraries, notifications, ou
 from .accounts import open_accounts
 from .cache import Cache
 from .catalog.frames import Frames
+from .catalog.hd import Hd
 from .catalog.preview import Clips
 from .catalog.reader import Reader
 from .catalog.service import Catalog
@@ -40,6 +41,8 @@ reader = Reader()
 # What breaks in clipseerr itself, told on Discord.
 troubles = Troubles(db, url=conf.apprise_url if conf.alerts_tag else "", tag=conf.alerts_tag, version=__version__)
 reader.on_trouble = troubles.tell
+# The videos in HD, handed on from YouTube.
+hd = Hd(reader, http)
 clips = Clips(conf.state_dir / "previews", reader)
 # A video's moments: frames from YouTube's storyboard (catalog/frames.py).
 frames = Frames(conf.state_dir / "frames", reader)

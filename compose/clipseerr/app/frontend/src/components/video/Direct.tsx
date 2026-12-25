@@ -1,7 +1,8 @@
 import "@videojs/react/video/skin.css";
 
 import { useQuery } from "@tanstack/react-query";
-import { type TextCueInit, useCreateTextTrack, useMedia } from "@videojs/react";
+import { selectError, type TextCueInit, useCreateTextTrack } from "@videojs/react";
+import { HlsJsVideo } from "@videojs/react/media/hlsjs-video";
 import { usePlayer, Video, VideoPlayer, VideoSkin } from "@videojs/react/video";
 import { Loader2 } from "lucide-react";
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
@@ -9,76 +10,70 @@ import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react"
 import { api, type Moments } from "@/lib/api";
 import { type Playback, playback } from "@/lib/playback";
 
-/** What to play: the same address with another turn is asked for again; at: the second it goes on from. */
-export type Source = { url: string; turn: number; at: number };
-export type Why = "stalled" | "refused";
+/**
+ * What to play: "hd" is a list of qualities (HLS), "file" one video file. Each
+ * turn is a new try, with a new video element; at: the second it goes on from.
+ */
+export type Source = { url: string; kind: "hd" | "file"; turn: number; at: number };
+/** stalled: nothing came any more. refused: an error. back: the line is back, the same can go on. */
+export type Why = "stalled" | "refused" | "back";
 
 /** Nothing moved for this long: another way is tried (sooner once one has failed). Said on the video after SAY. */
 const STUCK = 10, AGAIN = 7, SAY = 3;
 /** Played this long without a hitch: what went wrong before is forgotten. */
 const FINE = 20;
 
+type Watched = { media: HTMLVideoElement | null };
+
 /**
  * Watches the video that plays, second by second: says why it waits, and
  * calls onTrouble when it is refused, or when nothing moves any more,
  * whatever the reason. A slow line that still brings something isn't that.
  */
-function Watch({ source, onTrouble, onFine }: { source: Source; onTrouble: (why: Why, at: number) => void; onFine: () => void }) {
-  const media = useMedia() as HTMLVideoElement | null;
+function Watch({ media, source, waiting, onTrouble, onFine }: Watched & {
+  source: Source;
+  /** What Screen waits for, when it does. */
+  waiting: string | null;
+  onTrouble: (why: Why, at: number) => void;
+  onFine: () => void;
+}) {
   const store = usePlayer();
+  const error = usePlayer(selectError)?.error;
   const [note, setNote] = useState<string | null>(null);
   const told = useRef({ onTrouble, onFine });
   told.current = { onTrouble, onFine };
+  const trouble = useRef<(why: Why) => void>(() => undefined);
 
   useEffect(() => {
-    if (!media) return;
+    if (!media?.isConnected) return;
     let wanted = true, still = 0, good = 0, asked = false;
     let time = source.at, end = 0;
-    let target = source.at;
-    const trouble = (why: Why) => {
+    trouble.current = (why) => {
       if (asked) return;
       asked = true;
       setNote("Trying another way…");
-      told.current.onTrouble(why, media.currentTime || target);
+      told.current.onTrouble(why, media.currentTime || source.at);
     };
     const go = () => {
-      if (target > 0 && Math.abs(media.currentTime - target) > 1) media.currentTime = target;
+      if (source.at > 0 && Math.abs(media.currentTime - source.at) > 1) media.currentTime = source.at;
       // Not allowed to start by itself (a phone, minutes after the tap): the play button waits.
-      media.play().catch((error: Error) => { if (error.name === "NotAllowedError") wanted = false; });
+      media.play().catch((problem: Error) => { if (problem.name === "NotAllowedError") wanted = false; });
     };
     const events: [string, () => void][] = [
       ["play", () => { wanted = true; }],
       ["pause", () => { wanted = media.ended; }],
-      ["error", () => {
-        if (!media.error || media.error.code === MediaError.MEDIA_ERR_ABORTED) return;
-        // Its own message stays away: another way is on its way.
-        store.dismissError();
-        // Offline, any answer is an error; it is asked again when the line is back.
-        if (navigator.onLine) trouble("refused");
-      }],
       ["loadedmetadata", go],
     ];
     events.forEach(([name, run]) => media.addEventListener(name, run));
-    const online = () => {
-      if (!wanted || media.readyState > 2) return;
-      target = media.currentTime || target;
-      media.load();
-    };
+    const online = () => { if (wanted && media.readyState < 3) trouble.current("back"); };
     window.addEventListener("online", online);
-    if (source.turn > 0) media.load();
-    else if (media.readyState > 0) go();
+    if (media.readyState > 0) go();
 
     const timer = window.setInterval(() => {
       if (asked) return;
       if (!wanted || media.ended) {
         still = 0;
         setNote(null);
-        return;
-      }
-      // Refused before anyone listened (a fast "no").
-      if (media.error && navigator.onLine) {
-        store.dismissError();
-        trouble("refused");
         return;
       }
       const buffered = media.buffered.length ? media.buffered.end(media.buffered.length - 1) : 0;
@@ -101,27 +96,35 @@ function Watch({ source, onTrouble, onFine }: { source: Source; onTrouble: (why:
       }
       still = fed ? Math.min(still + 1, SAY) : still + 1;
       if (still >= SAY) setNote(fed ? "Slow connection…" : "Waiting for the video…");
-      if (still >= (source.turn ? AGAIN : STUCK)) trouble("stalled");
+      if (still >= (source.turn ? AGAIN : STUCK)) trouble.current("stalled");
     }, 1000);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("online", online);
       events.forEach(([name, run]) => media.removeEventListener(name, run));
+      trouble.current = () => undefined;
     };
-  }, [media, source, store]);
+  }, [media, source]);
 
-  return note && (
+  useEffect(() => {
+    if (!error || !media) return;
+    // Its own message stays away: another way is on its way.
+    store.dismissError();
+    if (error.code !== MediaError.MEDIA_ERR_ABORTED) trouble.current("refused");
+  }, [error, media, store]);
+
+  const text = waiting ?? note;
+  return text && (
     <div role="status" className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-3">
       <span className="flex items-center gap-2 rounded-full bg-black/75 px-3 py-1.5 text-xs font-medium text-white">
-        <Loader2 className="size-3.5 animate-spin" /> {note}
+        <Loader2 className="size-3.5 animate-spin" /> {text}
       </span>
     </div>
   );
 }
 
 /** Tells the page where the video is (lyrics, moments), and lets it move it. */
-function Tell({ mode, id }: { mode: Playback["mode"]; id: string }) {
-  const media = useMedia() as HTMLVideoElement | null;
+function Tell({ media, mode, id }: Watched & { mode: Playback["mode"]; id: string }) {
   useEffect(() => {
     if (!media) return;
     playback.attach((seconds) => {
@@ -142,8 +145,7 @@ function Tell({ mode, id }: { mode: Playback["mode"]; id: string }) {
 const VOLUME = "clipseerr:volume";
 
 /** The volume chosen last, for every video. */
-function Volume() {
-  const media = useMedia() as HTMLVideoElement | null;
+function Volume({ media }: Watched) {
   useEffect(() => {
     if (!media) return;
     try {
@@ -169,8 +171,7 @@ function Volume() {
 /** The player's keys work wherever the page is, not only once the video was clicked; never while typing. */
 const KEYS = /^( |[kmfcijl<>0-9]|Arrow(Left|Right|Up|Down))$/;
 
-function Keys() {
-  const media = useMedia() as HTMLVideoElement | null;
+function Keys({ media }: Watched) {
   useEffect(() => {
     const player = media?.closest<HTMLElement>("[data-player]");
     if (!player) return;
@@ -206,17 +207,18 @@ function Pictures({ id, moments }: { id: string; moments: Moments }) {
 }
 
 /**
- * A video file in Video.js's player: its controls, keys, gestures and menus
- * (https://videojs.org). What to play, and what to do when it doesn't, is
- * Screen's.
+ * The video in Video.js's player: its controls, keys, gestures and menus
+ * (https://videojs.org), the quality's among them. What to play, and what to
+ * do when it doesn't, is Screen's.
  */
-export default function Direct({ source, id, mode, title, moments, onTrouble, onFine }: {
+export default function Direct({ source, id, mode, title, moments, waiting, onTrouble, onFine }: {
   source: Source;
   id: string;
   mode: Playback["mode"];
   title: string;
   /** The clipseerr id of the video whose moments show over the time bar. */
   moments?: string;
+  waiting: string | null;
   onTrouble: (why: Why, at: number) => void;
   onFine: () => void;
 }) {
@@ -224,15 +226,30 @@ export default function Direct({ source, id, mode, title, moments, onTrouble, on
     queryKey: ["frames", moments], queryFn: ({ signal }) => api.frames(moments!, signal),
     enabled: !!moments, staleTime: Infinity, retry: false,
   });
+  const [media, setMedia] = useState<HTMLVideoElement | null>(null);
+  const hls = useMemo(() => ({
+    src: source.url, type: "application/vnd.apple.mpegurl" as const,
+    // No sharper than the player is big (full screen is bigger), until a quality is chosen.
+    capRenditionToPlayerSize: true,
+    engine: { hlsJs: { startPosition: source.at || -1, enableWorker: false, maxBufferLength: 30, backBufferLength: 60,
+                       // Begins as if on a fair line, not on a phone's of 2010, and finds the true speed as it goes.
+                       abrEwmaDefaultEstimate: 2_000_000, testBandwidth: false } },
+  }), [source]);
+  const common = {
+    ref: setMedia, autoPlay: true, playsInline: true, preload: "auto" as const,
+    // Firefox puts its own "Pop out" box over the menus; the player's small window is for the browsers that let it.
+    disablePictureInPicture: !document.pictureInPictureEnabled,
+  };
   return (
     <VideoPlayer title={title}>
       <VideoSkin data-player className="aspect-video w-full"
                  style={{ "--media-border-radius": "0px", "--media-border-color": "transparent", "--media-controls-before-start": "visible" } as CSSProperties}>
-        <Video src={source.url} autoPlay playsInline preload="auto" />
-        <Watch source={source} onTrouble={onTrouble} onFine={onFine} />
-        <Tell mode={mode} id={id} />
-        <Volume />
-        <Keys />
+        {source.kind === "hd" ? <HlsJsVideo key={source.turn} {...common} source={hls} />
+          : <Video key={source.turn} {...common} src={source.url} />}
+        <Watch media={media} source={source} waiting={waiting} onTrouble={onTrouble} onFine={onFine} />
+        <Tell media={media} mode={mode} id={id} />
+        <Volume media={media} />
+        <Keys media={media} />
         {!!data?.frames.length && <Pictures key={id} id={id} moments={data} />}
       </VideoSkin>
     </VideoPlayer>

@@ -102,6 +102,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(detail ?? `The server answered ${response.status}.`, response.status);
   }
   if (response.status === 204) return undefined as T;
+  // Everything is JSON, but a video's list of qualities.
+  if (!response.headers.get("Content-Type")?.includes("json")) return (await response.text()) as T;
   return (await response.json()) as T;
 }
 
@@ -140,6 +142,11 @@ export const api = {
   /** Where a video plays from directly; fresh: the last address didn't play. */
   stream: (youtubeId: string, fresh = false, signal?: AbortSignal) =>
     request<Stream>(`/streams/${encodeURIComponent(youtubeId)}${fresh ? "?fresh=true" : ""}`, { signal }),
+  /** The same at every quality, through clipseerr: a list its player reads (HLS). */
+  hdUrl: (youtubeId: string) => `/api/v1/streams/${encodeURIComponent(youtubeId)}/hd.m3u8`,
+  hd: (youtubeId: string, signal?: AbortSignal) => request<string>(`/streams/${encodeURIComponent(youtubeId)}/hd.m3u8`, { signal }),
+  /** Whether clipseerr answers, within 8 s. */
+  up: () => fetch("/api/v1/health", { cache: "no-store", signal: AbortSignal.timeout(8000) }).then((r) => r.ok, () => false),
   versions: (id: string, signal?: AbortSignal) => request<Versions>(`/videos/${encodeURIComponent(id)}/versions`, { signal }),
   views: (youtubeIds: string[]) =>
     request<{ views: Record<string, string>; released?: Record<string, string> }>(`/views?ids=${youtubeIds.join(",")}`),

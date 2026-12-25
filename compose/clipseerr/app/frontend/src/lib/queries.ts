@@ -6,7 +6,7 @@
 import { keepPreviousData, QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { ACTIVE, api, errorText, type Family, type Kind, PAGE, type Page, type Request, type SearchResults, type Shelf, type Stream, type TagSort } from "./api";
+import { ACTIVE, api, ApiError, errorText, type Family, type Kind, PAGE, type Page, type Request, type SearchResults, type Shelf, type TagSort } from "./api";
 
 const MINUTE = 60_000;
 
@@ -94,40 +94,42 @@ export const useVideo = (id: string) =>
   useQuery({ queryKey: keys.video(id), queryFn: ({ signal }) => api.video(id, signal), staleTime: 60 * MINUTE });
 
 /*
- * Where a video plays from: YouTube's address of it, good for hours. Finding
- * it takes a few seconds, so its page asks before play is pressed (useStream),
- * and the player takes the answer (findStream).
+ * How a video plays: in HD through clipseerr (found in about 2 s), or from
+ * one 360p file on YouTube's servers (5-10 s). The first is found when the
+ * video's page opens (useHd), before play is pressed; the other only when
+ * it is needed.
  */
-const stream = (youtubeId: string | null, fresh = false) => ({
-  queryKey: ["stream", youtubeId], retry: false, staleTime: 60 * MINUTE,
-  queryFn: ({ signal }: { signal: AbortSignal }) => api.stream(youtubeId!, fresh, signal),
+const hd = (youtubeId: string | null) => ({
+  queryKey: ["hd", youtubeId], retry: false, staleTime: 10 * MINUTE,
+  queryFn: ({ signal }: { signal: AbortSignal }) => api.hd(youtubeId!, signal),
 });
-export const useStream = (youtubeId: string | null) =>
-  useQuery({ ...stream(youtubeId), enabled: !!youtubeId, retryOnMount: false, refetchOnWindowFocus: false, refetchOnReconnect: false });
+export const useHd = (youtubeId: string | null) =>
+  useQuery({ ...hd(youtubeId), enabled: !!youtubeId, retryOnMount: false, refetchOnReconnect: false });
 
-/** Its answer waited for this long: past it, another way to play is sooner. */
-const STREAM_WAIT = 30_000;
+/** An answer waited for this long: past it, another way to play is sooner. */
+const WAIT = 30_000;
 
-export async function findStream(youtubeId: string, fresh = false): Promise<string> {
-  const key = ["stream", youtubeId];
-  const known = queryClient.getQueryState<Stream, Error>(key);
-  if (!fresh) {
-    // Refused a moment ago: not asked twice.
-    if (known?.status === "error" && known.fetchStatus === "idle" && Date.now() - known.errorUpdatedAt < MINUTE) throw known.error;
-    if (known?.data?.expires_at && known.data.expires_at * 1000 < Date.now() + 10 * MINUTE) fresh = true;
-  }
+async function soon<T>(answer: Promise<T>): Promise<T> {
   let timer: number | undefined;
   const late = new Promise<never>((_, fail) => {
-    timer = window.setTimeout(() => fail(new Error("YouTube took too long to give this video.")), STREAM_WAIT);
+    timer = window.setTimeout(() => fail(new Error("YouTube took too long to give this video.")), WAIT);
   });
-  try {
-    if (!fresh) return (await Promise.race([queryClient.fetchQuery(stream(youtubeId)), late])).url;
-    const found = await Promise.race([api.stream(youtubeId, true), late]);
-    queryClient.setQueryData(key, found);
-    return found.url;
-  } finally {
-    window.clearTimeout(timer);
-  }
+  return Promise.race([answer, late]).finally(() => window.clearTimeout(timer));
+}
+
+/** Where the video's list of qualities is, once clipseerr has it. */
+export async function findHd(youtubeId: string): Promise<string> {
+  const known = queryClient.getQueryState<string, Error>(["hd", youtubeId]);
+  // Refused a moment ago: not asked twice.
+  if (known?.status === "error" && known.fetchStatus === "idle" && Date.now() - known.errorUpdatedAt < MINUTE
+      && !(known.error instanceof ApiError && known.error.status === 0)) throw known.error;
+  await soon(queryClient.fetchQuery(hd(youtubeId)));
+  return api.hdUrl(youtubeId);
+}
+
+/** The address of the video's one file; fresh: the last one didn't play. */
+export async function findStream(youtubeId: string, fresh = false): Promise<string> {
+  return (await soon(api.stream(youtubeId, fresh))).url;
 }
 
 export const useVersions = (id: string, enabled = true) =>

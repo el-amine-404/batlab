@@ -118,7 +118,25 @@ class Api(unittest.TestCase):
             for first, status in (("n", 404), ("g", 404), ("b", 429)):
                 self.assertEqual(self.admin.get(f"/api/v1/streams/{first * 11}").status_code, status)
             self.assertEqual(TestClient(app).get(f"/api/v1/streams/{'v' * 11}").status_code, 401)
-        self.assertIn("media-src 'self' https://*.googlevideo.com;", self.admin.get("/").headers["content-security-policy"])
+        self.assertIn("media-src 'self' blob: https://*.googlevideo.com;", self.admin.get("/").headers["content-security-policy"])
+
+    def test_hd_answers_ranges(self):
+        from app.context import hd
+
+        async def read(youtube_id, name, start, end):
+            async def pieces():
+                yield b"ab"
+                yield b"c"
+            return start + 2, 100, pieces()
+
+        path = f"/api/v1/streams/{'v' * 11}/134.mp4"
+        with mock.patch.object(hd, "read", read):
+            part = self.admin.get(path, headers={"Range": "bytes=5-7"})
+            self.assertEqual((part.status_code, part.content, part.headers["content-range"]), (206, b"abc", "bytes 5-7/100"))
+            self.assertEqual(self.admin.get(path, headers={"Range": "bytes=9-3"}).status_code, 416)
+        with mock.patch.object(hd, "master", mock.AsyncMock(return_value="#EXTM3U\n")):
+            self.assertEqual(self.admin.get(f"/api/v1/streams/{'v' * 11}/hd.m3u8").headers["content-type"], "application/vnd.apple.mpegurl")
+            self.assertEqual(TestClient(app).get(f"/api/v1/streams/{'v' * 11}/hd.m3u8").status_code, 401)
 
     def test_the_page_says_what_broke(self):
         from app.context import troubles

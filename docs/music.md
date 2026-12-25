@@ -541,14 +541,17 @@ Jellyfin play. Its API reference is at `/api/docs` on the service.
   its song), or Apple's 30 s preview. Nothing plays until play
   is pressed.
 - **How a video plays.** In clipseerr's own player ([Video.js 10](https://videojs.org):
-  keys, gestures, speed, small window, pictures over the time bar), straight
-  from YouTube's servers: the page asks `GET /streams/{id}` for the address of
-  the one file that holds picture and sound (360p) as soon as it opens
-  (5-10 s: YouTube refuses some addresses, and the next is tried). When the
-  video is refused or nothing moves for 10 s, it goes on from the same second
-  another way: the same address again, a new one, YouTube's player in a frame;
-  then a message with *Try again* and *Open on YouTube*
-  (`components/video/Screen.tsx`). With the line down it waits, and says so.
+  keys, gestures, quality, speed, pictures over the time bar), in HD, up to
+  1080p. YouTube keeps each quality and the sound as separate files, which no
+  other page may read, so clipseerr passes them on as an HLS stream, unchanged
+  and without keeping them (`app/catalog/hd.py`, `GET /streams/{id}/hd.m3u8`):
+  found in about 2 s when the page opens. *Auto* follows the line's speed and
+  the player's size. When it is refused or nothing moves for 10 s, the video
+  goes on from the same second another way (`components/video/Screen.tsx`): HD
+  again, the one 360p file straight from YouTube's servers (`GET /streams/{id}`,
+  5-10 s to find), its new address, YouTube's player in a frame; then a message
+  with *Try again* and *Open on YouTube*. With the line down it waits, says so,
+  and HD comes back with it.
 - **Its own troubles** go to `#alerts` (`app/troubles.py`): a page or a request
   that crashed, three videos within an hour that nothing plays, YouTube
   blocking the address or no longer readable. Each at most once a day, ten a

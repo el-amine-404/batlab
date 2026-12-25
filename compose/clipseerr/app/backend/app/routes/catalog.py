@@ -13,7 +13,7 @@ from ..catalog.models import (AlbumPage, ArtistPage, ArtistSummary, CategoryGrou
                               VideoDetail, Versions)
 from ..cache import tracking
 from ..catalog.reader import Busy
-from ..context import catalog, clips, frames, http, known, library, reader, requests, settings
+from ..context import catalog, clips, frames, hd, http, known, library, reader, requests, settings
 from ..problems import Problem
 
 
@@ -333,6 +333,64 @@ async def stream(youtube_id: str, request: Request,
     if found is None:
         return Response(status_code=499)
     return found
+
+
+async def _hd(request: Request, asked):
+    """What hd.py answers, its refusals worded; None when the page has left."""
+    try:
+        return await _while_wanted(request, asked)
+    except Busy as busy:
+        raise Problem(429, f"YouTube is left alone for {max(1, busy.seconds // 60)} min.") from None
+    except LookupError as error:
+        raise Problem(404, "YouTube didn't give this video in HD.") from error
+
+
+_HLS = {200: {"content": {"application/vnd.apple.mpegurl": {}}, "description": "An HLS playlist"},
+        404: {"model": schemas.Problem}, 429: {"model": schemas.Problem}}
+
+
+def _playlist(text: str | None) -> Response:
+    # Its addresses are ours, and don't change: only what is behind them does.
+    return (Response(status_code=499) if text is None else
+            Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "private, max-age=600"}))
+
+
+@router.get("/streams/{youtube_id}/hd.m3u8", summary="The video at every quality up to 1080p, through clipseerr (HLS)",
+            response_class=Response, responses=_HLS)
+async def hd_master(youtube_id: str, request: Request):
+    if not _YOUTUBE_ID.fullmatch(youtube_id):
+        raise Problem(404, "No such video.")
+    return _playlist(await _hd(request, hd.master(youtube_id)))
+
+
+@router.get("/streams/{youtube_id}/{track}.m3u8", summary="One quality of it, or its sound (HLS)",
+            response_class=Response, responses=_HLS)
+async def hd_playlist(youtube_id: str, track: str, request: Request):
+    if not _YOUTUBE_ID.fullmatch(youtube_id):
+        raise Problem(404, "No such video.")
+    return _playlist(await _hd(request, hd.playlist(youtube_id, track)))
+
+
+@router.get("/streams/{youtube_id}/{track}.mp4", summary="The bytes of one of its files, as YouTube has them (Range)",
+            response_class=StreamingResponse, responses={404: {"model": schemas.Problem}, 416: {"model": schemas.Problem}})
+async def hd_file(youtube_id: str, track: str, request: Request):
+    if not _YOUTUBE_ID.fullmatch(youtube_id):
+        raise Problem(404, "No such video.")
+    asked = request.headers.get("range")
+    wanted = re.fullmatch(r"bytes=(\d{1,12})-(\d{0,12})", asked or "bytes=0-")
+    if not wanted or (wanted[2] and int(wanted[2]) < int(wanted[1])):
+        raise Problem(416, "Not a range of this file.")
+    start = int(wanted[1])
+    found = await _hd(request, hd.read(youtube_id, track, start, int(wanted[2]) if wanted[2] else None))
+    if found is None:
+        return Response(status_code=499)
+    last, size, pieces = found
+    headers = {"Accept-Ranges": "bytes", "Content-Length": str(last - start + 1),
+               # Already as small as it gets: not to be compressed on its way.
+               "Content-Encoding": "identity", "Cache-Control": "private, max-age=3600"}
+    if asked:
+        headers["Content-Range"] = f"bytes {start}-{last}/{size}"
+    return StreamingResponse(pieces, status_code=206 if asked else 200, media_type="video/mp4", headers=headers)
 
 
 async def _stream(youtube_id: str, fresh: bool) -> dict:

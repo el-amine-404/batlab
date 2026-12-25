@@ -253,16 +253,41 @@ def _single(info: dict) -> dict | None:
     return {"url": best["url"], "height": best.get("height"), "expires_at": int(expires[1]) if expires else None}
 
 
+def _headers(stream: dict) -> dict:
+    """The headers to ask for a stream as yt-dlp would."""
+    return {k: v for k, v in (stream.get("http_headers") or {}).items() if k.lower() != "accept"}
+
+
+def _tracks(info: dict) -> list[dict]:
+    """The files hd.py hands on: H.264 pictures (every browser plays them), one
+    a quality, up to 1080p, and the AAC sound, the original one first."""
+    files = [f for f in info.get("formats") or [] if f.get("url") and f.get("protocol") == "https"]
+    pictures: dict[int, dict] = {}
+    for f in files:
+        if (f.get("vcodec") or "").startswith("avc1") and f.get("acodec") == "none" and 0 < (f.get("height") or 0) <= 1920:
+            # A portrait video's quality is its width.
+            quality = min(f["height"], f.get("width") or f["height"])
+            if quality <= 1080 and (f.get("tbr") or 0) > (pictures.get(quality, {}).get("tbr") or 0):
+                pictures[quality] = f
+    sounds = [f for f in files if (f.get("acodec") or "").startswith("mp4a") and f.get("vcodec") == "none"]
+    if not pictures or not sounds:
+        return []
+    sound = max(sounds, key=lambda f: (f.get("language_preference") or -1, f.get("tbr") or 0))
+    return [{"id": re.sub(r"[^A-Za-z0-9_-]", "", str(f["format_id"])), "height": 0 if f is sound else f["height"],
+             "width": f.get("width"), "fps": f.get("fps"), "codec": f["acodec"] if f is sound else f["vcodec"],
+             "rate": f.get("tbr") or 0, "size": f.get("filesize"), "url": f["url"], "headers": _headers(f)}
+            for f in (*pictures.values(), sound)]
+
+
 def digest(info: dict) -> dict:
     """The little of yt-dlp's answer that is used."""
     board = _storyboard(info)
     return {
         "duration": info.get("duration"),
-        "streams": [{"url": s["url"],
-                     # The headers to ask for a stream as yt-dlp would.
-                     "headers": {k: v for k, v in (s.get("http_headers") or {}).items() if k.lower() != "accept"}}
+        "streams": [{"url": s["url"], "headers": _headers(s)}
                     for s in info.get("requested_formats") or [info] if s.get("url")],
         "single": _single(info),
+        "tracks": _tracks(info),
         "board": board and {**{k: board.get(k) for k in ("width", "height", "columns", "rows", "fps")},
                             "sheets": [f["url"] for f in board["fragments"]]},
     }

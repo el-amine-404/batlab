@@ -202,7 +202,7 @@ api_not_found(app, docs="/api/docs")
 
 # The page's own files; the videos' pictures from wherever their sites keep them; a video straight from
 # YouTube's servers (GET /streams), or in YouTube's player, in a frame.
-PAGE_POLICY = ("default-src 'self'; img-src 'self' data: https:; media-src 'self' https://*.googlevideo.com; style-src 'self' 'unsafe-inline'; "
+PAGE_POLICY = ("default-src 'self'; img-src 'self' data: https:; media-src 'self' blob: https://*.googlevideo.com; style-src 'self' 'unsafe-inline'; "
                "script-src 'self'; connect-src 'self'; frame-src https://www.youtube-nocookie.com https://www.youtube.com; "
                "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 
