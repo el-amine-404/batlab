@@ -1,10 +1,11 @@
 /** Everything that acts on the picture, under it. */
 import {
-  CalendarDays, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Clapperboard, Link, Maximize,
+  CalendarDays, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Clapperboard, ClockAlert, Link, Maximize,
   Minimize, MoveHorizontal, X, Zap, ZoomIn,
 } from "lucide-react";
 import { useState } from "react";
 
+import type { Off } from "@/lib/api";
 import type { CameraFormat } from "@/lib/formats";
 import { toClipboard } from "@/lib/clipboard";
 import { fromMs } from "@/lib/time";
@@ -16,7 +17,25 @@ import { Btn, dayText, Icon, Menu, timeText } from "./parts";
 
 const SPEED_TEXT: Record<number, string> = { 1: "normal", 8: "1 hour in 7.5 min", 30: "1 hour in 2 min", 60: "1 hour in 1 min" };
 
-function When({ view, onDay }: { view: View; onDay: () => void }) {
+/** The time printed on this picture isn't Morocco's: by how much. */
+function Printed({ second, off }: { second: number; off: Off[] }) {
+  const by = off.find(([from, to]) => from <= second && (to === null || second < to))?.[2];
+  if (!by) return null;
+  const size = Math.abs(by) % 3600 ? `${Math.abs(by) / 60} min` : `${Math.abs(by) / 3600} h`;
+  return (
+    <Menu className="offc" tip={`The time printed on the picture is ${size} ${by > 0 ? "ahead" : "behind"}`} button={<Icon of={ClockAlert} />}>
+      {() => (
+        <dl>
+          <dt>Morocco time</dt><dd>{timeText(second * 1000)}</dd>
+          <dt>Printed on the picture</dt><dd>{timeText((second + by) * 1000)}</dd>
+          <dd className="why">The DVR's clock was {size} {by > 0 ? "ahead" : "behind"} then. The time on this page is right.</dd>
+        </dl>
+      )}
+    </Menu>
+  );
+}
+
+function When({ view, off, onDay }: { view: View; off: Off[]; onDay: () => void }) {
   const second = useView(view, (s) => Math.floor(s.t / 1000));
   const live = useView(view, (s) => s.live);
   const loading = useView(view, (s) => s.loading);
@@ -24,7 +43,7 @@ function When({ view, onDay }: { view: View; onDay: () => void }) {
   const error = useView(view, (s) => s.error);
   return (
     <div className="when">
-      <b>{timeText(second * 1000)}</b>
+      <span className="now"><b>{timeText(second * 1000)}</b><Printed second={second} off={off} /></span>
       <span className={error ? "ld bad" : "ld"} role="status">{error || (loading ? `${live ? "Connecting" : "Loading"}, about 3 s` : fetching ? "Loading the photo" : "")}</span>
       <button type="button" className="dayb" data-tip="Choose a day" onClick={onDay}>
         <Icon of={CalendarDays} />{live && "Live, "}{dayText(second * 1000)} {fromMs(second * 1000).slice(0, 4)}
@@ -112,9 +131,10 @@ function CopyLink({ view }: { view: View }) {
   );
 }
 
-export function Controls({ view, formats, onDay, onPhoto, onVideo }: {
+export function Controls({ view, formats, off, onDay, onPhoto, onVideo }: {
   view: View;
   formats: CameraFormat[];
+  off: Off[];
   onDay: () => void;
   onPhoto: () => void;
   onVideo: () => void;
@@ -127,7 +147,7 @@ export function Controls({ view, formats, onDay, onPhoto, onVideo }: {
     <div className="b">
       <div className={`load${loading ? " on" : ""}`}><i /></div>
       <div className="ctl">
-        <When view={view} onDay={onDay} />
+        <When view={view} off={off} onDay={onDay} />
         <div className="move">
           <Btn tip="Back 1 minute" onClick={() => step(-60)}><Icon of={ChevronsLeft} />1 min</Btn>
           <Btn tip="Back 1 second" onClick={() => step(-1)}><Icon of={ChevronLeft} />1 s</Btn>

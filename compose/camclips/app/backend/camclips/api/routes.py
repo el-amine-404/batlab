@@ -53,6 +53,8 @@ class DvrState(BaseModel):
     home: str = Field(description="Morocco's offset now.")
     in_step: bool | None = Field(description="Whether the DVR's clock is on Morocco's.")
     syncing: bool = Field(description="Whether camclips sets the DVR's clock (CAMCLIPS_SYNC_DVR_CLOCK).")
+    off: list[tuple[int, int | None, int]] = Field(description="When the time printed on the pictures wasn't "
+                                                   "Morocco's: from, to (null: still), seconds ahead.")
 
 
 class Overview(BaseModel):
@@ -241,12 +243,14 @@ def health() -> dict:
 async def overview(ctx: Ctx, _who: Maker):
     now = datetime.now(timezone.utc)
     cameras, problem = [], None
+    oldest = now.timestamp() - 120 * 86400  # more than the DVR holds, for when it doesn't say
     for camera in ctx.config.cameras:
         earliest = None
         if problem is None:
             try:
                 found = await ctx.dvr.earliest(camera.track)
                 earliest = ctx.clock.wall(found) if found else None
+                oldest = min(oldest, found.timestamp()) if found else oldest
             except DvrError as exc:
                 problem = str(exc)
         cameras.append({"id": camera.id, "name": camera.name, "earliest": earliest})
@@ -262,7 +266,9 @@ async def overview(ctx: Ctx, _who: Maker):
         "cameras": cameras,
         "dvr": {"ok": problem is None, "problem": problem or None,
                 "clock": utc_text(clock) if clock is not None else None, "home": utc_text(home),
-                "in_step": (clock == home) if clock is not None else None, "syncing": keeper.enabled},
+                "in_step": (clock == home) if clock is not None else None, "syncing": keeper.enabled,
+                "off": [(ctx.clock.wall_seconds(a), None if b is None else ctx.clock.wall_seconds(b), int(by.total_seconds()))
+                        for a, b, by in ctx.offsets.ahead(ctx.clock.zone, oldest, now.timestamp())]},
         "disk_free": shutil.disk_usage(ctx.config.state_dir).free, "clips_used": ctx.clips.used(),
         "clips_max": ctx.config.clips_bytes,
     }
@@ -317,7 +323,7 @@ async def photo(camera_id: str, ctx: Ctx, _who: Maker, at: Annotated[str, Query(
     kind = "png" if quality == "png" else "jpg"
     name = f"photo.{kind}"
     if named:
-        picture = with_exif(picture, moment.astimezone(ctx.clock.zone), camera.name)
+        picture = with_exif(picture, moment.astimezone(ctx.clock.zone), camera.name, ctx.clock.said(moment, ctx.offsets))
         name = f"{camera.id}-{ctx.clock.file_stamp(moment)}.{kind}"
     return Response(picture, media_type="image/png" if kind == "png" else "image/jpeg",
                     headers={"Cache-Control": "private, max-age=3600",

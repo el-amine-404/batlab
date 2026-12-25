@@ -176,7 +176,7 @@ function Page({ view, overview, timeline, device, busy }: {
     <div className={`app${saving ? " side" : ""}${full ? " fs" : ""}${idle ? " idle" : ""}${two ? " both" : ""}`}>
       <Header view={view} busy={busy} onOpen={show} />
       <Stage view={view} />
-      <Controls view={view} formats={formats} onDay={() => setOpen("calendar")} onPhoto={() => setOpen("photo")} onVideo={video} />
+      <Controls view={view} formats={formats} off={overview.dvr.off} onDay={() => setOpen("calendar")} onPhoto={() => setOpen("photo")} onVideo={video} />
       <div className={`tl${two ? " two2" : ""}`} ref={tracks}>
         {problem && <p className="bad" role="alert">{problem} <button type="button" onClick={() => { void client.invalidateQueries(); }}><Icon of={RotateCw} />Try again</button></p>}
         <TimelineHead view={view} />

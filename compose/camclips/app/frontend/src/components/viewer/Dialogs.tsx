@@ -217,7 +217,7 @@ export function Details({ view, device, error, overview, timeline, onClose }: {
             ["Firmware", device.firmware],
             ...device.disks.map((d) => ["Disk", `${(d.megabytes / 953_674).toFixed(1).replace(".0", "")} TB, ${d.status === "ok" ? "healthy" : d.status}. The oldest day is replaced when it is full.`]),
             ["Recorded", longest.length ? `${longest.length} days, since ${dayText(wallMs(`${longest[0].date}T00:00:00`))} ${longest[0].date.slice(0, 4)}` : "?"],
-            ["Clock", clock.in_step === false ? `${clock.clock}, Morocco is ${clock.home}. This page corrects it.` : "The same as Morocco"],
+            ["Clock", clock.in_step === false ? `${clock.clock}, Morocco is ${clock.home}. This page corrects it${clock.syncing ? ", and camclips tries to set the DVR right" : ""}.` : "The same as Morocco"],
           ]} />
         </>
       ) : <p className="sub" role="status">{error ? errorText(error, "The DVR doesn't answer.") : "Asking the DVR"}</p>}

@@ -104,6 +104,54 @@ class TimesTest(unittest.TestCase):
         self.assertEqual(self.offsets.starts(cut, near, utc(2026, 12, 27)),
                          [utc(2026, 12, 25, 13, 15), utc(2026, 12, 25, 14, 15), utc(2026, 12, 25, 13, 29, 13)])
 
+    def test_when_the_printed_time_was_wrong(self):
+        """The DVR on UTC+1 until 2026-12-25 13:58:10 UTC, Morocco on UTC+0 since 2026-09-20 01:00 UTC."""
+        clock, change = Clock("Africa/Casablanca"), utc(2026, 12, 25, 13, 58, 10)
+        self.offsets.add(0, H)
+        start, end = utc(2026, 9, 1).timestamp(), utc(2026, 12, 25, 12).timestamp()
+        since = utc(2026, 9, 20, 1).timestamp()
+        self.assertEqual(self.offsets.ahead(clock.zone, start, end), [(since, None, H)])
+        self.assertIn("(UTC+0). The time printed on the picture is UTC+1, 1 h ahead.",
+                      clock.said(utc(2026, 12, 25, 12), self.offsets))
+        self.offsets.add(change.timestamp(), timedelta())
+        end = utc(2026, 12, 26).timestamp()
+        self.assertEqual(self.offsets.ahead(clock.zone, start, end), [(since, change.timestamp(), H)])
+        self.assertEqual(self.offsets.ahead(clock.zone, change.timestamp() + 1, end), [])
+        self.assertEqual(clock.said(utc(2026, 12, 25, 14), self.offsets), "Recorded 2026-12-25 14:00:00 Morocco time (UTC+0).")
+
+    def test_setting_the_zone_moves_the_clock(self):
+        """The DVR's clock only follows its zone at its next sync, asked for by a changed interval; if it doesn't
+        follow, the zone is put back."""
+        config = load({"CAMCLIPS_DVR_HOST": "dvr.invalid", "CAMCLIPS_DVR_USER": "u", "CAMCLIPS_DVR_PASSWORD": "p"})
+        for follows in (True, False):
+            state = {"zone": H, "clock": H, "every": "60"}
+
+            async def request(_method, path, content=b"", **_more):
+                said = content.decode()
+                if "ntpServers" in path and said:
+                    every = said.split("<synchronizeInterval>")[1].split("<")[0]
+                    if every != state["every"] and follows:
+                        state["clock"] = state["zone"]
+                    state["every"] = every
+                elif said:
+                    state["zone"] = timedelta() if "CST+0:00:00" in said else H
+                if "ntpServers" in path:
+                    body = f"<L><synchronizeInterval>{state['every']}</synchronizeInterval></L>"
+                else:
+                    now = (datetime.now(timezone.utc) + state["clock"]).strftime("%Y-%m-%dT%H:%M:%S")
+                    sign = "+01:00" if state["zone"] else "+00:00"
+                    body = f"<T><timeMode>NTP</timeMode><localTime>{now}{sign}</localTime><timeZone>x</timeZone></T>"
+                return mock.Mock(content=body.encode())
+
+            async def run():
+                dvr = Dvr(config, self.offsets)
+                with mock.patch.object(dvr, "_request", request), mock.patch("camclips.dvr.asyncio.sleep", mock.AsyncMock()):
+                    return await dvr.set_zone(timedelta())
+
+            self.assertEqual(asyncio.run(run()), timedelta() if follows else H)
+            want = timedelta() if follows else H
+            self.assertEqual(state, {"zone": want, "clock": want, "every": "60"})
+
     def test_block_keeps_its_start_clock(self):
         """The block recording when the DVR went back an hour goes on with the
         old clock: 01:36 UTC in it is 02:36 on its index, not 01:36."""
@@ -248,6 +296,12 @@ class MediaTest(unittest.TestCase):
             if not png:  # ffmpeg reads a PNG's only since 7.1
                 self.assertEqual(tags.get("DateTimeOriginal"), "2026:12:23 12:43:40")
                 self.assertEqual(tags.get("ImageDescription"), "Rooftop")
+                path.write_bytes(media.with_exif(plain, datetime(2026, 12, 23, 12, 43, 40, tzinfo=timezone.utc), "Rooftop", "UTC+1."))
+                tags = json.loads(subprocess.run(
+                    ["ffprobe", "-v", "error", "-show_frames", "-of", "json", str(path)],
+                    check=True, capture_output=True, text=True).stdout)["frames"][0]["tags"]
+                self.assertEqual((tags["DateTimeOriginal"], tags["ImageDescription"]), ("2026:12:23 12:43:40", "Rooftop. UTC+1."))
+                self.assertIn("+00:00", str(tags))
 
 
 BITS = 11

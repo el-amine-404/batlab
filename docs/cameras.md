@@ -162,8 +162,8 @@ everything; Frigate is the alarm and the index.
   lost, four of the six real ones on 2026-10-20. A message without a clip
   says nothing of one. A dark camera
   (Frigate's `camera_fps` 0) changes nothing. Its times follow
-  `CARWATCH_TZ` in `compose/.env` (`Etc/GMT-1` on lab2: the zone data there
-  puts Casablanca at UTC+0, the phones and the DVR at UTC+1).
+  `TZ`, Morocco's; `CARWATCH_TZ` in `compose/.env` only if the zone data is
+  ever wrong. carwatch has been stopped since 2026-10-25.
   `docker logs carwatch` shows each spot's first state, each change it did
   not tell and why, and each message.
 - **The Sandero** parks anywhere, so it has no zone: Frigate's object
@@ -311,11 +311,19 @@ admin reset-password admin` changes it.
   history (table `dvr_offsets`): each recording block is read on the clock it
   started with, which is also how the DVR indexes it. Recordings from before
   the change still have the old hour printed on them.
-- **Changing the DVR's time zone takes two steps**: the zone (`PUT
-  /ISAPI/System/time`), then a time sync, or the printed time and the index
-  stay as they were (that failed on 2026-12-18). A new `synchronizeInterval`
-  in `/ISAPI/System/time/ntpServers` syncs at once; the same one does nothing.
-  camclips doesn't do it by itself (`CAMCLIPS_SYNC_DVR_CLOCK=false`).
+- **The DVR follows Morocco by itself** (`keeper.py`,
+  `CAMCLIPS_SYNC_DVR_CLOCK=true`). NTP gives the DVR UTC only; the time zone on
+  top is a setting, and the DVR has no list of countries' rules. Every ten
+  minutes camclips compares it with Morocco's and sets it, says so in #cameras,
+  and puts it back if the clock didn't follow. It takes two steps: the zone
+  (`PUT /ISAPI/System/time`), then a time sync, or the printed time and the
+  index stay as they were (that failed on 2026-12-18). A new
+  `synchronizeInterval` in `/ISAPI/System/time/ntpServers` syncs at once; the
+  same one does nothing.
+- **Was the printed time right?** The page shows an orange clock beside the time
+  when it wasn't, with both times. Saved photos and videos that say when they
+  were taken also say their time zone, and whether the printed time is off
+  (EXIF `OffsetTimeOriginal` and description; the MP4's comment).
 - **The hour that happened twice**: 13:58 to 14:58 on the DVR's clock on
   2026-12-25. camclips tells its recordings apart (`times.py`, `starts`), but
   playing asks the DVR by its clock, and it may answer with the other one.

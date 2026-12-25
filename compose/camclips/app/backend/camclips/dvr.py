@@ -217,16 +217,51 @@ class Dvr:
         return offset, _text(root, "{*}timeZone"), _text(root, "{*}timeMode")
 
     async def set_zone(self, offset: timedelta) -> timedelta:
-        """Sets the DVR's time zone to offset; what it says afterwards."""
-        root = _xml((await self._request("GET", "/ISAPI/System/time")).content)
-        mode = _text(root, "{*}timeMode") or "NTP"
+        """Sets the DVR's time zone to offset; the offset its clock then really has. When the clock
+        didn't follow, the zone is put back, for the DVR to say what its pictures and recordings do."""
+        before, _zone, mode = await self.clock()
+        await self._put_zone(offset, mode)
+        try:
+            await self._sync()
+            reads = await self._reads()
+        except BaseException:
+            await asyncio.shield(self._put_zone(before, mode))
+            raise
+        if reads != offset:
+            log.warning("the DVR's clock didn't follow its new time zone (%s): put back", offset)
+            await self._put_zone(before, mode)
+            await self._sync()
+        return reads
+
+    async def _put_zone(self, offset: timedelta, mode: str) -> None:
         body = ('<?xml version="1.0" encoding="UTF-8"?><Time version="1.0" '
                 'xmlns="http://www.hikvision.com/ver20/XMLSchema">'
-                f"<timeMode>{escape(mode)}</timeMode><timeZone>{hik_zone(offset)}</timeZone></Time>")
+                f"<timeMode>{escape(mode or 'NTP')}</timeMode><timeZone>{hik_zone(offset)}</timeZone></Time>")
         await self._request("PUT", "/ISAPI/System/time", content=body.encode(),
                             headers={"Content-Type": "application/xml"})
         await asyncio.sleep(2)
-        return (await self.clock())[0]
+
+    async def _sync(self) -> None:
+        """The DVR asks its time server now: without it a new time zone changes what the DVR reports, not its
+        clock (2026-12-18). It does so when the interval changes, so it is changed and put back."""
+        path = "/ISAPI/System/time/ntpServers"
+        said = (await self._request("GET", path)).content.decode()
+        found = re.search(r"<synchronizeInterval>(\d+)<", said)
+        if not found:
+            raise DvrError("The DVR doesn't say how often it sets its clock.")
+        other = said.replace(found[0], f"<synchronizeInterval>{int(found[1]) - 1 or 2}<")
+        try:
+            await self._request("PUT", path, content=other.encode(), headers={"Content-Type": "application/xml"})
+            await asyncio.sleep(5)
+        finally:
+            await self._request("PUT", path, content=said.encode(), headers={"Content-Type": "application/xml"})
+        await asyncio.sleep(5)
+
+    async def _reads(self) -> timedelta:
+        """The offset by what the DVR's clock shows, to the quarter hour, whatever zone it says it is in."""
+        root = _xml((await self._request("GET", "/ISAPI/System/time")).content)
+        shows = datetime.fromisoformat(_text(root, "{*}localTime")[:19]).replace(tzinfo=timezone.utc)
+        return timedelta(minutes=15 * round((shows - datetime.now(timezone.utc)).total_seconds() / 900))
 
     async def ensure_offsets(self) -> None:
         """On the first start: the DVR's offset now, taken as true for all it holds."""

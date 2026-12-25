@@ -178,9 +178,8 @@ services:
       # setup).
       - ${VOLUMES_ROOT}/frigate/carwatch:/state
     environment:
-      # The times in its messages. CARWATCH_TZ in compose/.env when the
-      # system's zone data and the clocks people live by disagree (Morocco:
-      # tzdata says UTC+0, phones and the DVR UTC+1).
+      # The times in its messages. CARWATCH_TZ in compose/.env only if the
+      # system's zone data is ever wrong about Morocco.
       - TZ=${CARWATCH_TZ:-${TZ}}
       - PYTHONDONTWRITEBYTECODE=1
       - PYTHONPATH=/opt/batlab-common

@@ -307,12 +307,15 @@ async def frame(url: str, width: int | None = 640, png: bool = False) -> bytes:
     return out
 
 
-def with_exif(picture: bytes, taken: datetime, camera: str) -> bytes:
-    """A JPEG or PNG that says when (its local time) and by which camera it was taken."""
+def with_exif(picture: bytes, taken: datetime, camera: str, note: str = "") -> bytes:
+    """A JPEG or PNG that says when (its local time, and its time zone) and by which camera it was taken."""
     when = taken.strftime("%Y:%m:%d %H:%M:%S").encode() + b"\0"
     name = camera.encode("ascii", "replace") + b"\0"
+    about = f"{camera}. {note}".encode("ascii", "replace") + b"\0" if note else name
+    zone = (taken.strftime("%:z") if taken.tzinfo else "").encode() + b"\0"
+    dates = 3 if taken.tzinfo else 1
     # A little-endian TIFF: IFD0 (description, model, date, → Exif IFD), the Exif IFD (date taken), the texts.
-    texts, at = b"", 8 + 2 + 4 * 12 + 4 + 2 + 12 + 4
+    texts, at = b"", 8 + 2 + 4 * 12 + 4 + 2 + dates * 12 + 4
 
     def text(tag: int, value: bytes) -> bytes:
         nonlocal texts
@@ -322,10 +325,11 @@ def with_exif(picture: bytes, taken: datetime, camera: str) -> bytes:
         texts += value + b"\0" * (len(value) % 2)
         return entry
 
-    main = [text(0x010E, name), text(0x0110, name), text(0x0132, when),
+    main = [text(0x010E, about), text(0x0110, name), text(0x0132, when),
             struct.pack("<HHII", 0x8769, 4, 1, 8 + 2 + 4 * 12 + 4)]
     tiff = (b"II*\0" + struct.pack("<I", 8) + struct.pack("<H", 4) + b"".join(main) + struct.pack("<I", 0)
-            + struct.pack("<H", 1) + text(0x9003, when) + struct.pack("<I", 0))
+            + struct.pack("<H", dates) + text(0x9003, when)
+            + (text(0x9010, zone) + text(0x9011, zone) if dates == 3 else b"") + struct.pack("<I", 0))
     tiff += texts
     if picture.startswith(b"\x89PNG"):
         chunk = b"eXIf" + tiff

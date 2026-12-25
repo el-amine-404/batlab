@@ -24,19 +24,12 @@ from datetime import datetime, timedelta, timezone
 from batlab_common import notify
 
 from .dvr import Dvr, DvrError
-from .times import Clock, Offsets
+from .times import Clock, Offsets, utc_text
 
 log = logging.getLogger("camclips.clock")
 
 EVERY = 600
 RETRY = 6 * 3600
-
-
-def utc_text(offset: timedelta) -> str:
-    minutes = int(offset.total_seconds() // 60)
-    sign = "+" if minutes >= 0 else "-"
-    hours, rest = divmod(abs(minutes), 60)
-    return f"UTC{sign}{hours}" + (f":{rest:02d}" if rest else "")
 
 
 class ClockKeeper:

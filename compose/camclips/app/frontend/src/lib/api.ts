@@ -15,11 +15,13 @@ export type Overview = {
   keep_days: number;
   encoder: string | null;
   cameras: Camera[];
-  dvr: { ok: boolean; problem: string | null; clock: string | null; home: string; in_step: boolean | null; syncing: boolean };
+  dvr: { ok: boolean; problem: string | null; clock: string | null; home: string; in_step: boolean | null; syncing: boolean; off: Off[] };
   disk_free: number;
   clips_used: number;
   clips_max: number;
 };
+/** When the time printed on the pictures wasn't Morocco's: from, to (null: still), seconds ahead. */
+export type Off = [number, number | null, number];
 /** Seconds of the wall clock counted as if it were UTC, [from, to). */
 export type Span = [number, number];
 export type Day = { date: string; recorded: number; ready: number };

@@ -6,14 +6,19 @@
 - UTC: what the server works in.
 - The DVR's: its searches and addresses say "…Z" but mean its own wall clock,
   which is a fixed offset from UTC (CST-1:00:00 is UTC+1) and doesn't follow
-  Morocco's changes. Since 2026-09-20 Morocco is UTC+0, so the DVR's clock
-  reads an hour ahead. The offset is read from the DVR (/ISAPI/System/time),
-  so a DVR set right later is followed: only footage recorded before such a
-  change would then be found an hour off.
+  Morocco's changes by itself: keeper.py sets it. The offsets it had are kept,
+  for what was recorded with them.
 """
 
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
+
+
+def hours_text(by: timedelta) -> str:
+    """ "1 h ahead", "30 min behind"."""
+    hours, minutes = divmod(int(abs(by).total_seconds()) // 60, 60)
+    size = " ".join(([f"{hours} h"] if hours else []) + ([f"{minutes} min"] if minutes else []))
+    return f"{size} {'ahead' if by > timedelta() else 'behind'}"
 
 
 class Clock:
@@ -45,6 +50,15 @@ class Clock:
     def wall_seconds(self, stamp: float) -> int:
         """UTC seconds → the home's wall clock counted as if it were UTC, as the page does (lib/time.ts)."""
         return int(stamp + datetime.fromtimestamp(stamp, self.zone).utcoffset().total_seconds())
+
+    def said(self, moment: datetime, offsets: "Offsets") -> str:
+        """For a file's own details: its time zone, and whether the time printed on the pictures is right."""
+        home = moment.astimezone(self.zone).utcoffset() or timedelta()
+        text = f"Recorded {self.wall(moment).replace('T', ' ')} Morocco time ({utc_text(home)})."
+        printed = offsets.at(moment)
+        if printed != home:
+            text += f" The time printed on the picture is {utc_text(printed)}, {hours_text(printed - home)}."
+        return text
 
     def file_stamp(self, moment: datetime) -> str:
         """For a file's name, in the home's time. Dots, not colons: Android and Windows refuse a colon."""
@@ -84,6 +98,12 @@ def address_time(wall: datetime) -> str:
     return wall.strftime("%Y%m%dT%H%M%SZ")
 
 
+def utc_text(offset: timedelta) -> str:
+    minutes = int(offset.total_seconds() // 60)
+    hours, rest = divmod(abs(minutes), 60)
+    return f"UTC{'+' if minutes >= 0 else '-'}{hours}" + (f":{rest:02d}" if rest else "")
+
+
 class Offsets:
     """The DVR's offset from UTC through time (db.py, dvr_offsets): each row
     holds from its moment until the next."""
@@ -116,6 +136,30 @@ class Offsets:
             if since <= stamp:
                 found = offset
         return found
+
+    def ahead(self, zone: ZoneInfo, start: float, end: float) -> list[tuple[float, float | None, timedelta]]:
+        """When the time printed on the pictures wasn't the home's, from start to end (UTC seconds):
+        from, to (None: still) and by how much it is ahead."""
+        rows = self.rows()
+        if not rows:
+            return []
+        # Both only change on the hour, or at a row.
+        first = int(start) // 3600 * 3600
+        times = sorted({start, *range(first + 3600, int(end) + 1, 3600), *(s for s, _o in rows if start < s < end)})
+        spans: list[tuple[float, float | None, timedelta]] = []
+        n, last = 0, timedelta()
+        for stamp in times:
+            while n + 1 < len(rows) and rows[n + 1][0] <= stamp:
+                n += 1
+            by = rows[n][1] - (datetime.fromtimestamp(stamp, zone).utcoffset() or timedelta())
+            if by == last:
+                continue
+            if last:
+                spans[-1] = (spans[-1][0], stamp, last)
+            if by:
+                spans.append((stamp, None, by))
+            last = by
+        return spans
 
     def to_wall(self, moment: datetime) -> datetime:
         """UTC → the DVR's wall clock then, naive."""

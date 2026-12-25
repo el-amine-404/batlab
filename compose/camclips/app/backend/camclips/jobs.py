@@ -347,7 +347,8 @@ class Jobs:
         tags = {}
         if job.named:
             tags = {"title": f"{camera.name}, {self.clock.wall(first).replace('T', ' ')}",
-                    "creation_time": first.strftime("%Y-%m-%dT%H:%M:%SZ")}
+                    "creation_time": first.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "comment": self.clock.said(first, self.dvr.offsets)}
         if len(made) == 1 and not tags:
             made[0].rename(final)
         else:

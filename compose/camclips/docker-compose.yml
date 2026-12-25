@@ -42,10 +42,9 @@ services:
       # Photos and videos. The photos wait while the processor is hotter than this.
       - CAMCLIPS_DATA=/data
       - CAMCLIPS_HOT=80
-      # Off: on this DVR (V4.25.001) a new time zone needs a time sync too, which
-      # this doesn't do (docs/cameras.md, Clocks). On, the DVR's time zone would
-      # follow Morocco's, the change to #cameras.
-      - CAMCLIPS_SYNC_DVR_CLOCK=false
+      # The DVR's time zone follows Morocco's, checked every ten minutes; a change
+      # is said in #cameras (docs/cameras.md, Clocks).
+      - CAMCLIPS_SYNC_DVR_CLOCK=true
       - CAMCLIPS_APPRISE_URL=http://apprise:8000/notify/camwatch
       - CAMCLIPS_APPRISE_TAG=cameras
     volumes:
