@@ -3,6 +3,7 @@
   "batlab": {"name": "batlab", "avatar": "https://raw.githubusercontent.com/el-amine-404/batlab/main/lib/batlab-common/batlab_common/avatars/batlab.png"},
   "musicguard": {"name": "musicguard", "avatar": "https://raw.githubusercontent.com/el-amine-404/batlab/main/lib/batlab-common/batlab_common/avatars/musicguard.png"},
   "songdrop": {"name": "songdrop", "avatar": "https://raw.githubusercontent.com/el-amine-404/batlab/main/lib/batlab-common/batlab_common/avatars/songdrop.png"},
+  "photoindex": {"name": "photoindex", "link": "http://photos.homelab.lan"},
   "stanzarr": {"name": "stanzarr", "avatar": "https://raw.githubusercontent.com/el-amine-404/batlab/main/lib/batlab-common/batlab_common/avatars/stanzarr.png", "link": "http://stanzarr.homelab.lan"},
   "clipseerr": {"name": "clipseerr", "avatar": "https://raw.githubusercontent.com/el-amine-404/batlab/main/lib/batlab-common/batlab_common/avatars/clipseerr.png", "link": "http://clipseerr.homelab.lan"},
   "subfeed": {"name": "subfeed", "avatar": "https://raw.githubusercontent.com/el-amine-404/batlab/main/lib/batlab-common/batlab_common/avatars/subfeed.png", "link": "http://subfeed.homelab.lan"},

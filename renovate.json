@@ -82,7 +82,7 @@
         "pip-compile"
       ],
       "matchFileNames": [
-        "!compose/{pdf-gateway,scanloom,clipseerr,subfeed,videodrop,songdrop,stanzarr,musicguard,tv-remote,nodecast,untrunc,speed_test}/**"
+        "!compose/{pdf-gateway,scanloom,clipseerr,subfeed,videodrop,songdrop,stanzarr,photoindex,musicguard,tv-remote,nodecast,untrunc,speed_test}/**"
       ],
       "enabled": false
     },
@@ -276,7 +276,7 @@
     {
       "description": "Everything the apps built here are made of merges by itself, majors included, once deps-gate has built the app and run its tests. The updater then rebuilds and deploys it, with health check and rollback",
       "matchFileNames": [
-        "compose/{pdf-gateway,scanloom,clipseerr,subfeed,videodrop,songdrop,stanzarr,musicguard,tv-remote,nodecast,untrunc,speed_test}/**"
+        "compose/{pdf-gateway,scanloom,clipseerr,subfeed,videodrop,songdrop,stanzarr,photoindex,musicguard,tv-remote,nodecast,untrunc,speed_test}/**"
       ],
       "minimumReleaseAge": "1 day",
       "schedule": [
@@ -402,6 +402,20 @@
         "pinDigest"
       ],
       "groupName": "stanzarr dependencies"
+    },
+    {
+      "description": "photoindex: minor and patch updates share a branch, so a broken one in another app holds nothing up; each major keeps its own",
+      "matchFileNames": [
+        "compose/photoindex/**"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pin",
+        "pinDigest"
+      ],
+      "groupName": "photoindex dependencies"
     },
     {
       "description": "musicguard: minor and patch updates share a branch, so a broken one in another app holds nothing up; each major keeps its own",

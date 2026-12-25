@@ -1,0 +1,6 @@
+# The index. Regenerate requirements.txt after a change:
+#   uv pip compile --python-version=3.13 --generate-hashes --output-file=compose/photoindex/app/requirements.txt compose/photoindex/app/requirements.in
+# BLAKE3, the whole-file hash (Rust underneath).
+blake3==1.0.8
+# Making test photos now; visual fingerprints later.
+pillow==12.1.0
