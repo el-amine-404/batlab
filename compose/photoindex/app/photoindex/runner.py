@@ -71,7 +71,7 @@ def run(settings, should_stop=None, notify=notices.send):
         notices.recovered(connection, notify)
         with exif.ExifTool() as tool:
             progress.phase("tags", len(metadata.pending(connection)))
-            detail["tags"] = metadata.read(connection, tool, settings.library, progress, should_stop)
+            detail["tags"] = metadata.read(connection, tool, settings.library, progress, should_stop, gate)
             waiting = hashing.pending(connection)
             progress.phase("hash", len(waiting), sum(row["size"] for row in waiting))
             detail["hash"] = hashing.hash_files(connection, tool, settings.library, gate, progress, should_stop)

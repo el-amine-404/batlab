@@ -158,6 +158,18 @@ class TagsTest(Library):
         numbers = stats.library(self.connection)
         self.assertEqual((numbers["gps"]["files"], numbers["gps"]["approximate"], numbers["date"]["files"]), (2, 1, 2))
 
+    def test_reading_tags_waits_for_the_heat(self):
+        make_jpeg(self.path("t/a.jpg"))
+        scan.reconcile(self.connection, self.root)
+        waited = []
+
+        class Gate:
+            def wait(self, should_stop=None):
+                waited.append(1)
+
+        metadata.read(self.connection, self.tool, self.root, gate=Gate())
+        self.assertEqual(waited, [1])
+
     def test_unchanged_files_are_not_read_again(self):
         make_jpeg(self.path("t/a.jpg"))
         self.full_run()

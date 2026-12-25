@@ -121,13 +121,15 @@ def pending(connection):
     return [row for row in rows if row["meta_stamp"] != db.row_stamp(row)]
 
 
-def read(connection, exiftool, root, progress=None, should_stop=None):
+def read(connection, exiftool, root, progress=None, should_stop=None, gate=None):
     """Read the tags of every file that changed. Returns how many were read."""
     rows = pending(connection)
     done = 0
     for start in range(0, len(rows), BATCH):
         if should_stop and should_stop():
             break
+        if gate:
+            gate.wait(should_stop)
         part = rows[start:start + BATCH]
         results = exif_results(exiftool, root, [row["path"] for row in part])
         at = db.now()
