@@ -10,6 +10,7 @@ from .accounts import open_accounts
 from .cache import Cache
 from .catalog.frames import Frames
 from .catalog.preview import Clips
+from .catalog.reader import Reader
 from .catalog.service import Catalog
 from .catalog.verdicts import Verdicts
 from .db import Database
@@ -33,9 +34,11 @@ catalog.feed_key = conf.hot_feeds_key
 catalog.stanzarr = Stanzarr(conf.stanzarr_url, conf.stanzarr_api_key, "clipseerr")
 # Newly judged videos join Hot: its cached lists are dropped, read again when asked.
 catalog.verdicts = Verdicts(cache, on_judged=lambda: cache.forget("hot:"))
-clips = Clips(conf.state_dir / "previews")
+# yt-dlp, in a process of its own (catalog/reader.py).
+reader = Reader()
+clips = Clips(conf.state_dir / "previews", reader)
 # A video's moments: frames from YouTube's storyboard (catalog/frames.py).
-frames = Frames(conf.state_dir / "frames")
+frames = Frames(conf.state_dir / "frames", reader)
 hotlist = HotList(db)
 catalog.hotlist = hotlist
 known = Known(db)

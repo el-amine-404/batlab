@@ -1,0 +1,242 @@
+"""What YouTube says of one video (its length, streams and storyboard), read by
+yt-dlp in a helper process: the previews (preview.py) and the moments
+(frames.py) both ask here.
+
+yt-dlp leaves tens of MB behind in the process it runs in, and may start Deno,
+which takes about 300 MB. So it runs apart (python -m app.catalog.reader, a
+JSON line in, a JSON line out): one helper, one video at a time, so never two
+Denos; ended when idle and replaced every so often, which gives its memory
+back; and the first the kernel kills when memory runs out, not clipseerr.
+
+Two ways to ask. LIGHT: a client of YouTube's whose streams need no JavaScript,
+about 2 s. YouTube takes about half of its new visitors for bots, and refuses
+them (403) every stream past its first 2 MB, whatever the video; the others
+get every stream whole. So the helper tries a visitor's first, and keeps a good
+one from video to video (Visitor). FULL: yt-dlp's default clients, whose challenge Deno answers, about
+8 s: for what LIGHT couldn't give."""
+
+import asyncio
+import json
+import logging
+import os
+import re
+import signal
+import sys
+import time
+import urllib.error
+import urllib.request
+from collections import OrderedDict
+from contextlib import suppress
+
+log = logging.getLogger("clipseerr.reader")
+
+LIGHT, FULL = "light", "full"
+# YouTube's answer once an address asks too much: "Sign in to confirm you're not a bot".
+BOT_CHECK = re.compile(r"confirm you.re not a bot|sign in to confirm you.re not", re.I)
+
+
+class Busy(Exception):
+    """Nothing new for now: the budget is spent, or YouTube asked to prove we aren't a bot."""
+
+    def __init__(self, seconds: int):
+        super().__init__(f"YouTube left alone for {seconds} s")
+        self.seconds = seconds
+
+
+class Reader:
+    # Seconds a reading may take, the helper's start included.
+    TIMEOUT = {LIGHT: 30, FULL: 60}
+    # The helper is replaced after this many readings, and ended after this long without one.
+    READS = 50
+    IDLE = 10 * 60
+    # No reading at all for this long once YouTube asks to sign in: its bot
+    # check would also stop songdrop and videodrop (same address).
+    PAUSE = 60 * 60
+    # Answers kept a while: a card's preview, then its page's moments, ask YouTube once.
+    KEEP = 20 * 60
+    KEPT = 64
+
+    def __init__(self, command: list[str] | None = None):
+        self._command = command or [sys.executable, "-m", "app.catalog.reader"]
+        # Bound to the loop when first waited on (Python 3.10+), not here.
+        self._one = asyncio.Lock()
+        self._helper: asyncio.subprocess.Process | None = None
+        self._reads = 0
+        self._idle: asyncio.TimerHandle | None = None
+        self._paused_until = 0.0
+        self._kept: OrderedDict[str, tuple[float, dict]] = OrderedDict()
+
+    async def read(self, youtube_id: str, way: str = LIGHT) -> dict:
+        """{"duration", "streams": [{"url", "headers"}], "board"}; raises
+        LookupError when YouTube won't, Busy when it is left alone."""
+        async with self._one:
+            kept = self._kept.get(youtube_id)
+            if way == LIGHT and kept and time.monotonic() - kept[0] < self.KEEP:
+                return kept[1]
+            left = self._paused_until - time.monotonic()
+            if left > 0:
+                raise Busy(int(left) + 1)
+            answer = await self._ask({"id": youtube_id, "way": way}, self.TIMEOUT[way])
+            if error := answer.get("error"):
+                if BOT_CHECK.search(error):
+                    self._paused_until = time.monotonic() + self.PAUSE
+                    log.warning("YouTube asks to prove clipseerr isn't a bot: left alone for %d min", self.PAUSE // 60)
+                    raise Busy(self.PAUSE)
+                raise LookupError(error)
+            self._kept[youtube_id] = (time.monotonic(), answer)
+            self._kept.move_to_end(youtube_id)
+            while len(self._kept) > self.KEPT:
+                self._kept.popitem(last=False)
+            return answer
+
+    async def _ask(self, question: dict, timeout: float) -> dict:
+        if self._idle:
+            self._idle.cancel()
+        done = False
+        try:
+            async with asyncio.timeout(timeout):
+                if self._helper is None or self._helper.returncode is not None:
+                    self._reads = 0
+                    self._helper = await asyncio.create_subprocess_exec(
+                        *self._command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                        limit=4 * 1024 * 1024, start_new_session=True)
+                self._helper.stdin.write(json.dumps(question).encode() + b"\n")
+                await self._helper.stdin.drain()
+                line = await self._helper.stdout.readline()
+            if not line:
+                raise LookupError("the helper ended without an answer")
+            answer = json.loads(line)
+            done = True
+            return answer
+        except TimeoutError:
+            raise LookupError(f"no answer within {timeout:g} s") from None
+        except OSError as error:
+            raise LookupError(f"the helper failed: {error}") from error
+        finally:
+            self._reads += 1
+            # Not answered (even if whoever asked left): its answer must not be taken for the next one's.
+            if not done or self._reads >= self.READS:
+                await self.close()
+            else:
+                self._idle = asyncio.get_running_loop().call_later(self.IDLE, self._end)
+
+    def _end(self) -> asyncio.subprocess.Process | None:
+        """Ends the helper, and Deno with it."""
+        helper, self._helper = self._helper, None
+        if helper and helper.returncode is None:
+            with suppress(ProcessLookupError):
+                os.killpg(helper.pid, signal.SIGKILL)
+        return helper
+
+    async def close(self) -> None:
+        if self._idle:
+            self._idle.cancel()
+        if helper := self._end():
+            await helper.wait()
+
+
+# ---- the helper ------------------------------------------------------------------------
+
+OPTIONS = {
+    "quiet": True,
+    "no_warnings": True,
+    "noprogress": True,
+    "noplaylist": True,
+    "skip_download": True,
+    # The 360p H.264 picture and the AAC sound, both plain HTTPS (ranges); a
+    # smaller picture, or the one-file stream, when a video lacks it.
+    "format": ("bv*[height<=360][vcodec^=avc1][protocol=https]+ba[ext=m4a][protocol=https]"
+               "/bv*[height<=480][vcodec^=avc1][protocol=https]+ba[protocol=https]"
+               "/b[height<=480][protocol=https]"),
+}
+WAYS = {
+    LIGHT: {**OPTIONS, "extractor_args": {"youtube": {"player_client": ["visionos"]}}},
+    FULL: OPTIONS,
+}
+
+
+def _storyboard(info: dict) -> dict | None:
+    """The sharpest storyboard: sb0 first (frames of 262x180 or so)."""
+    boards = [f for f in info.get("formats") or [] if f.get("format_note") == "storyboard" and f.get("fragments")]
+    return min(boards, key=lambda f: f.get("format_id") or "sb9") if boards else None
+
+
+def digest(info: dict) -> dict:
+    """The little of yt-dlp's answer that is used."""
+    board = _storyboard(info)
+    return {
+        "duration": info.get("duration"),
+        "streams": [{"url": s["url"],
+                     # The headers to ask for a stream as yt-dlp would.
+                     "headers": {k: v for k, v in (s.get("http_headers") or {}).items() if k.lower() != "accept"}}
+                    for s in info.get("requested_formats") or [info] if s.get("url")],
+        "board": board and {**{k: board.get(k) for k in ("width", "height", "columns", "rows", "fps")},
+                            "sheets": [f["url"] for f in board["fragments"]]},
+    }
+
+
+def refused(info: dict) -> bool:
+    """Whether YouTube refuses these streams past their start: two bytes of each, asked further in."""
+    for stream in info.get("requested_formats") or [info]:
+        size = stream.get("filesize") or stream.get("filesize_approx")
+        if not size or not stream.get("url"):
+            continue
+        at = int(size * 0.6)
+        request = urllib.request.Request(stream["url"], headers={**(stream.get("http_headers") or {}),
+                                                                 "Range": f"bytes={at}-{at + 1}"})
+        try:
+            urllib.request.urlopen(request, timeout=10).close()
+        except urllib.error.HTTPError as error:
+            if error.code == 403:
+                return True
+        except OSError:
+            pass  # the network's fault, not the visitor's
+    return False
+
+
+class Visitor:
+    """LIGHT's session with YouTube (its cookies), kept while its streams are served whole."""
+
+    TRIES = 4
+
+    def __init__(self, new):
+        self._new = new
+        self._session = None
+
+    def read(self, url: str) -> dict:
+        for _ in range(self.TRIES):
+            if self._session is None:
+                self._session = self._new()
+            info = self._session.extract_info(url, download=False)
+            if not refused(info):
+                return info
+            self._session.close()
+            self._session = None
+        raise LookupError(f"YouTube refused {self.TRIES} visitors its streams")
+
+
+def _serve() -> None:
+    # The kernel's first choice when memory runs out, Deno too (it inherits this).
+    with suppress(OSError), open("/proc/self/oom_score_adj", "w", encoding="ascii") as score:
+        score.write("800")
+    # Answers go out on the real stdout; whatever else prints goes to the log.
+    answers, sys.stdout = sys.stdout, sys.stderr
+    import yt_dlp
+
+    visitor = Visitor(lambda: yt_dlp.YoutubeDL(WAYS[LIGHT]))
+    for line in sys.stdin:
+        question = json.loads(line)
+        url = f"https://www.youtube.com/watch?v={question['id']}"
+        try:
+            if question["way"] == LIGHT:
+                answer = digest(visitor.read(url))
+            else:
+                with yt_dlp.YoutubeDL(WAYS[FULL]) as ydl:
+                    answer = digest(ydl.extract_info(url, download=False))
+        except Exception as error:  # whatever yt-dlp raises, the helper goes on
+            answer = {"error": str(error)[:500] or repr(error)}
+        print(json.dumps(answer), file=answers, flush=True)
+
+
+if __name__ == "__main__":
+    _serve()

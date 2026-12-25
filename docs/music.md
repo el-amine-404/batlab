@@ -540,6 +540,16 @@ Jellyfin play. Its API reference is at `/api/docs` on the service.
   Music, found by title, artist and length: a video often runs longer than
   its song), or Apple's 30 s preview. Nothing loads from YouTube until play
   is pressed. Some videos refuse to play on other pages; they link to YouTube.
+- **Previews and moments.** Resting on a card plays 15 s of its video, cut
+  once and kept (500 MB at most); a video's page shows frames along it. yt-dlp
+  finds both in one helper process (`catalog/reader.py`), one video at a time,
+  so its memory comes back and two Denos never run together. It asks with a
+  YouTube client that needs no JavaScript (about 2 s), keeps a session whose
+  streams YouTube serves whole (about half are refused past 2 MB), and falls
+  back to yt-dlp's default clients with Deno (about 8 s, 300 MB). A clip
+  without its whole picture and sound is not kept. At most 12 new clips every
+  10 min, and nothing for an hour after YouTube's bot check: songdrop and
+  videodrop share the address.
 - **Ask.** *The song*: to the first service in Settings, Services that takes
   audio, then the next when it fails or takes longer than the attempt timeout
   (12 h): **Aurral** (a track request: Soulseek first, so lossless when

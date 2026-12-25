@@ -88,6 +88,10 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # Reaps what a helper killed half way leaves behind (catalog/reader.py).
+    init: true
+    # About 100 MB in use; Deno, now and then, takes 300 more. Past the limit the
+    # kernel ends yt-dlp's helper, not clipseerr.
     mem_limit: 512m
     pids_limit: 128
     logging:

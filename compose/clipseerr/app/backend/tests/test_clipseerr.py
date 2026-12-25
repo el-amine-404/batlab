@@ -184,25 +184,203 @@ class Previews(unittest.TestCase):
         preview.prune(folder, 250)
         self.assertEqual(sorted(p.stem for p in folder.glob("*.mp4")), ["mid", "new"])
 
-    def test_failure_not_retried_at_once(self):
+    def test_failure_tried_both_ways_then_not_again_at_once(self):
         from app.catalog import preview
 
-        clips = preview.Clips(Path(tempfile.mkdtemp()))
-        calls = []
-
-        def failing(youtube_id, out):
-            calls.append(youtube_id)
-            raise RuntimeError("refused")
-
-        original = preview.cut
-        preview.cut = failing
-        try:
+        reader = _Reader()
+        clips = preview.Clips(Path(tempfile.mkdtemp()), reader)
+        with _cutting(lambda found, out: 1 / 0):
             for _ in range(2):
                 with self.assertRaises(LookupError):
                     asyncio.run(clips.get("aaaaaaaaaaa"))
-        finally:
-            preview.cut = original
-        self.assertEqual(calls, ["aaaaaaaaaaa"])
+        self.assertEqual(reader.asked, [("aaaaaaaaaaa", "light"), ("aaaaaaaaaaa", "full")])
+
+    def test_newest_card_goes_first(self):
+        from app.catalog import preview
+
+        async def run():
+            gate, order = preview.NewestFirst(1), []
+
+            async def card(name):
+                async with gate:
+                    order.append(name)
+                    await asyncio.sleep(0)
+
+            async with gate:
+                cards = [asyncio.create_task(card(n)) for n in "abcd"]
+                await asyncio.sleep(0)
+                cards[3].cancel()
+                await asyncio.sleep(0)
+            await asyncio.gather(*cards, return_exceptions=True)
+            # The place is free again.
+            await asyncio.wait_for(card("e"), 1)
+            return order
+
+        self.assertEqual(asyncio.run(run()), ["c", "b", "a", "e"])
+
+    def test_a_clip_that_stopped_half_way_is_refused(self):
+        import subprocess
+
+        from app.catalog import preview
+
+        folder = Path(tempfile.mkdtemp())
+
+        def clip(name, picture, sound):
+            out = folder / name
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-t", str(picture), "-i", "color=s=64x36:r=5",
+                            "-f", "lavfi", "-t", str(sound), "-i", "anullsrc", "-c:v", "mpeg4", out], check=True)
+            return out
+
+        self.assertTrue(preview._whole(clip("whole.mp4", 15, 15), 15))
+        self.assertFalse(preview._whole(clip("sound.mp4", 15, 2), 15))
+        self.assertFalse(preview._whole(clip("picture.mp4", 2, 15), 15))
+        (folder / "no.mp4").write_bytes(b"x")
+        self.assertFalse(preview._whole(folder / "no.mp4", 15))
+
+
+class _Reader:
+    """reader.py's, without YouTube: remembers what it was asked."""
+
+    def __init__(self):
+        self.asked = []
+
+    async def read(self, youtube_id, way="light"):
+        self.asked.append((youtube_id, way))
+        return {"duration": 200, "streams": [], "board": None}
+
+
+def _cutting(cut):
+    return mock.patch("app.catalog.preview.cut", cut)
+
+
+class VideoReader(unittest.TestCase):
+    """The helper yt-dlp runs in, played here by a few lines of Python."""
+
+    HELPER = """
+import json, os, sys, time
+for line in sys.stdin:
+    q = json.loads(line)
+    if q["id"] == "dies": sys.exit(1)
+    if q["id"] == "hangs": time.sleep(60)
+    if q["id"] == "bot": a = {"error": "Sign in to confirm you\u2019re not a bot."}
+    elif q["id"] == "age": a = {"error": "Sign in to confirm your age."}
+    else: a = {"duration": 1, "streams": [], "board": None, "pid": os.getpid()}
+    print(json.dumps(a), flush=True)
+"""
+
+    def reading(self, scenario):
+        from app.catalog import reader
+
+        async def run():
+            r = reader.Reader([sys.executable, "-c", self.HELPER])
+            try:
+                return await scenario(r, reader)
+            finally:
+                await r.close()
+
+        return asyncio.run(run())
+
+    def test_one_helper_answers_many_and_is_replaced(self):
+        async def scenario(r, _):
+            r.READS = 2
+            return [a["pid"] for a in await asyncio.gather(*(r.read(v) for v in "abc"))]
+
+        first, second, third = self.reading(scenario)
+        self.assertEqual(first, second)
+        self.assertNotEqual(second, third)
+
+    def test_an_answer_is_kept_a_while(self):
+        async def scenario(r, _):
+            r.READS = 1
+            return (await r.read("a"))["pid"], (await r.read("a"))["pid"], (await r.read("a", "full"))["pid"]
+
+        first, kept, asked = self.reading(scenario)
+        self.assertEqual(first, kept)
+        self.assertNotEqual(kept, asked)
+
+    def test_a_dead_or_hung_helper_fails_one_video_only(self):
+        async def scenario(r, _):
+            r.TIMEOUT = {"light": 1}
+            for bad in ("dies", "hangs"):
+                with self.assertRaises(LookupError):
+                    await r.read(bad)
+                r.TIMEOUT = {"light": 10}
+                self.assertEqual((await r.read(f"after {bad}"))["duration"], 1)
+                r.TIMEOUT = {"light": 1}
+
+        self.reading(scenario)
+
+    def test_an_idle_helper_ends(self):
+        async def scenario(r, _):
+            r.IDLE = 0.05
+            await r.read("a")
+            helper = r._helper
+            await asyncio.wait_for(helper.wait(), 5)
+            self.assertIsNone(r._helper)
+
+        self.reading(scenario)
+
+    def test_the_bot_check_leaves_youtube_alone_but_an_age_limit_does_not(self):
+        async def scenario(r, reader):
+            with self.assertRaises(LookupError):
+                await r.read("age")
+            await r.read("a")
+            with self.assertRaises(reader.Busy):
+                await r.read("bot")
+            with self.assertRaises(reader.Busy):
+                await r.read("b")
+            # What is known already is still answered.
+            self.assertEqual((await r.read("a"))["duration"], 1)
+
+        self.reading(scenario)
+
+    def test_a_refused_visitor_is_replaced_and_a_good_one_kept(self):
+        from app.catalog import reader
+
+        made = []
+
+        class Session:
+            def __init__(self):
+                made.append(self)
+                self.number = len(made)
+
+            def extract_info(self, url, download):
+                return {"visitor": self.number}
+
+            def close(self):
+                pass
+
+        with mock.patch.object(reader, "refused", lambda info: info["visitor"] < 3):
+            visitor = reader.Visitor(Session)
+            self.assertEqual([visitor.read("a")["visitor"], visitor.read("b")["visitor"]], [3, 3])
+        with mock.patch.object(reader, "refused", lambda info: True), self.assertRaises(LookupError):
+            visitor.read("c")
+
+    def test_only_a_403_further_in_means_refused(self):
+        import urllib.error
+
+        from app.catalog import reader
+
+        info = {"requested_formats": [{"url": "http://x/", "filesize": 1000}]}
+        for answer, refused in ((urllib.error.HTTPError("", 403, "", {}, None), True),
+                                (urllib.error.HTTPError("", 503, "", {}, None), False),
+                                (TimeoutError(), False)):
+            with mock.patch("urllib.request.urlopen", side_effect=answer) as asked:
+                self.assertEqual(reader.refused(info), refused)
+            self.assertEqual(asked.call_args[0][0].headers["Range"], "bytes=600-601")
+        self.assertFalse(reader.refused({"requested_formats": [{"url": "http://x/"}]}))
+
+    def test_only_what_is_used_is_answered(self):
+        from app.catalog import reader
+
+        found = reader.digest({
+            "duration": 9, "title": "x",
+            "requested_formats": [{"url": "u", "http_headers": {"Accept": "a", "User-Agent": "b"}}],
+            "formats": [{"format_note": "storyboard", "format_id": f"sb{i}", "width": i, "height": 1, "columns": 3,
+                         "rows": 3, "fps": 1, "fragments": [{"url": f"s{i}"}]} for i in (1, 0)]})
+        self.assertEqual(found["streams"], [{"url": "u", "headers": {"User-Agent": "b"}}])
+        self.assertEqual((found["board"]["width"], found["board"]["sheets"]), (0, ["s0"]))
+        self.assertIsNone(reader.digest({"duration": 9})["board"])
 
 
 class PreviewRelay(unittest.TestCase):
@@ -256,40 +434,17 @@ class PreviewRelay(unittest.TestCase):
 
 
 class PreviewBudget(unittest.TestCase):
-    def setUp(self):
+    def test_new_clips_stop_at_the_budget_but_cut_ones_are_served(self):
         from app.catalog import preview
 
-        self.preview = preview
-        self.clips = preview.Clips(Path(tempfile.mkdtemp()))
-        self.original = preview.cut
-
-    def tearDown(self):
-        self.preview.cut = self.original
-
-    def test_new_clips_stop_at_the_budget_but_cut_ones_are_served(self):
-        def ok(youtube_id, out):
-            out.write_bytes(b"clip")
-
-        self.preview.cut = ok
-        self.clips.BUDGET = 2
-        for vid in ("aaaaaaaaaaa", "bbbbbbbbbbb"):
-            asyncio.run(self.clips.get(vid))
-        with self.assertRaises(self.preview.Busy):
-            asyncio.run(self.clips.get("ccccccccccc"))
-        self.assertTrue(asyncio.run(self.clips.get("aaaaaaaaaaa")).exists())
-
-    def test_bot_check_pauses_every_cut(self):
-        calls = []
-
-        def refused(youtube_id, out):
-            calls.append(youtube_id)
-            raise RuntimeError("ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot.")
-
-        self.preview.cut = refused
-        for vid in ("aaaaaaaaaaa", "bbbbbbbbbbb"):
-            with self.assertRaises(self.preview.Busy):
-                asyncio.run(self.clips.get(vid))
-        self.assertEqual(calls, ["aaaaaaaaaaa"])
+        clips = preview.Clips(Path(tempfile.mkdtemp()), _Reader())
+        clips.BUDGET = 2
+        with _cutting(lambda found, out: out.write_bytes(b"clip")):
+            for vid in ("aaaaaaaaaaa", "bbbbbbbbbbb"):
+                asyncio.run(clips.get(vid))
+            with self.assertRaises(preview.Busy):
+                asyncio.run(clips.get("ccccccccccc"))
+            self.assertTrue(asyncio.run(clips.get("aaaaaaaaaaa")).exists())
 
 
 class HotFeeds(unittest.TestCase):
@@ -994,7 +1149,7 @@ class VideodropService(unittest.TestCase):
 class Moments(unittest.TestCase):
     def test_frames_spread_along_the_video_and_only_the_sheets_needed(self):
         from app.catalog import frames
-        board = {"columns": 3, "rows": 3, "fps": 0.51, "fragments": [{"url": f"u{i}"} for i in range(9)]}
+        board = {"columns": 3, "rows": 3, "fps": 0.51, "sheets": [f"u{i}" for i in range(9)]}
         planned, sheets = frames.plan(147, board)
         self.assertEqual(len(planned), frames.count(147))
         self.assertEqual(planned[0]["t"], round(147 / 10 / 2, 1))
