@@ -21,8 +21,8 @@ services:
       - PHOTOINDEX_LIBRARY=/library
       - PHOTOINDEX_RUN_AT=03:00
       - PHOTOINDEX_SCRUB_GB=15
-      - PHOTOINDEX_PAUSE_AT=80
-      - PHOTOINDEX_RESUME_AT=78
+      - PHOTOINDEX_PAUSE_AT=85
+      - PHOTOINDEX_RESUME_AT=82
       - PHOTOINDEX_NOTIFY_TAG=alerts
       - BATLAB_NOTIFY_BASE=http://apprise:8000/notify
     volumes:

@@ -42,7 +42,8 @@ loses the file being read.
 - Files are never forgotten: a deleted file keeps its row and hashes, so a
   copy of it that comes back is recognised.
 - lab2 stays cool: at most 2 CPU threads, idle disk priority, and work waits
-  while lab2 is above 80 °C (as camclips) and goes on at 78 °C.
+  while lab2 is above 85 °C and goes on at 82 °C (the user's limit, 2026-12-25; the
+  i5-8350U throttles itself near 100 °C).
 
 ## Bit rot
 
