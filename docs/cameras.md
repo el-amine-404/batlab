@@ -321,9 +321,19 @@ admin reset-password admin` changes it.
   `synchronizeInterval` in `/ISAPI/System/time/ntpServers` syncs at once; the
   same one does nothing.
 - **Was the printed time right?** The page shows an orange clock beside the time
-  when it wasn't, with both times. Saved photos and videos that say when they
-  were taken also say their time zone, and whether the printed time is off
-  (EXIF `OffsetTimeOriginal` and description; the MP4's comment).
+  when it wasn't, with both times. Nothing about it is fixed: every ten minutes
+  camclips compares what the DVR's clock shows with the time it is (not the
+  zone the DVR says it has, which was wrong on 2026-12-18), and Morocco's
+  offset at any moment comes from the zone data. Saved photos and videos that
+  say when they were taken also say their time zone, and whether the printed
+  time is off (EXIF `OffsetTimeOriginal` and description; the MP4's comment).
+- **The recordings say it themselves**: "UTC+0" is printed right after the time
+  since 2026-12-25 (the DVR's text overlay). camclips writes it again when the
+  DVR's offset changes. Written alone (`…/overlays/text`), a text makes the DVR
+  print everything half as big: `…/overlays` is written whole.
+- **The DVR's own daylight saving isn't used**: it is one rule a year with fixed
+  dates, made for Europe or the US. Morocco has none since 2026-09-20, and
+  Ramadan's dates moved every year.
 - **The hour that happened twice**: 13:58 to 14:58 on the DVR's clock on
   2026-12-25. camclips tells its recordings apart (`times.py`, `starts`), but
   playing asks the DVR by its clock, and it may answer with the other one.

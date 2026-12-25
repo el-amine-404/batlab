@@ -33,12 +33,15 @@ from xml.sax.saxutils import escape
 import httpx
 
 from .config import Config
-from .times import Offsets, address_time, dvr_offset, hik_zone, parse_dvr_wall, search_time
+from .times import Offsets, address_time, dvr_offset, hik_zone, parse_dvr_wall, search_time, utc_text
 
 log = logging.getLogger("camclips.dvr")
 
 PAGE = 50
 EARLIEST_TTL = 600
+
+# Where "UTC+0" is printed: just after the time (704 x 576, from the bottom left; measured 2026-12-25).
+PRINTED = (208, 544)
 
 CROWDED = re.compile(r"\b453|\b5XX")
 
@@ -208,22 +211,39 @@ class Dvr:
     # ---- its clock --------------------------------------------------------------------------
 
     async def clock(self) -> tuple[timedelta, str, str]:
-        """The DVR's offset from UTC, its time zone setting and its time mode (NTP, manual)."""
+        """How far the DVR's clock really is from UTC, its time zone setting and its time mode (NTP, manual)."""
+        reads, _says, zone, mode = await self._clock()
+        return reads, zone, mode
+
+    async def _clock(self) -> tuple[timedelta, timedelta, str, str]:
+        """What its clock shows against the time it is (this server's, kept by NTP), to the minute: that is
+        what it prints and files its recordings by. And what it says its offset is, which can be wrong
+        (2026-12-18), its zone and its mode."""
         root = _xml((await self._request("GET", "/ISAPI/System/time")).content)
+        now = datetime.now(timezone.utc)
         try:
-            offset = dvr_offset(_text(root, "{*}localTime"))
+            text = _text(root, "{*}localTime")
+            says = dvr_offset(text)
+            shows = datetime.fromisoformat(text.strip().replace("Z", "+00:00")).replace(tzinfo=timezone.utc)
         except ValueError as exc:
             raise DvrError("The DVR's clock says no offset.") from exc
-        return offset, _text(root, "{*}timeZone"), _text(root, "{*}timeMode")
+        reads = shows - now
+        if abs(reads) > timedelta(hours=15):
+            raise DvrError(f"The DVR's clock is wrong: it says {text[:16].replace('T', ' ')}.")
+        known = self.offsets.current()
+        # Its syncs are a second or so off: only a real change counts.
+        near = known is not None and abs(reads - known) < timedelta(seconds=50)
+        reads = known if near else timedelta(minutes=round(reads.total_seconds() / 60))
+        return reads, says, _text(root, "{*}timeZone"), _text(root, "{*}timeMode")
 
     async def set_zone(self, offset: timedelta) -> timedelta:
         """Sets the DVR's time zone to offset; the offset its clock then really has. When the clock
         didn't follow, the zone is put back, for the DVR to say what its pictures and recordings do."""
-        before, _zone, mode = await self.clock()
+        _reads, before, _zone, mode = await self._clock()
         await self._put_zone(offset, mode)
         try:
             await self._sync()
-            reads = await self._reads()
+            reads = (await self._clock())[0]
         except BaseException:
             await asyncio.shield(self._put_zone(before, mode))
             raise
@@ -232,6 +252,27 @@ class Dvr:
             await self._put_zone(before, mode)
             await self._sync()
         return reads
+
+    async def print_offset(self, offset: timedelta) -> None:
+        """The cameras' pictures say the offset of the time printed on them ("UTC+0"), right after it.
+        Written only when it isn't there: one text among the others the DVR may print."""
+        want = f"<displayText>{utc_text(offset)}</displayText>"
+        for camera in self.config.cameras:
+            path = f"/ISAPI/System/Video/inputs/channels/{camera.channel}/overlays"
+            said = (await self._request("GET", path)).content.decode()
+            if want in said:
+                continue
+            body, changed = re.subn(r"<displayText>UTC[+-][\d:]+</displayText>", want, said)
+            if not changed:
+                used = {int(n) for n in re.findall(r"<TextOverlay\b[^>]*>\s*<id>(\d+)<", said)}
+                text = (f"<TextOverlay><id>{next(n for n in range(1, 99) if n not in used)}</id><enabled>true</enabled>"
+                        f"<positionX>{PRINTED[0]}</positionX><positionY>{PRINTED[1]}</positionY>{want}</TextOverlay>")
+                body, changed = re.subn("</TextOverlayList>", text + "</TextOverlayList>", said)
+            if not changed:
+                raise DvrError("The DVR has no place for a text on the picture.")
+            # All of it, not only the texts: those alone make the DVR print everything half as big.
+            await self._request("PUT", path, content=body.encode(), headers={"Content-Type": "application/xml"})
+            log.info("%s: the pictures now say %s", camera.id, utc_text(offset))
 
     async def _put_zone(self, offset: timedelta, mode: str) -> None:
         body = ('<?xml version="1.0" encoding="UTF-8"?><Time version="1.0" '
@@ -256,12 +297,6 @@ class Dvr:
         finally:
             await self._request("PUT", path, content=said.encode(), headers={"Content-Type": "application/xml"})
         await asyncio.sleep(5)
-
-    async def _reads(self) -> timedelta:
-        """The offset by what the DVR's clock shows, to the quarter hour, whatever zone it says it is in."""
-        root = _xml((await self._request("GET", "/ISAPI/System/time")).content)
-        shows = datetime.fromisoformat(_text(root, "{*}localTime")[:19]).replace(tzinfo=timezone.utc)
-        return timedelta(minutes=15 * round((shows - datetime.now(timezone.utc)).total_seconds() / 900))
 
     async def ensure_offsets(self) -> None:
         """On the first start: the DVR's offset now, taken as true for all it holds."""

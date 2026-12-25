@@ -20,7 +20,7 @@ from batlab_common.accounts import Refusal  # noqa: E402
 from camclips.accounts import make_first_admin, open_accounts  # noqa: E402
 from camclips.config import load  # noqa: E402
 from camclips.db import Database  # noqa: E402
-from camclips.dvr import Block, Dvr  # noqa: E402
+from camclips.dvr import Block, Dvr, DvrError  # noqa: E402
 from camclips.pictures import Part, Pictures, live_args  # noqa: E402
 from camclips.times import Clock, Offsets, hik_zone, parse_dvr_wall  # noqa: E402
 
@@ -118,6 +118,60 @@ class TimesTest(unittest.TestCase):
         self.assertEqual(self.offsets.ahead(clock.zone, start, end), [(since, change.timestamp(), H)])
         self.assertEqual(self.offsets.ahead(clock.zone, change.timestamp() + 1, end), [])
         self.assertEqual(clock.said(utc(2026, 12, 25, 14), self.offsets), "Recorded 2026-12-25 14:00:00 Morocco time (UTC+0).")
+
+    def test_any_difference_is_said_as_it_is(self):
+        clock, moment = Clock("Africa/Casablanca"), utc(2026, 12, 25, 12)
+        for minutes, printed, words in ((120, "UTC+2", "2 h ahead"), (-60, "UTC-1", "1 h behind"),
+                                        (90, "UTC+1:30", "1 h 30 min ahead"), (7, "UTC+0:07", "7 min ahead")):
+            self.offsets.add(0, timedelta(minutes=minutes))
+            self.assertEqual(self.offsets.ahead(clock.zone, moment.timestamp(), moment.timestamp() + 9999),
+                             [(moment.timestamp(), None, timedelta(minutes=minutes))])
+            self.assertIn(f"is {printed}, {words}.", clock.said(moment, self.offsets))
+        # Morocco itself moves two hours, the DVR doesn't.
+        with mock.patch.object(clock, "zone", timezone(2 * H)):
+            self.offsets.add(0, timedelta())
+            self.assertIn("(UTC+2). The time printed on the picture is UTC+0, 2 h behind.", clock.said(moment, self.offsets))
+
+    def test_the_clock_is_measured_not_believed(self):
+        """The DVR says UTC+0 while its clock shows something else (2026-12-18)."""
+        dvr = Dvr(load({"CAMCLIPS_DVR_HOST": "dvr.invalid", "CAMCLIPS_DVR_USER": "u", "CAMCLIPS_DVR_PASSWORD": "p"}), self.offsets)
+
+        def reads(by):
+            shows = (datetime.now(timezone.utc) + by).strftime("%Y-%m-%dT%H:%M:%S")
+            answer = mock.Mock(content=f"<T><timeMode>NTP</timeMode><localTime>{shows}+00:00</localTime></T>".encode())
+            with mock.patch.object(dvr, "_request", mock.AsyncMock(return_value=answer)):
+                return asyncio.run(dvr.clock())[0]
+
+        self.assertEqual(reads(2 * H), 2 * H)
+        self.offsets.add(0, H)
+        self.assertEqual(reads(H - timedelta(seconds=2)), H)
+        self.assertEqual(reads(timedelta(minutes=9)), timedelta(minutes=9))
+        with self.assertRaises(DvrError):
+            reads(-400 * timedelta(days=1))
+
+    def test_the_pictures_say_the_offset(self):
+        config = load({"CAMCLIPS_DVR_HOST": "dvr.invalid", "CAMCLIPS_DVR_USER": "u", "CAMCLIPS_DVR_PASSWORD": "p"})
+        dvr, put = Dvr(config, self.offsets), []
+        own = "<TextOverlay><id>1</id><displayText>Gate</displayText></TextOverlay>"
+        state = {c.channel: f'<V><fontSize opt="16*16,32*32">32*32</fontSize><TextOverlayList size="6">{own}</TextOverlayList></V>'
+                 for c in config.cameras}
+
+        async def request(method, path, content=b"", **_more):
+            channel = int(path.split("/")[-2])
+            if method == "PUT":
+                state[channel] = content.decode()
+                put.append(channel)
+            return mock.Mock(content=state[channel].encode())
+
+        with mock.patch.object(dvr, "_request", request):
+            for offset, text, writes in ((timedelta(), "UTC+0", 2), (timedelta(), "UTC+0", 2), (2 * H, "UTC+2", 4)):
+                asyncio.run(dvr.print_offset(offset))
+                self.assertEqual(len(put), writes)
+                for said in state.values():
+                    self.assertEqual((said.count(f"<displayText>{text}<"), said.count("displayText>UTC")), (1, 1))
+                    self.assertIn(own, said)
+                    self.assertIn(">32*32<", said)
+                    self.assertIn("<id>2</id>", said)
 
     def test_setting_the_zone_moves_the_clock(self):
         """The DVR's clock only follows its zone at its next sync, asked for by a changed interval; if it doesn't
@@ -418,6 +472,9 @@ class FakeDvr(Dvr):
         self.zone = offset
         return offset
 
+    async def print_offset(self, offset):
+        self.printed = offset
+
     async def search(self, track, start, end, pages=200):
         await self.ensure_offsets()
         first, last = max(start, self.block_start), min(end, self.block_start + 3 * H)
@@ -503,6 +560,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.services.dvr.set_to, [timedelta()])
         rows = self.services.offsets.rows()
         self.assertEqual([r[1] for r in rows], [H, timedelta()])
+        self.assertEqual(self.services.dvr.printed, timedelta())
 
     def ask(self, start, end, camera="rooftop", **more):
         return self.client.post("/api/v1/jobs", headers=self.page, json={

@@ -70,6 +70,11 @@ class ClockKeeper:
             await asyncio.sleep(EVERY)
 
     async def check(self) -> None:
+        await self._follow()
+        if self.enabled and self.dvr_offset is not None:
+            await self.dvr.print_offset(self.dvr_offset)
+
+    async def _follow(self) -> None:
         await self.dvr.ensure_offsets()
         offset, zone, mode = await self.dvr.clock()
         self.dvr_offset, self.checked_at = offset, time.time()

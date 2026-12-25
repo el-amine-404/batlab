@@ -21,7 +21,8 @@ const SPEED_TEXT: Record<number, string> = { 1: "normal", 8: "1 hour in 7.5 min"
 function Printed({ second, off }: { second: number; off: Off[] }) {
   const by = off.find(([from, to]) => from <= second && (to === null || second < to))?.[2];
   if (!by) return null;
-  const size = Math.abs(by) % 3600 ? `${Math.abs(by) / 60} min` : `${Math.abs(by) / 3600} h`;
+  const minutes = Math.round(Math.abs(by) / 60);
+  const size = [minutes >= 60 && `${Math.floor(minutes / 60)} h`, minutes % 60 && `${minutes % 60} min`].filter(Boolean).join(" ");
   return (
     <Menu className="offc" tip={`The time printed on the picture is ${size} ${by > 0 ? "ahead" : "behind"}`} button={<Icon of={ClockAlert} />}>
       {() => (
