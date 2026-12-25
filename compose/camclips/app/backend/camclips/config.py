@@ -24,6 +24,8 @@ class Camera:
 class Config:
     port: int
     state_dir: Path
+    # The big, slow disk: the timeline's photos and the videos made.
+    data_dir: Path
     static_dir: Path
     # The home's time zone: what the page's times and the files' names are in.
     zone: str
@@ -41,6 +43,8 @@ class Config:
     cache_bytes: int
     # The iGPU's render node; empty or missing: the CPU encodes.
     vaapi_device: str
+    # Above this many °C no photos are made for the past.
+    hot: int
 
     @property
     def database(self) -> Path:
@@ -48,7 +52,11 @@ class Config:
 
     @property
     def clips_dir(self) -> Path:
-        return self.state_dir / "clips"
+        return self.data_dir / "clips"
+
+    @property
+    def pictures_dir(self) -> Path:
+        return self.data_dir / "photos"
 
     @property
     def work_dir(self) -> Path:
@@ -82,6 +90,7 @@ def load(env: Mapping[str, str] = os.environ) -> Config:
     return Config(
         port=_int(env, "CAMCLIPS_PORT", 8860, 1, 65535),
         state_dir=Path(env.get("CAMCLIPS_STATE", "/state")),
+        data_dir=Path(env.get("CAMCLIPS_DATA", "").strip() or env.get("CAMCLIPS_STATE", "/state")),
         static_dir=Path(env.get("CAMCLIPS_STATIC", "/opt/camclips/static")),
         zone=env.get("TZ", "").strip() or "Africa/Casablanca",
         dvr_host=host,
@@ -91,9 +100,10 @@ def load(env: Mapping[str, str] = os.environ) -> Config:
         cameras=_cameras(env.get("CAMCLIPS_CAMERAS", "rooftop=1:Rooftop,street=2:Street")),
         admin_user=env.get("CAMCLIPS_ADMIN_USER", "").strip(),
         admin_password=env.get("CAMCLIPS_ADMIN_PASSWORD", ""),
-        max_minutes=_int(env, "CAMCLIPS_MAX_MINUTES", 30, 1, 240),
-        keep_days=_int(env, "CAMCLIPS_KEEP_DAYS", 7, 1, 365),
+        max_minutes=_int(env, "CAMCLIPS_MAX_MINUTES", 240, 1, 240),
+        keep_days=_int(env, "CAMCLIPS_KEEP_DAYS", 30, 1, 365),
         clips_bytes=_int(env, "CAMCLIPS_CLIPS_GB", 20, 1, 2000) * 1024**3,
         cache_bytes=_int(env, "CAMCLIPS_CACHE_GB", 6, 0, 2000) * 1024**3,
         vaapi_device=env.get("CAMCLIPS_VAAPI_DEVICE", "/dev/dri/renderD128").strip(),
+        hot=_int(env, "CAMCLIPS_HOT", 80, 40, 100),
     )

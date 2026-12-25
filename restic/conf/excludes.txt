@@ -6,6 +6,7 @@
 /mnt/storage/data/soulseek/**
 /mnt/storage/data/inbox/**
 /mnt/storage/data/.quarantine/**
+/mnt/storage/data/camclips/**
 
 # Models can be downloaded again and are several gigabytes.
 /mnt/docker-volumes/ollama/**
@@ -13,6 +14,9 @@
 # Frigate camera media is intentionally not an off-site backup target.
 /mnt/docker-volumes/frigate/media.img
 /mnt/docker-volumes/frigate/media/**
+
+# What camclips is playing right now.
+/mnt/docker-volumes/camclips/play/**
 
 # PDF gateway: virus signatures are downloaded again, multipart holds half-sent
 # uploads, and the socket belongs to the running CDR provider. The archive

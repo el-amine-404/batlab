@@ -3,16 +3,20 @@
 1. finding: which of the DVR's blocks hold the stretch (dvr.py);
 2. downloading: each block not kept from an earlier video, whole;
 3. preparing: the block made seekable (media.py);
-4. encoding: the stretch of each block made into the phone's video;
+4. encoding: the stretch of each block copied ("original") or converted to
+   H.264 at the size asked;
 5. finishing: the parts joined, its picture, the row (clips.py).
+
+A video is one camera's, of one or more stretches. The other kind of job
+converts an H.265 video already made, for a browser that can't play it.
 
 Blocks are kept for the next video (work/blocks, up to cache_bytes, the
 least recently used going first): a second video of the same hour skips the
 download. The block being written now is never kept: it grows.
 
 What the person reads on failure is a sentence that says what to do; the log
-has the detail. A video can't be asked of a time not recorded yet, nor of more
-than max_minutes."""
+has the detail. A stretch can't be asked of a time not recorded yet, nor be
+longer than max_minutes."""
 
 import asyncio
 import logging
@@ -27,7 +31,7 @@ from pathlib import Path
 from .clips import Clip, Clips
 from .config import Camera, Config
 from .dvr import Block, Dvr, DvrError
-from .media import ENCODERS, Cancelled, Encoder, MediaError, encode, join, make_seekable, pick_encoder, poster, probe
+from .media import ENCODERS, Cancelled, Encoder, MediaError, cut, encode, join, make_seekable, pick_encoder, poster, probe
 from .times import Clock
 
 log = logging.getLogger("camclips.jobs")
@@ -38,6 +42,7 @@ LAG = timedelta(seconds=30)
 # A block that ended this recently may still be the one being written.
 OPEN = timedelta(minutes=10)
 KEEP_JOBS = 30
+MOST_WAITING = 20
 # Free space left on the disk after a download, at the least.
 MARGIN = 2 * 1024**3
 
@@ -50,9 +55,14 @@ class Refused(Exception):
 class Job:
     id: str
     camera: Camera
-    start: datetime
-    end: datetime
+    # What it shows, UTC, in the order it plays.
+    stretches: list[tuple[datetime, datetime]]
+    quality: str
+    # Whether the file says when and which camera, in its name and inside.
+    named: bool
     by: str
+    # The video to convert for browsers without H.265, for that kind of job.
+    convert: Clip | None = None
     created_at: float = field(default_factory=time.time)
     state: str = "queued"  # queued, running, done, failed, cancelled
     step: str = "queued"
@@ -66,6 +76,18 @@ class Job:
     bytes_total: int = 0
     finished_at: float | None = None
     cancel: bool = False
+
+    @property
+    def start(self) -> datetime:
+        return self.stretches[0][0]
+
+    @property
+    def end(self) -> datetime:
+        return self.stretches[-1][1]
+
+    @property
+    def length(self) -> float:
+        return sum((end - start).total_seconds() for start, end in self.stretches)
 
     def say(self, step: str, detail: str, progress: float | None = None) -> None:
         self.step, self.detail, self.progress = step, detail, progress
@@ -137,27 +159,36 @@ class Jobs:
 
     # ---- asking -------------------------------------------------------------------------------
 
-    async def ask(self, camera: Camera, start: datetime, end: datetime, by: str) -> Job:
-        now = datetime.now(timezone.utc)
-        if end <= start:
-            raise Refused("The end is before the start.")
-        length = (end - start).total_seconds()
-        if length < 2:
-            raise Refused("A video is at least 2 seconds long.")
-        if length > self.config.max_minutes * 60:
-            raise Refused(f"A video is at most {self.config.max_minutes} minutes long; this is {_human(length)}. "
-                          "Make two.")
-        if start > now - LAG:
-            raise Refused("That time hasn't been recorded yet.")
-        if end > now - LAG:
-            raise Refused(f"The end is still to come: the DVR has recorded up to {self.clock.wall(now - LAG)[11:]}.")
-        busy = [j for j in self.jobs.values() if j.state in ("queued", "running")]
-        if len(busy) >= 5:
-            raise Refused("Five videos are waiting already. Let them finish first.")
-        job = Job(uuid.uuid4().hex[:12], camera, start, end, by)
+    async def ask(self, camera: Camera, stretches: list[tuple[datetime, datetime]], quality: str, named: bool,
+                  by: str) -> Job:
+        newest = datetime.now(timezone.utc) - LAG
+        if not stretches:
+            raise Refused("There is nothing to save.")
+        for start, end in stretches:
+            length = (end - start).total_seconds()
+            if length <= 0:
+                raise Refused("The end must be after the start.")
+            if length > self.config.max_minutes * 60:
+                raise Refused(f"A part is at most {_human(self.config.max_minutes * 60)} long; this is {_human(length)}.")
+            if end > newest:
+                raise Refused(f"The end is still to come: the DVR has recorded up to {self.clock.wall(newest)[11:]}.")
+        return self._add(Job(uuid.uuid4().hex[:12], camera, stretches, quality, named, by))
+
+    def ask_watchable(self, camera: Camera, clip: Clip, by: str) -> Job:
+        """The converted copy of an H.265 video; the job already doing it when there is one."""
+        for job in self.jobs.values():
+            if job.convert and job.convert.id == clip.id and job.state in ("queued", "running"):
+                return job
+        start = datetime.fromtimestamp(clip.start_at, timezone.utc)
+        return self._add(Job(uuid.uuid4().hex[:12], camera, [(start, start + timedelta(seconds=clip.duration))],
+                             "hd", False, by, convert=clip))
+
+    def _add(self, job: Job) -> Job:
+        if sum(j.state in ("queued", "running") for j in self.jobs.values()) >= MOST_WAITING:
+            raise Refused(f"{MOST_WAITING} videos are waiting already. Let some finish first.")
         self.jobs[job.id] = job
         self._forget_old()
-        await self._queue.put(job)
+        self._queue.put_nowait(job)
         return job
 
     def cancel(self, job_id: str) -> Job | None:
@@ -196,7 +227,7 @@ class Jobs:
             folder = self.scratch / job.id
             folder.mkdir(parents=True, exist_ok=True)
             try:
-                await self._make(job, folder)
+                await (self._convert(job, folder) if job.convert else self._make(job, folder))
             except Cancelled:
                 self._end(job, "cancelled", "Cancelled.")
             except (DvrError, MediaError, Refused) as exc:
@@ -223,23 +254,21 @@ class Jobs:
     async def _make(self, job: Job, folder: Path) -> None:
         camera = job.camera
         job.say("finding", "Asking the DVR where this was recorded.")
-        blocks = await self.dvr.blocks_for(camera.track, job.start, job.end)
-        self._check(job)
-        if not blocks:
+        parts = []
+        for start, end in job.stretches:
+            for block in await self.dvr.blocks_for(camera.track, start, end):
+                first, last = max(start, block.start), min(end, block.end)
+                if (last - first).total_seconds() >= 1:
+                    parts.append(Part(block, (first - block.start).total_seconds(), (last - first).total_seconds(),
+                                      first))
+            self._check(job)
+        if not parts:
             earliest = await self.dvr.earliest(camera.track)
             if earliest and job.end <= earliest:
                 raise Refused(f"The DVR no longer has this: its oldest recording of {camera.name} is from "
                               f"{self.clock.wall(earliest).replace('T', ' at ')[:-3]}.")
             raise Refused(f"Nothing was recorded on {camera.name} between {self.clock.wall(job.start)[11:]} "
                           f"and {self.clock.wall(job.end)[11:]} (the camera or the DVR was off).")
-
-        parts = []
-        for block in blocks:
-            first, last = max(job.start, block.start), min(job.end, block.end)
-            if (last - first).total_seconds() >= 1:
-                parts.append(Part(block, (first - block.start).total_seconds(), (last - first).total_seconds(), first))
-        if not parts:
-            raise Refused(f"Nothing was recorded on {camera.name} at that time.")
 
         # ---- download what isn't kept ----
         now = datetime.now(timezone.utc)
@@ -295,20 +324,15 @@ class Jobs:
             if length < 1:
                 continue
             dest = folder / f"part{n}.mp4"
-            job.say("encoding", "Making it play on any phone.", done / total)
+            job.say("encoding", "Copying it." if job.quality == "original" else "Converting it.", done / total)
 
             def progress(seconds: float, base=done) -> None:
                 job.progress = min(1.0, (base + seconds) / total)
 
-            try:
-                await encode(self.encoder, self.config.vaapi_device, source, part.offset, length, dest, progress,
-                             lambda: job.cancel)
-            except MediaError as exc:
-                if self.encoder.name == "cpu":
-                    raise
-                log.warning("the iGPU failed on video %s (%s); the CPU does it", job.id, self.dvr.scrub(str(exc)))
-                await encode(ENCODERS["cpu"], "", source, part.offset, length, dest,
-                             progress, lambda: job.cancel)
+            if job.quality == "original":
+                await cut(source, part.offset, length, dest, progress, lambda: job.cancel)
+            else:
+                await self._encode(job, source, part.offset, length, dest, progress, job.quality)
             made.append(dest)
             done += length
             self._check(job)
@@ -319,31 +343,78 @@ class Jobs:
         job.say("finishing", "Finishing.", None)
         clip_id = self.clips.new_id()
         final = folder / "final.mp4"
-        if len(made) == 1:
+        first = parts[0].start
+        tags = {}
+        if job.named:
+            tags = {"title": f"{camera.name}, {self.clock.wall(first).replace('T', ' ')}",
+                    "creation_time": first.strftime("%Y-%m-%dT%H:%M:%SZ")}
+        if len(made) == 1 and not tags:
             made[0].rename(final)
         else:
-            await join(made, final, lambda: job.cancel)
+            await join(made, final, lambda: job.cancel, tags)
+        for path in made:
+            path.unlink(missing_ok=True)
         info = await probe(final)
         picture = folder / "final.jpg"
         try:
             await poster(final, picture)
         except MediaError as exc:
             log.warning("no picture for video %s: %s", job.id, exc)
-        shutil.move(final, self.clips.video(clip_id))
+        # To another disk: a big one takes a while.
+        await self._keep(final, self.clips.video(clip_id))
         if picture.exists():
-            shutil.move(picture, self.clips.picture(clip_id))
-        first = parts[0].start
-        job.skipped = max(0.0, (job.end - job.start).total_seconds() - done)
-        clip = Clip(clip_id, camera.id, self.clock.file_name(first), first.timestamp(),
-                    (first + timedelta(seconds=info.duration)).timestamp(), info.duration,
-                    self.clips.video(clip_id).stat().st_size, info.width, info.height, job.skipped, time.time(), job.by)
+            await self._keep(picture, self.clips.picture(clip_id))
+        job.skipped = max(0.0, job.length - done)
+        name = f"{camera.id}-{self.clock.file_stamp(first)}.mp4" if job.named else f"video-{clip_id[:6]}.mp4"
+        clip = Clip(clip_id, camera.id, name, first.timestamp(), job.end.timestamp(), info.duration,
+                    self.clips.video(clip_id).stat().st_size, info.width, info.height, job.skipped, time.time(), job.by,
+                    job.quality, info.codec)
         self.clips.add(clip)
         self.clips.tidy()
         job.clip_id = clip_id
         note = f" ({_human(job.skipped)} weren't recorded and are skipped)" if job.skipped >= 2 else ""
         self._end(job, "done", f"Ready{note}.")
-        log.info("video %s: %s, %s of %s, %.1f MB", clip_id, clip.file_name, _human(info.duration), camera.name,
+        log.info("video %s: %s, %s of %s, %.1f MB", clip_id, clip.quality, _human(info.duration), camera.name,
                  clip.size / 1e6)
+
+    @staticmethod
+    async def _keep(path: Path, dest: Path) -> None:
+        temporary = dest.with_name(dest.name + ".part")
+        await asyncio.to_thread(shutil.move, path, temporary)
+        temporary.rename(dest)
+
+    async def _encode(self, job: Job, source: Path, offset: float, length: float, dest: Path, progress,
+                      quality: str) -> None:
+        try:
+            await encode(self.encoder, self.config.vaapi_device, source, offset, length, dest, progress,
+                         lambda: job.cancel, quality)
+        except MediaError as exc:
+            if self.encoder.name == "cpu":
+                raise
+            log.warning("the iGPU failed on video %s (%s); the CPU does it", job.id, self.dvr.scrub(str(exc)))
+            await encode(ENCODERS["cpu"], "", source, offset, length, dest, progress, lambda: job.cancel, quality)
+
+    async def _convert(self, job: Job, folder: Path) -> None:
+        """The copy of an H.265 video that every browser plays."""
+        clip = job.convert
+        source = self.clips.video(clip.id)
+        if not source.exists():
+            raise Refused("That video was deleted.")
+        job.say("encoding", "Converting it for watching.", 0.0)
+
+        def progress(seconds: float) -> None:
+            job.progress = min(1.0, seconds / clip.duration) if clip.duration else None
+
+        dest = folder / "watch.mp4"
+        await self._encode(job, source, 0, clip.duration, dest, progress, "hd")
+        size = dest.stat().st_size
+        await self._keep(dest, self.clips.watch(clip.id))
+        if self.clips.get(clip.id):
+            self.clips.watchable(clip.id, size)
+        else:
+            self.clips.watch(clip.id).unlink(missing_ok=True)  # deleted meanwhile
+        job.clip_id = clip.id
+        self._end(job, "done", "Ready.")
 
     # ---- the kept blocks ------------------------------------------------------------------------
 

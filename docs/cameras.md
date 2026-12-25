@@ -252,27 +252,43 @@ make restart STACK=homepage
 - The data disk, once reliable (`hosts/lab2/README.md`), could hold a bigger
   image.
 
-## Clips (camclips)
+## Watching and clips (camclips)
 
-http://clips.homelab.lan (`compose/camclips`, built here) makes a video of any
-stretch the DVR holds: pick a camera, a day and a time, check the first and
-last frame, and download an MP4 named after when it starts in Morocco's time
-(`2026-12-18 14-32-05.mp4`). Sign in as `admin` (`CAMCLIPS_ADMIN_PASSWORD` in
-`compose/.env`); `docker exec -it camclips admin reset-password admin` changes
-it.
+http://clips.homelab.lan (`compose/camclips`, built here) shows the DVR's
+recordings along one timeline: drag it to any second of any day, play, watch
+live, see both cameras together, zoom, save a photo or a video. Sign in as
+`admin` (`CAMCLIPS_ADMIN_PASSWORD` in `compose/.env`); `docker exec -it camclips
+admin reset-password admin` changes it.
 
 - **Source: the DVR, not Frigate.** The DVR records both cameras around the
-  clock on its 2 TB disk (full, so it overwrites the oldest: about ten weeks,
-  since 2026-10-08 when this was written); Frigate keeps only motion and
-  detections for a few days. ISAPI's download sends a whole ~1 GB block (1 to
-  6 hours) at about 40 MB/s, whatever window is asked, so a video costs about
-  25 s of download per block it touches; the blocks are kept (6 GB) and a
-  second video of the same hours skips it. RTSP playback is real time and
-  ignores its end time: only one frame (the previews) comes that way.
-- **The video**: H.264 High 4.1, 1920x1080, TV range, AAC 48 kHz, index first
-  (`+faststart`), at most 30 minutes; no tags, no encoder name, no creation
-  time, no SEI. The iGPU encodes (VAAPI), else the CPU on two threads. Videos
-  are removed after 7 days (20 GB at most).
+  clock on its 2 TB disk (full, so it overwrites the oldest: about ten weeks);
+  Frigate keeps only motion and detections for a few days, so it has gaps.
+- **Photos for the timeline** (`camclips/pictures.py`): one 640x360 photo for
+  every second of every recorded day, as small videos in
+  `/mnt/storage/data/camclips/photos`. The photos of now come from the cameras'
+  sub streams; those of the past from the DVR's blocks, the newest day first,
+  or the day being looked at. They wait while somebody watches, while a video
+  is made, and while the processor is hotter than `CAMCLIPS_HOT` (80 °C).
+  Details on the page says how far it is. Photos of days the DVR no longer
+  holds are removed. A second without its photo is asked of the DVR (1.5 to 2 s).
+- **Playing** (`camclips/player.py`): RTSP playback from the DVR, made H.264 by
+  the iGPU, as HLS, only while somebody watches. It starts in 3 to 4 s. SD is
+  640x360, HD 1920x1080, then the camera's own size; both cameras at full size
+  together play in real time (measured 2026-12-25). Four pictures at once at
+  most. The DVR plays in real time only: 8x, 30x and 60x are made of the photos.
+- **The sub streams are not recorded.** The DVR can (`isSupportMainAndSubRecord`),
+  but it would hold about a third fewer days.
+- **Saved videos** (`camclips/jobs.py`): Original is the DVR's own H.265, cut
+  but not converted; Full size, HD and SD are H.264. Up to 4 hours each, several
+  parts joined or apart. ISAPI's download sends a whole ~1 GB block (1 to 6
+  hours) at about 40 MB/s, whatever is asked, so a video costs about 25 s for
+  each block it touches; the last ones are kept (6 GB). No tags, no encoder
+  name, no date inside, unless "Add date, time and camera name" is on. No sound:
+  the cameras have none. Kept 30 days in `/mnt/storage/data/camclips/clips`
+  (200 GB at most).
+- **Shared links** (`/s/<code>`) open one video without an account, on the home
+  network or through Tailscale, until the video is deleted.
+- **Not backed up**: photos and saved videos (`restic/conf/excludes.txt`).
 - **Clocks.** The DVR's searches say `…Z` but mean its own clock, a fixed
   offset (`CST-1:00:00`, UTC+1) that doesn't follow Morocco (UTC+0 since
   2026-09-20, tzdata 2026e): its on-screen time reads an hour ahead. camclips

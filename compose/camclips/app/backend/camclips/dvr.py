@@ -1,6 +1,6 @@
-"""The Hikvision DVR (docs/cameras.md): its recordings, its clock, a live
-picture. Everything through ISAPI with digest auth, except one past frame,
-which only its RTSP playback gives.
+"""The Hikvision DVR (docs/cameras.md): its recordings, its clock, what it is.
+Everything through ISAPI with digest auth, except the pictures of a moment
+and of now, which only RTSP gives.
 
 What the DVR does, measured on it (DS-7204HTHI-K1, V4.25.001):
 - /ISAPI/ContentMgmt/search lists the recordings of a track as blocks of
@@ -23,7 +23,7 @@ import time
 import urllib.parse
 import uuid
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -99,12 +99,22 @@ class Dvr:
             auth=httpx.DigestAuth(config.dvr_user, config.dvr_password),
             timeout=httpx.Timeout(20.0, connect=5.0),
         )
+        self._about: tuple[float, dict] | None = None
+        # When it last refused to send more: the photos' download then lets go of it.
+        self.refused = 0.0
         self._earliest: dict[int, tuple[float, datetime | None]] = {}
         # The DVR is small: a few questions at once, no more.
         self._gate = asyncio.Semaphore(3)
 
     async def close(self) -> None:
         await self._client.aclose()
+
+    def crowded(self, said: str) -> bool:
+        """Whether ffmpeg's error is the DVR sending all it can already (RTSP's 453)."""
+        if "453" not in said:
+            return False
+        self.refused = time.monotonic()
+        return True
 
     # ---- what may be said about it ----------------------------------------------------------
 
@@ -122,6 +132,12 @@ class Dvr:
         password = urllib.parse.quote(self.config.dvr_password, safe="")
         start = address_time(wall)
         return f"rtsp://{user}:{password}@{self.host}:554/Streaming/tracks/{track}/?starttime={start}"
+
+    def live(self, channel: int, sub: bool) -> str:
+        """The RTSP address of what a channel sees now: its main stream or its small one."""
+        user = urllib.parse.quote(self.config.dvr_user, safe="")
+        password = urllib.parse.quote(self.config.dvr_password, safe="")
+        return f"rtsp://{user}:{password}@{self.host}:554/Streaming/Channels/{channel}0{2 if sub else 1}"
 
     # ---- requests ---------------------------------------------------------------------------
 
@@ -148,6 +164,43 @@ class Dvr:
             except ET.ParseError:
                 pass
             raise DvrError(f"The DVR refused ({response.status_code}{': ' + said if said else ''}).")
+
+    # ---- what it is -----------------------------------------------------------------------------
+
+    async def about(self) -> dict:
+        """The DVR and its cameras' formats, as it tells them (kept an hour)."""
+        if self._about and time.monotonic() - self._about[0] < 3600:
+            return self._about[1]
+        device = _xml((await self._request("GET", "/ISAPI/System/deviceInfo")).content)
+        storage = _xml((await self._request("GET", "/ISAPI/ContentMgmt/Storage")).content)
+        inputs = _xml((await self._request("GET", "/ISAPI/System/Video/inputs/channels")).content)
+        seen = {_text(i, "{*}id"): i for i in inputs.findall("{*}VideoInputChannel")}
+        cameras = {}
+        for camera in self.config.cameras:
+            streams = {}
+            for name, number in (("main", 1), ("sub", 2)):
+                root = _xml((await self._request("GET", f"/ISAPI/Streaming/channels/{camera.channel}0{number}")).content)
+                video = "{*}Video/{*}"
+                most = _text(root, f"{video}vbrUpperCap") if _text(root, f"{video}videoQualityControlType") == "VBR" \
+                    else _text(root, f"{video}constantBitRate")
+                streams[name] = {"codec": _text(root, f"{video}videoCodecType"),
+                                 "width": int(_text(root, f"{video}videoResolutionWidth") or 0),
+                                 "height": int(_text(root, f"{video}videoResolutionHeight") or 0),
+                                 "fps": int(_text(root, f"{video}maxFrameRate") or 0) / 100,
+                                 "kbits": int(most or 0)}
+            found = seen.get(str(camera.channel))
+            cameras[camera.id] = {"input": camera.channel, "name": _text(found, "{*}name") if found is not None else "",
+                                  **streams}
+        about = {
+            "model": _text(device, "{*}model"),
+            "firmware": f"{_text(device, '{*}firmwareVersion')}, {_text(device, '{*}firmwareReleasedDate')}",
+            "inputs": len(seen), "inputs_used": sum(_text(i, "{*}resDesc") != "NO VIDEO" for i in seen.values()),
+            "disks": [{"megabytes": int(_text(d, "{*}capacity") or 0), "status": _text(d, "{*}status")}
+                      for d in storage.findall(".//{*}hdd")],
+            "cameras": cameras,
+        }
+        self._about = (time.monotonic(), about)
+        return about
 
     # ---- its clock --------------------------------------------------------------------------
 
@@ -259,11 +312,19 @@ class Dvr:
         self._earliest[track] = (time.monotonic(), found)
         return found
 
-    async def snapshot(self, channel: int) -> bytes:
-        response = await self._request("GET", f"/ISAPI/Streaming/channels/{channel}01/picture")
-        if not response.content.startswith(b"\xff\xd8"):
-            raise DvrError("The DVR sent no picture.")
-        return response.content
+    async def stream(self, block: Block) -> AsyncIterator[bytes]:
+        """The whole block as it comes, for who doesn't need it on the disk."""
+        body = ('<?xml version="1.0" encoding="UTF-8"?><downloadRequest>'
+                f"<playbackURI>{escape(block.uri)}</playbackURI></downloadRequest>")
+        async with self._client.stream("POST", "/ISAPI/ContentMgmt/download", content=body.encode(),
+                                       headers={"Content-Type": "application/xml"},
+                                       timeout=httpx.Timeout(60.0, connect=5.0)) as response:
+            if response.status_code != 200 or "xml" in response.headers.get("content-type", ""):
+                await response.aread()
+                self._check(response)
+                raise DvrError("The DVR refused the download.")
+            async for chunk in response.aiter_bytes(1024 * 1024):
+                yield chunk
 
     async def download(self, block: Block, dest: Path, progress: Callable[[int], None],
                        cancelled: Callable[[], bool]) -> int:

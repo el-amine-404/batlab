@@ -20,13 +20,30 @@ export type Overview = {
   clips_used: number;
   clips_max: number;
 };
-export type Day = { camera: string; date: string; length: number; spans: { start: number; end: number }[] };
+/** Seconds of the wall clock counted as if it were UTC, [from, to). */
+export type Span = [number, number];
+export type Day = { date: string; recorded: number; ready: number };
+export type CameraTimeline = { id: string; first: number | null; recorded: Span[]; ready: Span[]; days: Day[] };
+export type Timeline = {
+  cameras: CameraTimeline[];
+  preparing: { camera: string | null; since: string | null; waiting: "watching" | "hot" | "done" | null };
+};
+/** Photo n of a part shows the second start + n. */
+export type PhotoPart = { name: string; start: number; length: number };
+export type Quality = "sd" | "hd" | "full";
+export type Playback = { id: string; url: string; start: string; until: string | null };
+export type SaveQuality = "original" | Quality;
+export type PhotoQuality = "full" | "png" | "hd" | "sd";
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
 export type Job = {
   id: string;
   camera: string;
+  camera_name: string;
   start: string;
   end: string;
+  length: number;
+  quality: SaveQuality;
+  for_watching: string | null;
   state: JobState;
   step: string;
   steps: string[];
@@ -55,6 +72,21 @@ export type Clip = {
   created_at: number;
   expires_at: number;
   created_by: string | null;
+  quality: SaveQuality;
+  codec: string;
+  downloads: number;
+  shared: boolean;
+  watchable: boolean;
+};
+type Picture = { codec: string; width: number; height: number; fps: number; kbits: number };
+export type Device = {
+  model: string;
+  firmware: string;
+  inputs: number;
+  inputs_used: number;
+  disks: { megabytes: number; status: string }[];
+  cameras: Record<string, { input: number; name: string; main: Picture; sub: Picture; model: string }>;
+  photos_bytes: number;
 };
 
 export class ApiError extends Error {
@@ -105,19 +137,35 @@ export const api = {
   login: (username: string, password: string) => request<Me>("/auth/login", json("POST", { username, password })),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
   overview: () => request<Overview>("/overview"),
-  day: (camera: string, date: string) => request<Day>(`/cameras/${camera}/day?date=${date}`),
+  timeline: () => request<Timeline>("/timeline"),
+  /** open: this day is the one on the screen, so its photos are made first. */
+  parts: (camera: string, date: string, open: boolean) =>
+    request<PhotoPart[]>(`/cameras/${camera}/parts?date=${date}${open ? "&open=1" : ""}`),
+  device: () => request<Device>("/device"),
+  setModel: (camera: string, model: string) => request<void>(`/cameras/${camera}/model`, json("PUT", { model })),
+  /** at null: live. */
+  play: (viewer: string, camera: string, at: string | null, quality: Quality) =>
+    request<Playback>("/play", json("POST", { viewer, camera, at, quality })),
+  // keepalive: also sent when the page is closing.
+  leave: (viewer: string) => request<void>(`/play/${viewer}`, { method: "DELETE", keepalive: true }),
   jobs: () => request<Job[]>("/jobs"),
-  job: (id: string) => request<Job>(`/jobs/${id}`),
-  make: (camera: string, start: string, end: string) => request<Job>("/jobs", json("POST", { camera, start, end })),
+  save: (camera: string, parts: { start: string; end: string }[], quality: SaveQuality, named: boolean) =>
+    request<Job>("/jobs", json("POST", { camera, parts, quality, named })),
   cancel: (id: string) => request<Job>(`/jobs/${id}`, { method: "DELETE" }),
   clips: () => request<Clip[]>("/clips"),
   remove: (id: string) => request<void>(`/clips/${id}`, { method: "DELETE" }),
+  convert: (id: string) => request<Job>(`/clips/${id}/watchable`, { method: "POST" }),
+  share: (id: string) => request<{ path: string }>(`/clips/${id}/link`, { method: "POST" }),
 };
 
+const wall = encodeURIComponent;
 export const urls = {
-  live: (camera: string, tick: number) => `/api/v1/cameras/${camera}/live.jpg?t=${tick}`,
-  frame: (camera: string, at: string) => `/api/v1/cameras/${camera}/frame.jpg?at=${encodeURIComponent(at)}`,
-  play: (clip: string) => `/api/v1/clips/${clip}/video`,
+  frame: (camera: string, at: string) => `/api/v1/cameras/${camera}/frame.jpg?at=${wall(at)}`,
+  photo: (camera: string, at: string, quality: PhotoQuality, named: boolean) =>
+    `/api/v1/cameras/${camera}/photo?at=${wall(at)}&quality=${quality}&named=${named}`,
+  part: (camera: string, name: string) => `/api/v1/cameras/${camera}/parts/${name}.mp4`,
+  strip: (camera: string, name: string) => `/api/v1/cameras/${camera}/parts/${name}.jpg`,
+  video: (clip: string, converted: boolean) => `/api/v1/clips/${clip}/video${converted ? "?converted=1" : ""}`,
   download: (clip: string) => `/api/v1/clips/${clip}/video?download=1`,
   picture: (clip: string) => `/api/v1/clips/${clip}/picture.jpg`,
 };

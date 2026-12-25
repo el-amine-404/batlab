@@ -15,7 +15,8 @@ export const queryClient = new QueryClient({
 export const keys = {
   auth: ["auth"] as const,
   overview: ["overview"] as const,
-  day: (camera: string, date: string) => ["day", camera, date] as const,
+  timeline: ["timeline"] as const,
+  device: ["device"] as const,
   jobs: ["jobs"] as const,
   clips: ["clips"] as const,
 };

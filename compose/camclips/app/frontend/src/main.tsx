@@ -15,7 +15,8 @@ createRoot(document.getElementById("root")!).render(
       <AuthGate>
         <App />
       </AuthGate>
-      <Toaster theme="dark" position="top-center" richColors closeButton />
+      {/* A popover: Modal puts it back above the window it opens. */}
+      <div id="messages" popover="manual"><Toaster theme="dark" position="top-center" richColors closeButton /></div>
     </QueryClientProvider>
   </StrictMode>,
 );

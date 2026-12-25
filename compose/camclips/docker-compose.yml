@@ -1,10 +1,10 @@
 name: ${CAMCLIPS_PROJECT_NAME:-camclips}
-# A stretch of the home cameras' recordings as a video any phone plays
-# (docs/cameras.md, "Clips"): pick a camera, a day and a time at
-# http://clips.homelab.lan, get an H.264 MP4 without metadata named after when
-# it starts in Morocco's time. The recordings come from the DVR's own disk
+# The home cameras' recordings, watched along a timeline, or a stretch of them
+# saved as a video (docs/cameras.md, "Watching and clips"), at
+# http://clips.homelab.lan. The recordings come from the DVR's own disk
 # (about ten weeks, around the clock), not Frigate's (a few days, motion only).
-# It also keeps the DVR's clock on Morocco's (camclips/keeper.py).
+# A photo of every second is made in the background, for the timeline. It also
+# keeps the DVR's clock on Morocco's (camclips/keeper.py).
 services:
   camclips:
     image: local/batlab-camclips
@@ -34,11 +34,14 @@ services:
       # admin reset-password admin` changes its password.
       - CAMCLIPS_ADMIN_USER=${CAMCLIPS_ADMIN_USER:-admin}
       - CAMCLIPS_ADMIN_PASSWORD=${CAMCLIPS_ADMIN_PASSWORD:?set in compose/.env}
-      - CAMCLIPS_MAX_MINUTES=30
-      - CAMCLIPS_KEEP_DAYS=7
-      # Videos made, and the DVR's 1 GB blocks kept for the next video.
-      - CAMCLIPS_CLIPS_GB=20
+      - CAMCLIPS_MAX_MINUTES=240
+      - CAMCLIPS_KEEP_DAYS=30
+      # Videos saved (on the data disk), and the DVR's 1 GB blocks kept for the next one (on the SSD).
+      - CAMCLIPS_CLIPS_GB=200
       - CAMCLIPS_CACHE_GB=6
+      # Photos and videos. The photos wait while the processor is hotter than this.
+      - CAMCLIPS_DATA=/data
+      - CAMCLIPS_HOT=80
       # Off: on this DVR (V4.25.001) a time zone set through ISAPI changes what
       # ISAPI reports but not the on-screen clock nor the recordings (2026-12-18).
       # On, the DVR's time zone would follow Morocco's, the change to #cameras.
@@ -46,8 +49,15 @@ services:
       - CAMCLIPS_APPRISE_URL=http://apprise:8000/notify/camwatch
       - CAMCLIPS_APPRISE_TAG=cameras
     volumes:
-      # The database (account, videos, the DVR's clock history), the videos and the kept blocks.
+      # The database (accounts, videos, the DVR's clock history) and the kept blocks.
       - ${VOLUMES_ROOT}/camclips:/state
+      # The photos (about 40 GB for ten weeks) and the saved videos. Not created
+      # by Docker: without the data disk it must not start on the SSD instead.
+      - type: bind
+        source: ${DATA_ROOT}/camclips
+        target: /data
+        bind:
+          create_host_path: false
     # The iGPU encodes the videos (VAAPI), as Frigate decodes.
     devices:
       - /dev/dri:/dev/dri
@@ -71,7 +81,9 @@ services:
       - ALL
     # lab2 runs hot: ffmpeg on two cores at most when the iGPU can't encode.
     cpus: 2
-    mem_limit: 768m
+    # Both cameras at full size take 640 MB, most of it the iGPU's pictures
+    # (measured 2026-12-25); photos and a video being made come on top.
+    mem_limit: 2g
     pids_limit: 128
     logging:
       driver: "json-file"

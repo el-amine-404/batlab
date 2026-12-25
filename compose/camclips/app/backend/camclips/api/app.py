@@ -19,17 +19,21 @@ from ..jobs import Refused
 from ..services import Services, build
 from .auth import RequestLog, gate, principal
 from .routes import NotFound, public, router
+from .share import shared
 
 log = logging.getLogger("camclips")
 
 DESCRIPTION = """\
-A stretch of the home cameras' recordings, from the DVR's own disk, as a video
-any phone plays: H.264 and AAC in MP4, nothing in it about where it comes from,
-named after when it starts (`2026-12-18 14-32-05.mp4`).
+The home cameras, now and as far back as the DVR's disk goes.
 
-Ask for one (`POST /api/v1/jobs {"camera": "rooftop", "start": "2026-12-18T14:30:00",
-"end": "2026-12-18T14:32:00"}`), follow it (`GET /api/v1/jobs/{id}`), then fetch
-it (`GET /api/v1/clips/{clip_id}/video?download=1`).
+Watch (`POST /api/v1/play`), in HLS, as small as asked. Every second recorded
+also has a photo (`GET /api/v1/cameras/{id}/parts?date=2026-12-18`).
+
+Save a stretch as a video: ask for it (`POST /api/v1/jobs {"camera": "rooftop",
+"parts": [{"start": "2026-12-18T14:30:00", "end": "2026-12-18T14:32:00"}],
+"quality": "hd"}`), follow it (`GET /api/v1/jobs/{id}`), then fetch it
+(`GET /api/v1/clips/{clip_id}/video?download=1`). Nothing in the file says where
+it comes from, unless asked (`"named": true`).
 
 Times are Morocco's wall clock, without an offset. Errors answer
 `{"detail": "<sentence>"}`.
@@ -37,6 +41,7 @@ Times are Morocco's wall clock, without an offset. Errors answer
 
 TAGS = [
     {"name": "Videos", "description": "The cameras, what was recorded, and the videos made from it."},
+    {"name": "Watching", "description": "The cameras now, the recordings from any moment, and a photo of every second."},
     {"name": "System", "description": "Health."},
     {"name": "Account", "description": "Signing in, and one's own account."},
     {"name": "People and keys", "description": "Who may use camclips: the admins'."},
@@ -84,6 +89,8 @@ def create_app(services: Services) -> FastAPI:
     api.include_router(router, dependencies=[Depends(principal)])
     api.include_router(gate.router, dependencies=[Depends(principal)])
     app.include_router(api)
+    # Without an account: the link's code is the key.
+    app.include_router(shared)
 
     @app.exception_handler(NotFound)
     async def not_found(_request: Request, exc: NotFound):

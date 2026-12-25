@@ -31,6 +31,21 @@ SCHEMA = (
         since REAL PRIMARY KEY,
         offset_seconds INTEGER NOT NULL
     )""",
+    # What a person typed about a camera: the DVR doesn't know its model.
+    """CREATE TABLE IF NOT EXISTS cameras (
+        id TEXT PRIMARY KEY,
+        model TEXT NOT NULL
+    )""",
+)
+# Columns added since: (table, column, what it is).
+ADDED = (
+    ("clips", "quality", "TEXT NOT NULL DEFAULT 'hd'"),
+    ("clips", "codec", "TEXT NOT NULL DEFAULT 'h264'"),
+    ("clips", "downloads", "INTEGER NOT NULL DEFAULT 0"),
+    # The share link's random part; NULL: not shared.
+    ("clips", "share", "TEXT"),
+    # Bytes of its converted copy, for browsers that don't play H.265; 0: none.
+    ("clips", "watch_size", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 
@@ -48,6 +63,9 @@ class Database:
         with self._lock:
             for statement in SCHEMA:
                 self._conn.execute(statement)
+            for table, column, kind in ADDED:
+                if column not in {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
     def all(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
         with self._lock:

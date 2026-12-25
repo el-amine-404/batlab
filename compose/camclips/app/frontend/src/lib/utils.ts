@@ -16,18 +16,3 @@ export function formatBytes(bytes: number): string {
   }
   return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
 }
-
-export function timeAgo(seconds: number, now = Date.now() / 1000): string {
-  const delta = Math.max(0, Math.round(now - seconds));
-  if (delta < 45) return "just now";
-  if (delta < 3600) return `${Math.round(delta / 60)} min ago`;
-  if (delta < 86400) return `${Math.round(delta / 3600)} h ago`;
-  return `${Math.round(delta / 86400)} d ago`;
-}
-
-export function timeLeft(seconds: number, now = Date.now() / 1000): string {
-  const delta = seconds - now;
-  if (delta < 3600) return `${Math.max(1, Math.round(delta / 60))} min`;
-  if (delta < 86400) return `${Math.round(delta / 3600)} h`;
-  return `${Math.round(delta / 86400)} days`;
-}

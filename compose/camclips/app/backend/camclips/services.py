@@ -6,12 +6,15 @@ import os
 from dataclasses import dataclass
 
 from .accounts import make_first_admin, open_accounts
+from .archive import Archive
 from .clips import Clips
 from .config import Config
 from .db import Database
 from .dvr import Dvr, DvrError
 from .jobs import Jobs
 from .keeper import ClockKeeper
+from .pictures import Pictures
+from .player import Player
 from .times import Clock, Offsets
 
 log = logging.getLogger("camclips")
@@ -29,6 +32,9 @@ class Services:
     clips: Clips
     jobs: Jobs
     keeper: ClockKeeper
+    player: Player
+    archive: Archive
+    pictures: Pictures
     _tidier: asyncio.Task | None = None
 
     def camera(self, camera_id: str):
@@ -40,12 +46,21 @@ class Services:
         except DvrError as exc:
             # Read later, at the first search, when the DVR answers.
             log.warning("the DVR doesn't answer at start: %s", exc)
+        # Until 1.1.0 the videos were beside the database.
+        await asyncio.to_thread(self.clips.move_from, self.config.state_dir / "clips")
+        await asyncio.to_thread(self.pictures.store.read)
         await self.jobs.start()
+        await self.player.start()
+        self.archive.start()
+        self.pictures.start()
         self.keeper.start()
         self._tidier = asyncio.create_task(self._tidy(), name="camclips-tidy")
 
     async def stop(self) -> None:
         await self.keeper.stop()
+        await self.pictures.stop()
+        await self.player.stop()
+        self.archive.stop()
         await self.jobs.stop()
         if self._tidier:
             self._tidier.cancel()
@@ -74,4 +89,9 @@ def build(config: Config) -> Services:
                          not in ("0", "false", "no", "off"),
                          notify_url=os.environ.get("CAMCLIPS_APPRISE_URL", "").strip(),
                          tag=os.environ.get("CAMCLIPS_APPRISE_TAG", "").strip() or None)
-    return Services(config, db, accounts, clock, offsets, dvr, clips, jobs, keeper)
+    player = Player(config, dvr, clock, lambda: jobs.encoder)
+    archive = Archive(config, dvr, clock)
+    pictures = Pictures(config, dvr, clock, archive, lambda: jobs.encoder,
+                        lambda: player.watched() or any(j.state in ("queued", "running") for j in jobs.jobs.values()))
+    return Services(config, db, accounts, clock, offsets, dvr, clips, jobs, keeper, player,
+                    archive, pictures)

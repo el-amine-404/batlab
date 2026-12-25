@@ -95,11 +95,6 @@
   display: none;
 }
 
-/* A part of the day with no recording: stripes. */
-.gap-stripes {
-  background: repeating-linear-gradient(135deg, oklch(1 0 0 / 0.05) 0 4px, transparent 4px 9px);
-}
-
 .shake {
   animation: shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97);
 }
@@ -158,4 +153,18 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+/* The short messages (main.tsx): the box itself is nothing, sonner places them.
+   Closed, it still shows them, under any window. */
+#messages {
+  display: block;
+  position: static;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: none;
 }

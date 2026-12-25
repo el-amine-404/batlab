@@ -42,10 +42,13 @@ class Clock:
     def today(self) -> date:
         return datetime.now(self.zone).date()
 
-    def file_name(self, moment: datetime) -> str:
-        """The video's name: when it starts, in the home's time. Dashes, not
-        colons: Android and Windows refuse a colon in a name."""
-        return moment.astimezone(self.zone).strftime("%Y-%m-%d %H-%M-%S") + ".mp4"
+    def wall_seconds(self, stamp: float) -> int:
+        """UTC seconds → the home's wall clock counted as if it were UTC, as the page does (lib/time.ts)."""
+        return int(stamp + datetime.fromtimestamp(stamp, self.zone).utcoffset().total_seconds())
+
+    def file_stamp(self, moment: datetime) -> str:
+        """For a file's name, in the home's time. Dots, not colons: Android and Windows refuse a colon."""
+        return moment.astimezone(self.zone).strftime("%Y-%m-%d-%H.%M.%S")
 
 
 # ---- the DVR's clock --------------------------------------------------------------------

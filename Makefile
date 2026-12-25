@@ -260,6 +260,7 @@ setup: check-env
 		$(DATA_ROOT)/photos/inbox \
 		$(DATA_ROOT)/photos/private \
 		$(DATA_ROOT)/files \
+		$(DATA_ROOT)/camclips \
 		$(DATA_ROOT)/documents/media \
 		$(DATA_ROOT)/documents/export \
 		$(DATA_ROOT)/documents/consume \
@@ -311,6 +312,7 @@ setup: check-env
 		$(DATA_ROOT)/documents/consume \
 		$(DATA_ROOT)/photos \
 		$(DATA_ROOT)/files \
+		$(DATA_ROOT)/camclips \
 		$(VOLUMES_ROOT)/aurral \
 		$(VOLUMES_ROOT)/slskd \
 		$(VOLUMES_ROOT)/soularr \

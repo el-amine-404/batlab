@@ -1,4 +1,4 @@
-# camclips (docs/cameras.md, "Clips"): the page, built with Node, and the
+# camclips (docs/cameras.md, "Watching and clips"): the page, built with Node, and the
 # server on a slim Python with Debian's ffmpeg and Intel's VAAPI driver (the
 # iGPU encodes). The base images are pinned in compose/versions.env, where
 # Renovate keeps them current: a newer Python image also brings newer tzdata,

@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from camclips.accounts import make_first_admin, open_accounts  # noqa: E402
 from camclips.config import load  # noqa: E402
 from camclips.db import Database  # noqa: E402
 from camclips.dvr import Block, Dvr  # noqa: E402
+from camclips.pictures import Part, Pictures, live_args  # noqa: E402
 from camclips.times import Clock, Offsets, hik_zone, parse_dvr_wall  # noqa: E402
 
 H = timedelta(hours=1)
@@ -48,9 +50,11 @@ class TimesTest(unittest.TestCase):
         clock = Clock("Africa/Casablanca")
         moment = clock.parse_wall("2026-12-18T14:30:05")
         self.assertEqual(moment, utc(2026, 12, 18, 14, 30, 5))  # UTC+0 since 2026-09-20
-        self.assertEqual(clock.file_name(moment), "2026-12-18 14-30-05.mp4")
+        self.assertEqual(clock.file_stamp(moment), "2026-12-18-14.30.05")
+        self.assertEqual(clock.wall_seconds(moment.timestamp()), moment.timestamp())
         summer = clock.parse_wall("2026-08-01T12:00:00")
         self.assertEqual(summer, utc(2026, 8, 1, 11, 0))  # UTC+1 then
+        self.assertEqual(clock.wall_seconds(summer.timestamp()), utc(2026, 8, 1, 12, 0).timestamp())
         with self.assertRaises(ValueError):
             clock.parse_wall("2026-12-18T14:30:00+01:00")
 
@@ -121,12 +125,26 @@ def ffprobe(path: Path) -> dict:
     return json.loads(out)
 
 
+def tags_of(info: dict) -> dict:
+    """What an MP4 says beyond what every one has (a track's generic handler, a zero vendor)."""
+    found = {k.lower(): v for k, v in info["format"].get("tags", {}).items()
+             if k not in ("major_brand", "minor_version", "compatible_brands")}
+    for stream in info["streams"]:
+        found |= {k: v for k, v in stream.get("tags", {}).items() if v.strip()
+                  if not (k == "language" or (k == "handler_name" and v in ("VideoHandler", "SoundHandler"))
+                          or (k == "vendor_id" and v == "[0][0][0][0]"))}
+    return found
+
+
 class SizeTest(unittest.TestCase):
     def test_sizes(self):
-        self.assertEqual(media._size(media.Info(2960, 1664, 1, True)), (1920, 1080))
-        self.assertEqual(media._size(media.Info(3840, 2160, 1, True)), (1920, 1080))
-        self.assertEqual(media._size(media.Info(1280, 720, 1, True)), (1280, 720))
-        self.assertEqual(media._size(media.Info(2560, 1920, 1, True)), (1920, 1440))
+        rooftop, street = media.Info(2960, 1664, 1, "hevc"), media.Info(3840, 2160, 1, "hevc")
+        self.assertEqual([media._size(rooftop, q) for q in ("full", "hd", "sd")],
+                         [(2960, 1664), (1920, 1080), (640, 360)])
+        self.assertEqual([media._size(street, q) for q in ("full", "hd", "sd")],
+                         [(3840, 2160), (1920, 1080), (640, 360)])
+        self.assertEqual(media._size(media.Info(1280, 720, 1, "h264"), "hd"), (1280, 720))
+        self.assertEqual(media._size(media.Info(2560, 1920, 1, "h264"), "hd"), (1920, 1440))
 
 
 class MediaTest(unittest.TestCase):
@@ -135,6 +153,18 @@ class MediaTest(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.folder)
+
+    def clean(self, path: Path) -> dict:
+        """Its probe, once sure it says nothing about where it comes from."""
+        data = path.read_bytes()
+        for word in (b"x264", b"x265", b"Lavf", b"Lavc", b"Camera 01"):
+            self.assertNotIn(word, data, (path.name, word))
+        # The index first: it plays while it loads.
+        self.assertLess(data.find(b"moov"), data.find(b"mdat"))
+        info = ffprobe(path)
+        self.assertFalse(tags_of(info), path.name)
+        self.assertEqual([s["codec_type"] for s in info["streams"]], ["video"])
+        return info
 
     def test_phone_video_without_metadata(self):
         src = self.folder / "src.mkv"
@@ -149,33 +179,149 @@ class MediaTest(unittest.TestCase):
         final = self.folder / "final.mp4"
         asyncio.run(media.join(parts, final, lambda: False))
         # One part is a video as it is (jobs.py): it must be as clean as a joined one.
-        for path in (parts[0], final):
-            data = path.read_bytes()
-            for word in (b"x264", b"Lavf", b"Lavc", b"Camera 01"):
-                self.assertNotIn(word, data, (path.name, word))
-        info = ffprobe(final)
-        video = next(s for s in info["streams"] if s["codec_type"] == "video")
-        audio = next(s for s in info["streams"] if s["codec_type"] == "audio")
+        self.clean(parts[0])
+        info = self.clean(final)
+        video = info["streams"][0]
         self.assertEqual((video["codec_name"], video["profile"], video["pix_fmt"]), ("h264", "High", "yuv420p"))
         self.assertEqual(video.get("color_range"), "tv")
-        self.assertEqual((audio["codec_name"], audio["sample_rate"]), ("aac", "48000"))
         self.assertAlmostEqual(float(info["format"]["duration"]), 4.0, delta=0.3)
-        # Nothing about where it comes from.
-        tags = {k.lower(): v for k, v in info["format"].get("tags", {}).items()}
-        self.assertNotIn("title", tags)
-        self.assertNotIn("encoder", tags)
-        self.assertNotIn("creation_time", tags)
-        for stream in info["streams"]:
-            # What every MP4 has (a track's generic handler, a zero vendor) and says nothing.
-            left = {k: v for k, v in stream.get("tags", {}).items() if v.strip()
-                    if not (k == "language" or (k == "handler_name" and v in ("VideoHandler", "SoundHandler"))
-                            or (k == "vendor_id" and v == "[0][0][0][0]"))}
-            self.assertFalse(left, stream)
-        data = final.read_bytes()
-        for word in (b"x264", b"Lavf", b"Lavc", b"Camera 01"):
-            self.assertNotIn(word, data, word)
-        # The index first: it plays while it loads.
-        self.assertLess(data.find(b"moov"), data.find(b"mdat"))
+
+    def test_original(self):
+        """The DVR's H.265 copied: from the key frame before, to the second asked, and as clean."""
+        src = self.folder / "src.mkv"
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "testsrc2=size=320x180:rate=20:duration=8", "-c:v", "libx265", "-preset", "ultrafast",
+                        "-x265-params", "keyint=20:min-keyint=20:scenecut=0:open-gop=0:bframes=0:info=0:log-level=none", "-metadata",
+                        "title=Camera 01", str(src)], check=True)
+        parts = [self.folder / "a.mp4", self.folder / "b.mp4"]
+        for path, start in zip(parts, (2.5, 5.0)):
+            asyncio.run(media.cut(src, start, 2.0, path, lambda _s: None, lambda: False))
+            info = self.clean(path)
+            self.assertEqual(info["streams"][0]["codec_tag_string"], "hvc1")
+            self.assertGreaterEqual(float(info["format"]["duration"]), 1.95)
+            self.assertLessEqual(float(info["format"]["duration"]), 3.15)
+        final = self.folder / "final.mp4"
+        asyncio.run(media.join(parts, final, lambda: False, {"title": "Rooftop, 2026-12-23 12:43:40",
+                                                            "creation_time": "2026-12-23T12:43:40Z"}))
+        info = ffprobe(final)
+        self.assertEqual(info["format"]["tags"]["title"], "Rooftop, 2026-12-23 12:43:40")
+        self.assertIn("2026-12-23T12:43:40", info["format"]["tags"]["creation_time"])
+        # Every picture decodes.
+        said = subprocess.run(["ffmpeg", "-v", "error", "-i", str(final), "-f", "null", "-"], capture_output=True)
+        self.assertEqual((said.returncode, said.stderr), (0, b""))
+
+    def test_photo_says_when(self):
+        src = self.folder / "src.mkv"
+        make_source(src, 1)
+        for png in (False, True):
+            plain = asyncio.run(media.frame(str(src), None, png))
+            for word in (b"Lavc", b"Exif", b"eXIf"):
+                self.assertNotIn(word, plain)
+            said = media.with_exif(plain, datetime(2026, 12, 23, 12, 43, 40), "Rooftop")
+            path = self.folder / ("p.png" if png else "p.jpg")
+            path.write_bytes(said)
+            tags = json.loads(subprocess.run(
+                ["ffprobe", "-v", "error", "-show_frames", "-of", "json", str(path)],
+                check=True, capture_output=True, text=True).stdout)["frames"][0].get("tags", {})
+            if not png:  # ffmpeg reads a PNG's only since 7.1
+                self.assertEqual(tags.get("DateTimeOriginal"), "2026:12:23 12:43:40")
+                self.assertEqual(tags.get("ImageDescription"), "Rooftop")
+
+
+BITS = 11
+
+
+def numbered(path: Path, seconds: int) -> None:
+    """A recording that shows its own second, as black and white columns: bit n of it is column n."""
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    f"nullsrc=size={BITS * 16}x32:rate=4:duration={seconds},format=gray,"
+                    "geq=lum='if(mod(floor(floor(T)/pow(2,floor(X/16))),2),255,0)',scale=iw*4:ih*4:flags=neighbor,"
+                    # Pictures big enough to have a packet, so a time, each, as the cameras' do.
+                    "noise=alls=40,format=yuvj420p", "-c:v", "libx264", "-preset", "ultrafast", "-g", "4", "-sc_threshold", "0", "-f", "mpegts",
+                    str(path)], check=True)
+
+
+def seconds_shown(video: Path) -> list[int]:
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vf", f"scale={BITS}:1:flags=area,format=gray",
+                          "-fps_mode", "passthrough", "-f", "rawvideo", "-"], check=True, capture_output=True).stdout
+    return [sum((raw[at + bit] > 127) << bit for bit in range(BITS)) for at in range(0, len(raw), BITS)]
+
+
+class PhotosTest(unittest.TestCase):
+    """Every second of a recording has its photo, and it is that second's."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        config = load({"CAMCLIPS_DVR_HOST": "dvr.invalid", "CAMCLIPS_STATE": str(self.folder),
+                       "CAMCLIPS_VAAPI_DEVICE": ""})
+        self.db = Database(config.database)
+        self.length = 1323  # two whole parts and a bit
+        self.source = self.folder / "block.ps"
+        numbered(self.source, self.length)
+        dvr = FakeDvr(config, Offsets(self.db), self.source)
+        self.pictures = Pictures(config, dvr, Clock("Africa/Casablanca"), None, lambda: None, lambda: False)
+        self.camera = config.cameras[0]
+
+    def tearDown(self):
+        self.db.close()
+        shutil.rmtree(self.folder)
+
+    def test_no_second_is_missing(self):
+        start = utc(2026, 12, 17, 9)
+        block = Block("1", 1000, start, start + timedelta(seconds=self.length), "rtsp://x", datetime(2026, 12, 17, 10))
+        first, last = int(start.timestamp()), int(start.timestamp()) + self.length
+        self.assertEqual(asyncio.run(self.pictures._block(self.camera, block)), self.length)
+        store = self.pictures.store
+        parts = store.between("rooftop", first, last)
+        self.assertEqual([(p.start - first, p.length) for p in parts], [(0, 600), (600, 600), (1200, 123)])
+        self.assertEqual(store.spans("rooftop"), [(first, last)])
+        shown = []
+        for part in parts:
+            seconds = seconds_shown(store.path("rooftop", part))
+            self.assertLessEqual(len(seconds) - part.length, 2)
+            shown += seconds[:part.length]
+            strip = ffprobe(store.path("rooftop", part, ".jpg"))["streams"][0]
+            self.assertEqual((strip["width"], strip["height"]), (1920, 108))
+        # The page asks for photo n to see second n.
+        self.assertEqual(shown, list(range(self.length)))
+
+        # A restart finds them again; the DVR losing the day removes them.
+        store.read()
+        self.assertEqual(store.between("rooftop", first, last), parts)
+        live = Part(first + 60, 60, live=True)
+        for name in ("a.mp4", "a.jpg"):
+            (self.folder / name).write_bytes(b"x")
+        store.add("rooftop", live, self.folder / "a.mp4", self.folder / "a.jpg")
+        self.assertEqual(store.between("rooftop", first, last), parts)  # the final ones win
+        store.tidy("rooftop", first + 600)
+        self.assertEqual(store.between("rooftop", first, last), parts[1:])
+        store.tidy("rooftop", last)
+        self.assertEqual(list(store.folder.glob("rooftop/*")), [])
+
+    def test_live(self):
+        """What is being recorded has its photos a minute later."""
+        async def run():
+            task = asyncio.create_task(self.pictures._live_run(self.camera, "source"))
+            await asyncio.wait_for(task, 60)
+
+        # A file instead of the camera: it comes at once, so the photos are dated by the file.
+        def args(_source, folder):
+            made = live_args(str(self.source), folder)
+            for option in ("-rtsp_transport", "-timeout", "-allowed_media_types", "-use_wallclock_as_timestamps"):
+                at = made.index(option)
+                del made[at:at + 2]
+            made[made.index("-i"):made.index("-i")] = ["-readrate", "150", "-itsoffset", "1766700000"]
+            return made
+
+        with mock.patch("camclips.pictures.live_args", args), mock.patch("time.time", lambda: 1766700000 + 5000):
+            asyncio.run(run())
+        parts = sorted(self.pictures.store._parts["rooftop"])
+        self.assertGreater(len(parts), 3)
+        for n, part in enumerate(parts):
+            self.assertTrue(part.live)
+            self.assertAlmostEqual(part.start, 1766700000 + 60 * n - 1, delta=2)
+            self.assertEqual(seconds_shown(self.pictures.store.path("rooftop", part)),
+                             list(range(60 * n, 60 * n + 60)))
 
 
 class FakeDvr(Dvr):
@@ -196,7 +342,7 @@ class FakeDvr(Dvr):
         self.zone = offset
         return offset
 
-    async def search(self, track, start, end):
+    async def search(self, track, start, end, pages=200):
         await self.ensure_offsets()
         first, last = max(start, self.block_start), min(end, self.block_start + 3 * H)
         if last <= first:
@@ -204,8 +350,17 @@ class FakeDvr(Dvr):
         wall = self.offsets.to_wall(first)
         return [Block("00000000147000000", 1000, first, last, "rtsp://x/?name=00000000147000000&size=1000", wall)]
 
-    async def snapshot(self, channel):
-        return b"\xff\xd8 picture"
+    async def earliest(self, track):
+        return self.block_start
+
+    def rtsp(self, track, wall):
+        return str(self.source)
+
+    def live(self, channel, sub):
+        return str(self.source)
+
+    async def stream(self, block):
+        yield self.source.read_bytes()
 
     async def download(self, block, dest, progress, cancelled):
         shutil.copy(self.source, dest)
@@ -240,10 +395,17 @@ class ApiTest(unittest.TestCase):
         services.dvr = FakeDvr(config, services.offsets, self.source)
         services.jobs.dvr = services.dvr
         services.keeper.dvr = services.dvr
+        services.player.dvr = services.dvr
+        services.archive.dvr = services.dvr
+        services.pictures.dvr = services.dvr
+        services.pictures._live = services.pictures._past = self.nothing
         self.services = services
         self.client = TestClient(create_app(services))
         self.client.__enter__()
         self.page = {"X-Camclips-Page": "1"}
+
+    async def nothing(self, *_):
+        pass
 
     def tearDown(self):
         self.client.__exit__(None, None, None)
@@ -266,50 +428,226 @@ class ApiTest(unittest.TestCase):
         rows = self.services.offsets.rows()
         self.assertEqual([r[1] for r in rows], [H, timedelta()])
 
-    def test_day_and_refusals(self):
-        self.sign_in()
-        day = self.client.get("/api/v1/cameras/rooftop/day", params={"date": "2026-12-17"}).json()
-        self.assertEqual(day["spans"], [{"start": 9 * 3600, "end": 12 * 3600}])
-        self.assertEqual(day["length"], 86400)
-        answer = self.client.post("/api/v1/jobs", headers=self.page,
-                                  json={"camera": "rooftop", "start": "2026-12-17T09:00:00",
-                                        "end": "2026-12-17T10:00:00"})
-        self.assertEqual(answer.status_code, 422)
-        self.assertIn("at most 30 minutes", answer.json()["detail"])
-        future = (datetime.now(timezone.utc) + H).strftime("%Y-%m-%dT%H:%M:%S")
-        answer = self.client.post("/api/v1/jobs", headers=self.page,
-                                  json={"camera": "rooftop", "start": future, "end": future[:-2] + "59"})
-        self.assertEqual(answer.status_code, 422)
-        self.assertEqual(self.client.post("/api/v1/jobs", json={"camera": "rooftop", "start": "x", "end": "y"}
-                                          ).status_code, 403)  # the page's header is missing
+    def ask(self, start, end, camera="rooftop", **more):
+        return self.client.post("/api/v1/jobs", headers=self.page, json={
+            "camera": camera, "parts": [{"start": start, "end": end}], **more})
 
-    def test_video_end_to_end(self):
+    def test_refusals(self):
         self.sign_in()
-        answer = self.client.post("/api/v1/jobs", headers=self.page,
-                                  json={"camera": "rooftop", "start": "2026-12-17T09:00:05",
-                                        "end": "2026-12-17T09:00:15"})
-        self.assertEqual(answer.status_code, 202, answer.text)
-        job_id = answer.json()["id"]
+        answer = self.ask("2026-12-17T07:00:00", "2026-12-17T11:00:01")
+        self.assertEqual(answer.status_code, 422)
+        self.assertIn("at most 4 h", answer.json()["detail"])
+        answer = self.ask("2026-12-17T10:00:00", "2026-12-17T10:00:00")
+        self.assertEqual(answer.json()["detail"], "The end must be after the start.")
+        future = (datetime.now(timezone.utc) + H).strftime("%Y-%m-%dT%H:%M:%S")
+        self.assertEqual(self.ask("2026-12-17T10:00:00", future).status_code, 422)
+        self.assertEqual(self.ask("x", "y").status_code, 422)
+        self.assertEqual(self.client.post("/api/v1/jobs", json={}).status_code, 403)  # the page's header is missing
+
+    def test_timeline(self):
+        self.sign_in()
+        nine = 1797498000  # 2026-12-17 09:00
+        got = self.client.get("/api/v1/timeline").json()
+        self.assertEqual(got["cameras"][0], {
+            "id": "rooftop", "first": nine, "recorded": [[nine, nine + 10800]], "ready": [],
+            "days": [{"date": "2026-12-17", "recorded": 10800, "ready": 0}]})
+        store = self.services.pictures.store
+        for name in ("a.mp4", "a.jpg"):
+            (self.state / name).write_bytes(b"x" * 10)
+        store.add("rooftop", Part(nine + 60, 600), self.state / "a.mp4", self.state / "a.jpg")
+        got = self.client.get("/api/v1/timeline").json()["cameras"][0]
+        self.assertEqual((got["ready"], got["days"][0]["ready"]), ([[nine + 60, nine + 660]], 600))
+        parts = self.client.get("/api/v1/cameras/rooftop/parts", params={"date": "2026-12-17"}).json()
+        self.assertEqual(parts, [{"name": f"{nine + 60}-600", "start": nine + 60, "length": 600}])
+        base = "/api/v1/cameras/rooftop/parts"
+        self.assertEqual(self.client.get(f"{base}/{nine + 60}-600.mp4").content, b"x" * 10)
+        self.assertEqual(self.client.get(f"{base}/{nine + 60}-600.jpg").status_code, 200)
+        for name in (f"{nine}-600.mp4", "..%2F..%2Fcamclips.mp4", "x.db"):
+            self.assertIn(self.client.get(f"{base}/{name}").status_code, (404, 422), name)
+
+    def test_photo_of_a_moment(self):
+        self.sign_in()
+        url = "/api/v1/cameras/rooftop/photo"
+        got = self.client.get(url, params={"at": "2026-12-17T09:00:20"})
+        self.assertEqual((got.status_code, got.content[:2]), (200, b"\xff\xd8"))
+        self.assertEqual(got.headers["content-disposition"], 'attachment; filename="photo.jpg"')
+        got = self.client.get(url, params={"at": "2026-12-17T09:00:20", "quality": "png", "named": True})
+        self.assertIn('"rooftop-2026-12-17-09.00.20.png"', got.headers["content-disposition"])
+        self.assertIn(b"2026:12:17 09:00:20", got.content)
+        small = self.client.get("/api/v1/cameras/rooftop/frame.jpg", params={"at": "2026-12-17T09:00:20"})
+        self.assertEqual(small.status_code, 200)
+        self.assertEqual(self.client.get(url, params={"at": "2026-12-17T08:00:00"}).status_code, 404)
+
+    def test_camera_model(self):
+        self.sign_in()
+        self.assertEqual(self.client.put("/api/v1/cameras/street/model", headers=self.page,
+                                         json={"model": " DS-2CE16 "}).status_code, 204)
+        self.assertEqual(self.services.db.one("SELECT model FROM cameras WHERE id='street'")["model"], "DS-2CE16")
+
+    def play(self, at, viewer="viewer-one", quality="sd"):
+        return self.client.post("/api/v1/play", headers=self.page,
+                                json={"viewer": viewer, "camera": "rooftop", "at": at, "quality": quality})
+
+    def test_watching(self):
+        self.sign_in()
+        self.assertEqual(self.play("2026-12-17T08:00:00").status_code, 422)  # nothing recorded
+        answer = self.play("2026-12-17T09:30:00")
+        self.assertEqual(answer.status_code, 200, answer.text)
+        first = answer.json()
+        self.assertEqual(first["until"], "2026-12-17T10:30:00")
+        text = self.client.get(first["url"]).text
+        self.assertEqual(text.count("#EXT-X-PROGRAM-DATE-TIME"), 1)
+        folder = first["url"].rsplit("/", 1)[0]
+        if "#EXT-X-MEDIA-SEQUENCE:0\n" in text:
+            self.assertIn("#EXT-X-PROGRAM-DATE-TIME:2026-12-17T09:30:00.000Z", text)
+        init = self.client.get(f"{folder}/init.mp4")
+        self.assertEqual(init.status_code, 200)
+        self.assertIn(b"avc1", init.content)
+        for name in ("log", "..%2Flog", "index.m3u8.tmp"):
+            self.assertEqual(self.client.get(f"{folder}/{name}").status_code, 404, name)
+        # Another moment replaces it; leaving ends it, and leaves nothing on the disk.
+        second = self.play("2026-12-17T10:00:00").json()
+        self.assertEqual(self.client.get(first["url"]).status_code, 404)
+        self.assertEqual(self.client.get(second["url"]).status_code, 200)
+        self.assertEqual(self.play("2026-12-17T10:00:00", "viewer-two").status_code, 200)
+        for viewer in ("viewer-four", "viewer-five"):
+            self.assertEqual(self.play("2026-12-17T10:00:00", viewer).status_code, 200)
+        crowd = self.play("2026-12-17T10:00:00", "viewer-three")
+        self.assertEqual(crowd.status_code, 422)
+        self.assertIn("watching already", crowd.json()["detail"])
+        # A page closed without a word gives its place up.
+        self.services.player.sessions["viewer-one"].seen -= 7
+        self.assertEqual(self.play("2026-12-17T10:00:00", "viewer-three").status_code, 200)
+        self.assertEqual(self.client.get(second["url"]).status_code, 404)
+        for viewer in ("viewer-two", "viewer-three", "viewer-four", "viewer-five"):
+            self.assertEqual(self.client.delete(f"/api/v1/play/{viewer}", headers=self.page).status_code, 204)
+        self.assertEqual(self.client.get(second["url"]).status_code, 404)
+        self.assertEqual(list((self.state / "play").iterdir()), [])
+
+    def test_watching_now(self):
+        self.sign_in()
+        for quality in ("sd", "full"):
+            got = self.client.post("/api/v1/play", headers=self.page,
+                                   json={"viewer": "viewer-one", "camera": "street", "quality": quality})
+            self.assertEqual(got.status_code, 200, got.text)
+            self.assertIsNone(got.json()["until"])
+            text = self.client.get(got.json()["url"]).text
+            shown = datetime.fromisoformat(text.split("DATE-TIME:")[1].split()[0])
+            self.assertLess(abs((datetime.now(timezone.utc) - shown).total_seconds()), 60)
+        self.client.delete("/api/v1/play/viewer-one", headers=self.page)
+
+    def test_watching_what_is_being_recorded(self):
+        self.services.dvr.block_start = datetime.now(timezone.utc) - H
+        asyncio.run(self.services.dvr.ensure_offsets())
+        newest = datetime.now(timezone.utc) - timedelta(seconds=30)
+        moment = newest - timedelta(minutes=1)
+        _wall, until = asyncio.run(self.services.player._stretch(self.services.camera("rooftop"), moment, newest))
+        self.assertEqual(until, moment + H)
+
+    def finished(self, job_id):
         for _ in range(300):
             job = self.client.get(f"/api/v1/jobs/{job_id}").json()
             if job["state"] not in ("queued", "running"):
-                break
+                return job
             time.sleep(0.2)
+        self.fail(job)
+
+    def test_video_end_to_end(self):
+        self.sign_in()
+        answer = self.client.post("/api/v1/jobs", headers=self.page, json={
+            "camera": "rooftop", "quality": "sd", "named": True,
+            "parts": [{"start": "2026-12-17T09:00:05", "end": "2026-12-17T09:00:10"},
+                      {"start": "2026-12-17T09:00:20", "end": "2026-12-17T09:00:25"}]})
+        self.assertEqual(answer.status_code, 202, answer.text)
+        job = self.finished(answer.json()["id"])
         self.assertEqual(job["state"], "done", job)
-        clips = self.client.get("/api/v1/clips").json()
-        self.assertEqual(len(clips), 1)
-        clip = clips[0]
-        self.assertEqual(clip["file_name"], "2026-12-17 09-00-05.mp4")
+        [clip] = self.client.get("/api/v1/clips").json()
+        self.assertEqual((clip["file_name"], clip["width"], clip["quality"], clip["downloads"], clip["watchable"]),
+                         ("rooftop-2026-12-17-09.00.05.mp4", 640, "sd", 0, True))
         self.assertAlmostEqual(clip["duration"], 10, delta=0.5)
-        got = self.client.get(f"/api/v1/clips/{clip['id']}/video", params={"download": 1})
+        self.assertAlmostEqual((clip["expires_at"] - clip["created_at"]) / 86400, 30, delta=0.1)
+        url = f"/api/v1/clips/{clip['id']}/video"
+        got = self.client.get(url, params={"download": 1})
         self.assertEqual(got.status_code, 200)
-        self.assertIn('filename="2026-12-17 09-00-05.mp4"', got.headers["content-disposition"])
+        self.assertIn(f'filename="{clip["file_name"]}"', got.headers["content-disposition"])
         self.assertTrue(got.headers["content-disposition"].startswith("attachment"))
+        # Watching isn't downloading, nor is the rest of a download.
+        self.client.get(url)
+        self.client.get(url, params={"download": 1}, headers={"Range": "bytes=100-"})
+        self.assertEqual(self.client.get("/api/v1/clips").json()[0]["downloads"], 1)
         self.assertEqual(self.client.get(f"/api/v1/clips/{clip['id']}/picture.jpg").status_code, 200)
         # The block was kept: a second video skips the download.
         self.assertEqual(len(list((self.state / "work" / "blocks").glob("*.mkv"))), 1)
+
+        # The link opens without an account, until the video goes.
+        link = self.client.post(f"/api/v1/clips/{clip['id']}/link", headers=self.page).json()["path"]
+        self.assertGreaterEqual(len(link), 32)
+        self.assertEqual(self.client.post(f"/api/v1/clips/{clip['id']}/link", headers=self.page).json()["path"], link)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/api/v1/clips").status_code, 401)
+        page = self.client.get(link)
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn("Rooftop", page.text)
+        self.assertEqual(self.client.get(f"{link}/video", params={"download": 1}).status_code, 200)
+        self.assertEqual(self.client.get(f"{link}/picture.jpg").status_code, 200)
+        for wrong in ("/s/x", "/s/None", "/s/x/video", "/s/x/picture.jpg"):
+            self.assertEqual(self.client.get(wrong).status_code, 404, wrong)
+        self.sign_in()
+        self.assertEqual(self.client.get("/api/v1/clips").json()[0]["downloads"], 2)
         self.assertEqual(self.client.delete(f"/api/v1/clips/{clip['id']}", headers=self.page).status_code, 204)
         self.assertEqual(self.client.get("/api/v1/clips").json(), [])
+        self.assertEqual(self.client.get(link).status_code, 404)
+        self.assertEqual(self.client.get(f"{link}/video").status_code, 404)
+
+    def test_original_and_its_copy_for_watching(self):
+        self.sign_in()
+        job = self.finished(self.ask("2026-12-17T09:00:05", "2026-12-17T09:00:15").json()["id"])
+        self.assertEqual(job["state"], "done", job)
+        [clip] = self.client.get("/api/v1/clips").json()
+        self.assertEqual((clip["quality"], clip["width"], clip["file_name"]),
+                         ("original", 1280, f"video-{clip['id'][:6]}.mp4"))
+        # The test's recording is H.264; the DVR's is H.265.
+        self.services.db.run("UPDATE clips SET codec='hevc'")
+        job = self.client.post(f"/api/v1/clips/{clip['id']}/watchable", headers=self.page).json()
+        self.assertEqual(self.finished(job["id"])["state"], "done")
+        self.assertTrue(self.client.get("/api/v1/clips").json()[0]["watchable"])
+        url = f"/api/v1/clips/{clip['id']}/video"
+        self.assertNotEqual(self.client.get(url, params={"converted": 1}).content, self.client.get(url).content)
+        self.client.delete(f"/api/v1/clips/{clip['id']}", headers=self.page)
+        self.assertEqual(list((self.state / "clips").iterdir()), [])
+
+    def test_old_videos_move(self):
+        old, new = self.state / "old", self.services.clips
+        old.mkdir()
+        (old / "abc.mp4").write_bytes(b"x")
+        new.move_from(old)
+        self.assertEqual((new.video("abc").read_bytes(), old.exists()), (b"x", False))
+
+
+class CrowdedTest(unittest.TestCase):
+    def test_play_asks_again(self):
+        """The DVR refusing for lack of bandwidth isn't said at once: it is asked again, three times in all."""
+        from camclips import player as module
+
+        asked = []
+
+        class Busy(module.Player):
+            def __init__(self, refusals):
+                self.sessions, self.refusals = {}, refusals
+
+            async def _play(self, *_):
+                asked.append(1)
+                if len(asked) <= self.refusals:
+                    raise module.Crowded("busy")
+                return "playing"
+
+        with mock.patch.object(module, "CROWDED_WAITS", (0, 0)):
+            self.assertEqual(asyncio.run(Busy(2).play("v", None, None, "sd")), "playing")
+            self.assertEqual(len(asked), 3)
+            asked.clear()
+            with self.assertRaises(module.Crowded):
+                asyncio.run(Busy(9).play("v", None, None, "sd"))
+            self.assertEqual(len(asked), 3)
 
 
 if __name__ == "__main__":
