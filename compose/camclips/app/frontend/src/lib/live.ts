@@ -13,10 +13,13 @@ type Source = typeof MediaSource;
 /** iPhones have only the "managed" one, since iOS 17.1. */
 const Media = (window.MediaSource ?? (window as { ManagedMediaSource?: Source }).ManagedMediaSource) as Source | undefined;
 
-/** Seconds behind the newest picture: at first, at best, at most. */
-const BEHIND = 0.5;
-const CLOSEST = 0.35;
+/** Seconds behind the newest picture: at first, at best, at most. In between, as much as the pictures' arrival varies. */
+const BEHIND = 0.4;
+const CLOSEST = 0.2;
 const FURTHEST = 2;
+/** How much of the past the arrivals are judged by (ms), and what part of them must be in time. */
+const JUDGED = 20_000;
+const IN_TIME = 0.97;
 /** Further behind than this over the aim, it jumps; under it, it plays a little faster. */
 const JUMP = 1.5;
 /** Less than this left: it stops until there is enough again, once, rather than stutter. */
@@ -28,7 +31,7 @@ const SILENT = 5000;
 /** Between two tries (ms). After the last, it says so. */
 const TRIES = [300, 1000, 2000, 4000, 8000, 8000];
 /** From the camera's lens to the newest picture here (ms), besides `behind`. */
-const ON_THE_WAY = 300;
+const ON_THE_WAY = 250;
 
 type Calls = { ready: () => void; waiting: (on: boolean) => void; failed: (message: string) => void };
 
@@ -50,7 +53,9 @@ export class LiveFeed {
   private abort = new AbortController();
   private url = "";
   private behind = BEHIND;
-  private steady = performance.now();
+  /** When each piece came (ms), and how late against its own time (s, from an unknown zero). */
+  private arrivals: [number, number][] = [];
+  private judged = 0;
   /** Since when it waits for enough pictures; null while it plays. */
   private filling: number | null = performance.now();
   /** Whether this connection's first picture was announced. */
@@ -81,20 +86,29 @@ export class LiveFeed {
     return buffered.length ? buffered.end(buffered.length - 1) : 0;
   }
 
+  /** Once a second: more reserve at once when the network needs it, less little by little. */
+  private judge(): void {
+    const now = performance.now();
+    if (now - this.judged < 1000) return;
+    this.judged = now;
+    this.arrivals = this.arrivals.filter(([at]) => now - at < JUDGED);
+    if (this.arrivals.length < 20) return;
+    const late = this.arrivals.map(([, by]) => by).sort((a, b) => a - b);
+    const need = Math.min(FURTHEST, Math.max(CLOSEST, 0.12 + late[Math.floor(late.length * IN_TIME)] - late[0]));
+    this.behind = need > this.behind ? need : Math.max(need, this.behind - 0.03);
+  }
+
   private keepUp = (): void => {
     const { video } = this;
     const { buffered } = video;
     if (!buffered.length) return;
-    if (performance.now() - this.steady > 30_000 && this.behind > CLOSEST) {
-      this.behind = Math.max(CLOSEST, this.behind - 0.05);
-      this.steady = performance.now();
-    }
+    this.judge();
     const start = buffered.start(buffered.length - 1);
     if (video.currentTime < start) video.currentTime = start;
     const late = this.newest() - video.currentTime;
     if (this.filling === null && late < EMPTY) {
-      this.filling = this.steady = performance.now();
-      this.behind = Math.min(FURTHEST, this.behind + 0.25);
+      this.filling = performance.now();
+      this.behind = Math.min(FURTHEST, this.behind + 0.2);
       video.playbackRate = 0;
     }
     if (this.filling !== null) {
@@ -114,7 +128,7 @@ export class LiveFeed {
       video.playbackRate = 1;
     } else {
       const over = late - this.behind;
-      const rate = over > 0.6 ? 1.15 : over > 0.2 ? 1.05 : over < -0.2 ? 0.95 : 1;
+      const rate = over > 0.5 ? 1.15 : over > 0.12 ? 1.06 : over < -0.12 ? 0.95 : 1;
       if (video.playbackRate !== rate) video.playbackRate = rate;
     }
   };
@@ -189,6 +203,7 @@ export class LiveFeed {
     video.src = this.url;
     this.filling = performance.now();
     this.shown = false;
+    this.arrivals = [];
     await opened;
     return media.addSourceBuffer(`video/mp4; codecs="${codec}"`);
   }
@@ -198,7 +213,10 @@ export class LiveFeed {
     const added = settled();
     buffer.appendBuffer(bytes as Uint8Array<ArrayBuffer>);
     await added;
-    const old = this.video.currentTime - 10;
+    const now = performance.now();
+    this.arrivals.push([now, now / 1000 - this.newest()]);
+    // Far back: what is removed goes up to the next key picture, which come every ten seconds.
+    const old = this.video.currentTime - 25;
     if (buffer.buffered.length && old - buffer.buffered.start(0) > 10) {
       const removed = settled();
       buffer.remove(0, old);

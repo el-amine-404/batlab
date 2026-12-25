@@ -3,6 +3,8 @@
  * the parts being saved. One object; the components show pieces of it
  * (useView) and call it. Moments are wall times in ms (lib/time.ts).
  */
+import type { ReactZoomPanPinchRef } from "react-zoom-pan-pinch";
+
 import { useSyncExternalStore } from "react";
 
 import type { CameraTimeline, Quality, SaveQuality, Span, Timeline } from "./api";
@@ -67,16 +69,13 @@ class Pane {
   ready = false;
   private stillFor = "";
   private stillAsked: AbortController | null = null;
-  private readonly off: () => void;
-  private readonly size: ResizeObserver;
 
-  constructor(private view: View, readonly index: number, readonly pane: HTMLElement) {
+  constructor(private view: View, readonly index: number, readonly pane: HTMLElement, zoom: ReactZoomPanPinchRef) {
     const find = <T extends Element>(name: string) => pane.querySelector<T>(`[data-${name}]`)!;
-    this.lens = find("lens");
     this.photos = find("photos");
     this.still = find("still");
     this.video = find("video");
-    this.zoom = new Zoom(pane, this.lens, () => view.zoomed(this));
+    this.zoom = new Zoom(pane, zoom);
     this.photo = new PhotoScreen(this.photos, view.photos[index], (on) => view.set({ fetching: on }));
     this.stream = new Stream(this.video, view.cameras[index].id, {
       now: () => view.now(),
@@ -85,19 +84,13 @@ class Pane {
       ended: (ms) => view.ended(this, ms),
       failed: (message) => view.failed(message),
     });
-    this.off = this.zoom.gestures({ focus: () => view.focus(index), tap: () => view.toggle() });
-    this.size = new ResizeObserver(() => this.zoom.place());
-    this.size.observe(pane);
   }
 
-  readonly lens: HTMLElement;
   readonly photos: HTMLCanvasElement;
   readonly still: HTMLCanvasElement;
   readonly video: HTMLVideoElement;
 
   close(): void {
-    this.off();
-    this.size.disconnect();
     this.photo.close();
     this.stillAsked?.abort();
     this.stream.close();
@@ -200,8 +193,8 @@ export class View {
     });
   }
 
-  attach(index: number, element: HTMLElement): () => void {
-    const pane = new Pane(this, index, element);
+  attach(index: number, element: HTMLElement, zoom: ReactZoomPanPinchRef): () => void {
+    const pane = new Pane(this, index, element, zoom);
     this.panes[index] = pane;
     this.paint();
     return () => {
@@ -481,8 +474,7 @@ export class View {
     const { live } = this.state;
     this.halt();
     for (const pane of this.panes) {
-      pane?.zoom.halt();
-      pane?.zoom.at(1, 0, 0);
+      pane?.zoom.reset();
     }
     if (!two) this.focus(cam);
     this.set({ two });

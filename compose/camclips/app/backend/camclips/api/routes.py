@@ -253,6 +253,8 @@ async def overview(ctx: Ctx, _who: Maker):
     keeper = ctx.keeper
     home = keeper.home_offset(now)
     clock = keeper.dvr_offset or ctx.offsets.current()
+    # The page counts from this: read last, for the DVR may have taken seconds to answer.
+    now = datetime.now(timezone.utc)
     return {
         "version": __version__, "now": ctx.clock.wall(now), "today": ctx.clock.today().isoformat(),
         "zone": ctx.config.zone, "newest": ctx.clock.wall(now - LAG), "max_minutes": ctx.config.max_minutes,

@@ -39,6 +39,7 @@ from typing import IO, AsyncIterator
 
 from .config import Camera, Config
 from .dvr import Dvr, DvrError
+from .feed import Feed
 from .jobs import LAG, Refused
 from .media import FFMPEG, reach
 from .times import Clock
@@ -82,6 +83,8 @@ class Quality:
     rate: tuple[int, int] | None
     # Pictures a second at most; None: the camera's.
     fps: int | None = None
+    # The fixed quality, when there is no rate: smaller is better and bigger.
+    qp: int = 26
 
 
 QUALITIES = {
@@ -90,6 +93,14 @@ QUALITIES = {
     # 3K and 4K: 3.5 and 1.5 Mbit/s of these cameras (measured 2026-12-25).
     "full": Quality(None, None),
 }
+
+
+# Live is a fixed quality: a street where nothing moves then costs next to nothing (SD about 100 kbit/s a
+# camera, where the DVR's own stream is always 500; measured 2026-12-25). SD keeps the sub stream's size.
+LIVE = {"sd": Quality(None, None, qp=28), "hd": Quality((1920, 1080), None), "full": Quality(None, None)}
+# Seconds between key pictures, live. They are most of the data; nobody seeks, and the connection loses nothing.
+# The bigger ones more often: after a hiccup the page decodes from the last one.
+KEYS = {"sd": 10, "hd": 4, "full": 4}
 
 
 @dataclass
@@ -109,12 +120,14 @@ class Session:
 
 
 def play_args(encoder: str, device: str, source: str, quality: Quality | None, seconds: float | None,
-              folder: Path | None) -> list[str]:
+              folder: Path | None, keys: int = 1) -> list[str]:
     """source → HLS in folder; None: → one MP4 without end on stdout, each picture sent as it comes.
-    quality None: the pictures are sent on as they are."""
+    quality None: the pictures are sent on as they are. keys: seconds between key pictures."""
     head = [FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
     if folder is None:
-        head += ["-fflags", "nobuffer", "-flags", "low_delay"]
+        head += ["-flags", "low_delay"]
+        if source != "pipe:0":  # it drops what was read to know the stream: from a feed, that is the start
+            head += ["-fflags", "nobuffer"]
     if quality is None:
         video = ["-c:v", "copy"]
     else:
@@ -125,16 +138,18 @@ def play_args(encoder: str, device: str, source: str, quality: Quality | None, s
         if encoder.startswith("vaapi"):
             video = ["-vf", f"{slower}scale_vaapi={size}format=nv12:out_range=tv", "-c:v", "h264_vaapi",
                      *(["-bf", "0", "-async_depth", "1"] if folder is None else []), "-profile:v", "high", "-sei", "0", *(["-low_power", "1"] if encoder == "vaapi-lp" else []),
-                     *(["-rc_mode", "VBR", *rates] if rates else ["-rc_mode", "CQP", "-qp", "26"])]
+                     *(["-rc_mode", "VBR", *rates] if rates else ["-rc_mode", "CQP", "-qp", str(quality.qp)])]
             head += ["-init_hw_device", f"vaapi=gpu:{device}", "-hwaccel", "vaapi", "-hwaccel_device", "gpu",
                      "-hwaccel_output_format", "vaapi"]
         else:
             video = ["-vf", f"{slower}scale={size}in_range=pc:out_range=tv,format=yuv420p", "-c:v", "libx264",
                      "-preset", "superfast", "-profile:v", "high", "-x264-params", "threads=2",
-                     *(rates or ["-crf", "26"])]
+                     *(rates or ["-crf", str(quality.qp)])]
             head += ["-threads", "2"]
-        # A segment a second, each starting on a key frame.
-        video += ["-g", "250", "-force_key_frames", "expr:gte(t,n_forced)"]
+        # HLS: a segment a second, each starting on a key frame.
+        video += ["-g", "250", "-force_key_frames", f"expr:gte(t,n_forced*{keys})"]
+    if source == "pipe:0":  # a feed (feed.py)
+        head += ["-f", "mpegts", "-probesize", "200000", "-analyzeduration", "200000"]
     out = [*head, *reach(source), "-i", source, *(["-t", f"{seconds:.3f}"] if seconds else []), "-map", "0:v:0", "-an",
            *video, "-map_metadata", "-1"]
     if folder is None:
@@ -156,6 +171,7 @@ class Live:
     said: IO[bytes]
     proc: asyncio.subprocess.Process | None = None
     first: bytes = b""
+    feeding: asyncio.Task | None = None
     seen: float = field(default_factory=time.monotonic)
 
 
@@ -175,7 +191,8 @@ async def _stop(proc: asyncio.subprocess.Process) -> None:
 
 
 class Player:
-    def __init__(self, config: Config, dvr: Dvr, clock: Clock, encoder):
+    def __init__(self, config: Config, dvr: Dvr, clock: Clock, encoder, feeds: dict[str, Feed] | None = None):
+        self.feeds = feeds or {}
         self.config = config
         self.dvr = dvr
         self.clock = clock
@@ -227,10 +244,16 @@ class Player:
             live = self.lives[viewer] = Live(viewer, heavy, tempfile.TemporaryFile())
         try:
             encoder = self._encoder()
+            feed = None if heavy else self.feeds.get(camera.id)
+            if feed and not feed.fresh:
+                feed = None
+            source = "pipe:0" if feed else self.dvr.live(camera.channel, sub=not heavy)
             live.proc = await asyncio.create_subprocess_exec(
-                *play_args(encoder.name if encoder else "cpu", self.config.vaapi_device,
-                           self.dvr.live(camera.channel, sub=not heavy), QUALITIES[quality] if heavy else None, None, None),
-                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=live.said)
+                *play_args(encoder.name if encoder else "cpu", self.config.vaapi_device, source, LIVE[quality],
+                           None, None, KEYS[quality]),
+                stdin=asyncio.subprocess.PIPE if feed else asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=live.said)
+            if feed:
+                live.feeding = asyncio.create_task(self._give(live.proc, feed))
             with contextlib.suppress(TimeoutError):
                 live.first = await asyncio.wait_for(live.proc.stdout.read(1 << 16), LIVE_WITHIN)
             if not live.first:
@@ -244,6 +267,15 @@ class Player:
             await self._end(live)
             raise
         return live
+
+    @staticmethod
+    async def _give(proc: asyncio.subprocess.Process, feed: Feed) -> None:
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            async with contextlib.aclosing(feed.follow()) as pieces:
+                async for data in pieces:
+                    proc.stdin.write(data)
+                    await proc.stdin.drain()
+        proc.stdin.close()
 
     async def _send(self, live: Live) -> AsyncIterator[bytes]:
         try:
@@ -260,6 +292,8 @@ class Player:
     async def _end(self, live: Live) -> None:
         if self.lives.get(live.viewer) is live:
             del self.lives[live.viewer]
+        if live.feeding:
+            live.feeding.cancel()
         if live.proc and live.proc.returncode is None:
             await _stop(live.proc)
         live.said.close()

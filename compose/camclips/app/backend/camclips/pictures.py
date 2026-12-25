@@ -40,6 +40,7 @@ from .archive import Archive
 from .config import Camera, Config
 from .dvr import Block, Dvr, DvrError
 from .jobs import OPEN
+from .feed import Feed
 from .media import FFMPEG, MediaError, frames_in
 from .times import Clock
 
@@ -227,21 +228,26 @@ def past_args(device: str | None, seconds: int, folder: Path) -> list[str]:
 
 
 def live_args(source: str, folder: Path) -> list[str]:
-    """The sub stream → a part a minute, forever. The pictures are dated by when
-    they get here; showinfo says the first one's time (stderr)."""
-    return ["nice", "-n", "5", FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "info", "-nostats", "-y",
+    """The sub stream → a part a minute, forever, and on stdout the stream itself for who
+    watches live (feed.py). The pictures are dated by when they get here; showinfo says
+    the first one's time (stderr)."""
+    return [FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "info", "-nostats", "-y",
             "-rtsp_transport", "tcp", "-timeout", "10000000", "-allowed_media_types", "video", "-use_wallclock_as_timestamps", "1", "-copyts",
             "-threads", "1", "-i", source,
             *_outputs(folder, LIVE_PART, ["-segment_time", str(LIVE_PART / RATE), "-segment_time_delta", "0.05"],
                       # The first picture may come without a time, as if from 1970: fps would fill the years between.
-                      f"[0:v:0]select='gt(t,1e9)',fps=1,showinfo=checksum=0,scale={SIZE[0]}:{SIZE[1]}:out_range=tv,format=yuv420p")]
+                      f"[0:v:0]select='gt(t,1e9)',fps=1,showinfo=checksum=0,scale={SIZE[0]}:{SIZE[1]}:out_range=tv,format=yuv420p"),
+            "-map", "0:v:0", "-c:v", "copy", "-f", "mpegts", "-mpegts_flags", "+pat_pmt_at_frames",
+            "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1", "pipe:1"]
 
 
 FIRST = re.compile(rb"showinfo.* n: *0 .*pts_time:([0-9.]+)")
 
 
 class Pictures:
-    def __init__(self, config: Config, dvr: Dvr, clock: Clock, archive: Archive, encoder, busy: Callable[[], bool]):
+    def __init__(self, config: Config, dvr: Dvr, clock: Clock, archive: Archive, encoder, busy: Callable[[], bool],
+                 feeds: dict[str, Feed] | None = None):
+        self.feeds = feeds or {}
         self.config = config
         self.dvr = dvr
         self.clock = clock
@@ -309,8 +315,9 @@ class Pictures:
     async def _live_run(self, camera: Camera, source: str) -> None:
         folder = self._folder(f"live-{camera.id}")
         proc = await asyncio.create_subprocess_exec(
-            *live_args(source, folder), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+            *live_args(source, folder), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE)
+        feed = self.feeds.get(camera.id)
         origin: int | None = None
 
         async def listen() -> None:
@@ -319,7 +326,13 @@ class Pictures:
                 if origin is None and (found := FIRST.search(line)):
                     origin = round(float(found[1])) - LATE
 
-        listener = asyncio.create_task(listen())
+        async def share() -> None:
+            # Always read, or ffmpeg would wait and the photos with it.
+            while data := await proc.stdout.read(1 << 16):
+                if feed:
+                    feed.push(data)
+
+        listener = asyncio.gather(listen(), share())
         try:
             done, last = 0, time.monotonic()
             while proc.returncode is None and time.monotonic() - last < 3 * LIVE_PART:
@@ -337,6 +350,8 @@ class Pictures:
             if proc.returncode is None:
                 proc.kill()
             await proc.wait()
+            if feed:
+                feed.end()
             listener.cancel()
             await asyncio.gather(listener, return_exceptions=True)
 

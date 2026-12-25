@@ -556,6 +556,40 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(player.watched(), heavy)
         player.lives = {}
 
+    def test_live_joins_the_feed(self):
+        """Who watches live joins the reader there is, from the last key picture; the DVR isn't asked."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        source = Path(folder.name) / "feed.ts"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x192:rate=12:duration=6", "-c:v",
+                        "libx264", "-pix_fmt", "yuv420p", "-g", "12", "-bf", "0", "-f", "mpegts", "-mpegts_flags",
+                        "+pat_pmt_at_frames", str(source)], check=True)
+        data, player = source.read_bytes(), self.services.player
+
+        async def run():
+            feed = player.feeds["street"]
+            self.assertFalse(feed.fresh)
+            for n in range(0, len(data) // 2, 1000):  # never cut where the packets are
+                feed.push(data[n:n + 1000])
+            self.assertTrue(feed.fresh)
+            self.assertLess(len(feed._recent), len(data) // 4)
+            half = len(range(0, len(data) // 2, 1000)) * 1000
+            got = b""
+            with mock.patch.object(self.services.dvr, "live", side_effect=AssertionError):
+                async def rest():
+                    await asyncio.sleep(0.2)
+                    feed.push(data[half:])
+                    await asyncio.sleep(0.2)
+                    feed.end()
+                other = asyncio.create_task(rest())
+                async for piece in await player.live("viewer-one", self.services.camera("street"), "sd"):
+                    got += piece
+                await other
+            self.assertGreater(got.count(b"moof"), 30)
+            self.assertFalse(feed.fresh or feed._viewers or player.lives)
+
+        asyncio.run(run())
+
     def test_watching_what_is_being_recorded(self):
         self.services.dvr.block_start = datetime.now(timezone.utc) - H
         asyncio.run(self.services.dvr.ensure_offsets())

@@ -50,7 +50,7 @@ function QualityMenu({ view, formats }: { view: View; formats: CameraFormat[] })
   const live = useView(view, (s) => s.live);
   const full = two ? [...new Set(formats.map((f) => f.label))].join(" / ") : formats[cam].label;
   const names = ["SD", "HD", full];
-  const about = [live ? "960 x 576, 230 MB/h" : "640 x 360, 140 MB/h", "1920 x 1080, 1.2 GB/h",
+  const about = [live ? "960 x 576, 50 MB/h" : "640 x 360, 140 MB/h", live ? "1920 x 1080, 0.3 GB/h" : "1920 x 1080, 1.2 GB/h",
                  two ? "full size of each camera" : `${formats[cam].size}, ${formats[cam].label === "4K" ? "0.7" : "1.6"} GB/h`];
   return (
     <Menu tip="Picture quality" button={<><span>{names[quality]}</span><Icon of={ChevronDown} /></>}>

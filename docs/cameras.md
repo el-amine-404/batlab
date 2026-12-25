@@ -277,12 +277,17 @@ admin reset-password admin` changes it.
   640x360, HD 1920x1080, then the camera's own size; both cameras at full size
   together play in real time (measured 2026-12-25). Four pictures at once at
   most. The DVR plays in real time only: 8x, 30x and 60x are made of the photos.
-- **Live** (`camclips/player.py`, `frontend/src/lib/live.ts`): one MP4 without
-  end over HTTP, each picture sent as it comes, 1 to 2 s behind the camera; it
-  connects again by itself. SD is the camera's sub stream, sent on as it is. It
-  was HLS until 1.2.0, about 5 s behind; browsers that take nothing else still
-  get it. RTSP over UDP lost and gained nothing against TCP (measured
-  2026-12-25).
+- **Live** (`camclips/feed.py`, `player.py`, `frontend/src/lib/live.ts`): about
+  a second behind the camera, and it connects again by itself. The cameras' sub
+  streams are read once, all day, for the photos; who watches in SD joins that
+  one reader, so the DVR is asked for nothing more. The iGPU makes the picture
+  small again: about 100 kbit/s a camera, where the DVR always sends 500
+  (measured 2026-12-25). HD and full size are the main streams. The page keeps
+  a reserve of 0.2 to 2 s, as much as the connection needs. RTSP over UDP gained
+  nothing against TCP; WebRTC wouldn't either while Tailscale goes through a
+  relay, which is TCP. Browsers that take nothing else get HLS, 5 s behind.
+- **The DVR's clock is about 1.1 s slow** (2026-12-25): the time printed on a live
+  picture reads a second older than it is.
 - **The sub streams are not recorded.** The DVR can (`isSupportMainAndSubRecord`),
   but it would hold about a third fewer days.
 - **Saved videos** (`camclips/jobs.py`): Original is the DVR's own H.265, cut

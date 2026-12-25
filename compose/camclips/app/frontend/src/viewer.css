@@ -80,12 +80,11 @@
   .stage { grid-area: s; position: sticky; top: 0; z-index: 3; display: grid; gap: 3px; background: var(--bg); }
   .pane { position: relative; overflow: hidden; background: #000; aspect-ratio: 16 / 9; touch-action: pan-y; user-select: none; container-type: size; }
   .pane:has(.mini:not([hidden])) { touch-action: none; cursor: grab; }
-  .lens { position: absolute; inset: 0; transform-origin: 0 0; }
-  /* Always 16:9, as the cameras see: the live small stream comes as 960x576. */
-  .lens > * {
-    position: absolute; inset: 0; margin: auto; width: min(100cqw, 100cqh * 16 / 9); height: min(100cqh, 100cqw * 9 / 16); max-width: none;
-    object-fit: fill; pointer-events: none;
-  }
+  /* The library's two boxes: the pane, and the picture in it. Always 16:9, as the
+     cameras see: the live small stream comes as 960x576. */
+  .glass { width: 100%; height: 100%; }
+  .lens { position: relative; display: block; width: min(100cqw, 100cqh * 16 / 9); height: min(100cqh, 100cqw * 9 / 16); }
+  .lens > * { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: fill; pointer-events: none; }
   .two .pane.f::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--sky); border-radius: inherit; pointer-events: none; }
   .mini {
     position: absolute; right: 10px; top: 10px; width: min(26%, 190px); aspect-ratio: 16 / 9; border: 2px solid #fffc; border-radius: 6px;

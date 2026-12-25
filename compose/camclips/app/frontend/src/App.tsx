@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cctv, Columns2, Info, Keyboard as KeyboardIcon, ListVideo, Loader2, Radio, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useHotkeys } from "react-hotkeys-hook";
 import { toast } from "sonner";
 
 import { Calendar, Details, Keyboard, SavePhoto } from "@/components/viewer/Dialogs";
@@ -22,40 +23,36 @@ type Window = "calendar" | "photo" | "recordings" | "details" | "keyboard";
 /** Full screen: the controls go when the mouse has rested this long. */
 const REST = 2500;
 
-/** The keyboard, when nothing is being typed and no window is open. */
+/** The keyboard, when no window is open. What is typed in a box stays there: the library sees to it. */
 function useKeys(view: View, open: (window: Window) => void): void {
-  const latest = useRef(open);
-  latest.current = open;
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      const target = event.target as Element;
-      if (event.ctrlKey || event.metaKey || event.altKey || target.closest?.("input, dialog") || document.querySelector("dialog[open]")) return;
-      const name = event.key.toLowerCase();
-      const { state } = view;
-      const second = Math.floor(state.t / 1000) * 1000;
-      const edge = (which: "a" | "b") => state.parts[state.part] && view.setEdge(state.part, which, second);
-      const does: Record<string, () => unknown> = {
-        " ": () => view.toggle(),
-        arrowleft: () => view.jump(second - (event.shiftKey ? 60_000 : 1000)),
-        arrowright: () => view.jump(second + (event.shiftKey ? 60_000 : 1000)),
-        s: () => view.setQuality(0), h: () => view.setQuality(1), u: () => view.setQuality(2),
-        l: () => view.goLive(), z: () => view.zoomTo(1),
-        "+": () => view.scaleSpan(0.8, calm), "=": () => view.scaleSpan(0.8, calm), "-": () => view.scaleSpan(1.25, calm),
-        c: () => view.addPart(), i: () => edge("a"), o: () => edge("b"),
-        b: () => view.show(state.two ? state.cam : 2), f: () => view.setFull(!state.full),
-        p: () => latest.current("photo"), r: () => latest.current("recordings"), "?": () => latest.current("keyboard"),
-      };
-      SPEEDS.forEach((speed, n) => {
-        does[String(n + 1)] = () => !state.live && state.quality === 0 && view.setSpeed(speed);
-      });
+  const second = () => Math.floor(view.state.t / 1000) * 1000;
+  const step = (event: KeyboardEvent, way: number) => view.jump(second() + way * (event.shiftKey ? 60_000 : 1000));
+  const edge = (which: "a" | "b") => view.state.parts[view.state.part] && view.setEdge(view.state.part, which, second());
+  const does: Record<string, (event: KeyboardEvent) => unknown> = {
+    " ": () => view.toggle(),
+    arrowleft: (event) => step(event, -1), arrowright: (event) => step(event, 1),
+    s: () => view.setQuality(0), h: () => view.setQuality(1), u: () => view.setQuality(2),
+    l: () => view.goLive(), z: () => view.zoomTo(1),
+    "+": () => view.scaleSpan(0.8, calm), "=": () => view.scaleSpan(0.8, calm), "-": () => view.scaleSpan(1.25, calm),
+    c: () => view.addPart(), i: () => edge("a"), o: () => edge("b"),
+    b: () => view.show(view.state.two ? view.state.cam : 2), f: () => view.setFull(!view.state.full),
+    p: () => open("photo"), r: () => open("recordings"), "?": () => open("keyboard"),
+  };
+  SPEEDS.forEach((speed, n) => {
+    does[String(n + 1)] = () => !view.state.live && view.state.quality === 0 && view.setSpeed(speed);
+  });
+  useHotkeys("*", (event) => {
+    const act = does[event.key.toLowerCase()];
+    if (!act) return;
+    event.preventDefault();
+    act(event);
+  }, {
+    // By what the key writes, not where it is: "?" and the digits need Shift on some keyboards (French).
+    useKey: true, ignoreModifiers: true,
+    ignoreEventWhen: (event) => event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]") !== null
       // Space on a focused button presses it.
-      if (!does[name] || (name === " " && target.closest?.("button"))) return;
-      event.preventDefault();
-      does[name]();
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [view]);
+      || (event.key === " " && (event.target as Element).closest?.("button") !== null),
+  });
 }
 
 /** Whether the controls are away: in full screen, playing, with the mouse at rest. */

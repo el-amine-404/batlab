@@ -11,6 +11,7 @@ from .clips import Clips
 from .config import Config
 from .db import Database
 from .dvr import Dvr, DvrError
+from .feed import Feed
 from .jobs import Jobs
 from .keeper import ClockKeeper
 from .pictures import Pictures
@@ -89,9 +90,10 @@ def build(config: Config) -> Services:
                          not in ("0", "false", "no", "off"),
                          notify_url=os.environ.get("CAMCLIPS_APPRISE_URL", "").strip(),
                          tag=os.environ.get("CAMCLIPS_APPRISE_TAG", "").strip() or None)
-    player = Player(config, dvr, clock, lambda: jobs.encoder)
+    feeds = {camera.id: Feed() for camera in config.cameras}
+    player = Player(config, dvr, clock, lambda: jobs.encoder, feeds)
     archive = Archive(config, dvr, clock)
     pictures = Pictures(config, dvr, clock, archive, lambda: jobs.encoder,
-                        lambda: player.watched() or any(j.state in ("queued", "running") for j in jobs.jobs.values()))
+                        lambda: player.watched() or any(j.state in ("queued", "running") for j in jobs.jobs.values()), feeds)
     return Services(config, db, accounts, clock, offsets, dvr, clips, jobs, keeper, player,
                     archive, pictures)
