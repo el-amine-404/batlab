@@ -32,6 +32,8 @@ Two things keep that from happening again:
   static lease (AdGuard > Settings > DHCP settings > Static leases): keep it.
   After changing `FRIGATE_DVR_HOST`, `make up STACK=frigate` (a restart keeps
   the old value).
+- **Asking the DVR something, or changing it**: `skills/dvr` (what is where, what
+  went wrong before, and a tool that saves the settings before a change).
 - **camwatch** (`compose/frigate/camwatch`) reads Frigate's stats every
   minute. A camera without frames for 5 minutes, or a Frigate that does not
   answer, goes to Apprise's `cameras` channel (the cameras Discord channel
