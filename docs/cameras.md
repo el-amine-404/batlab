@@ -267,8 +267,9 @@ admin reset-password admin` changes it.
   every second of every recorded day, as small videos in
   `/mnt/storage/data/camclips/photos`. The photos of now come from the cameras'
   sub streams; those of the past from the DVR's blocks, the newest day first,
-  or the day being looked at. They wait while somebody watches, while a video
-  is made, and while the processor is hotter than `CAMCLIPS_HOT` (80 °C).
+  or the day being looked at. They wait while a recording plays, while HD or
+  full-size live is on, while a video is made (the DVR then often refuses to
+  send more), and while the processor is hotter than `CAMCLIPS_HOT` (80 °C).
   Details on the page says how far it is. Photos of days the DVR no longer
   holds are removed. A second without its photo is asked of the DVR (1.5 to 2 s).
 - **Playing** (`camclips/player.py`): RTSP playback from the DVR, made H.264 by
@@ -276,6 +277,12 @@ admin reset-password admin` changes it.
   640x360, HD 1920x1080, then the camera's own size; both cameras at full size
   together play in real time (measured 2026-12-25). Four pictures at once at
   most. The DVR plays in real time only: 8x, 30x and 60x are made of the photos.
+- **Live** (`camclips/player.py`, `frontend/src/lib/live.ts`): one MP4 without
+  end over HTTP, each picture sent as it comes, 1 to 2 s behind the camera; it
+  connects again by itself. SD is the camera's sub stream, sent on as it is. It
+  was HLS until 1.2.0, about 5 s behind; browsers that take nothing else still
+  get it. RTSP over UDP lost and gained nothing against TCP (measured
+  2026-12-25).
 - **The sub streams are not recorded.** The DVR can (`isSupportMainAndSubRecord`),
   but it would hold about a third fewer days.
 - **Saved videos** (`camclips/jobs.py`): Original is the DVR's own H.265, cut

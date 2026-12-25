@@ -14,20 +14,28 @@ asking for another moment replaces it. It ends by itself when nobody has
 fetched anything for IDLE seconds, where the recording stops (a gap), or after
 LONGEST; the page then asks for what comes next.
 
+Live comes another way (Player.live): one MP4 without end, each picture sent
+as it comes, about a second behind the camera. HLS, with its files of a
+second, was five behind; UDP instead of TCP changed nothing (measured
+2026-12-25). HLS stays for the browsers that take nothing else.
+
 The playlist holds the last WINDOW seconds, so it stays small, and says the
 time of its first segment (EXT-X-PROGRAM-DATE-TIME), from which the page
 knows what moment it is showing. That time is the home's wall clock written
 as if it were UTC, as the page counts (lib/time.ts)."""
 
 import asyncio
+import contextlib
 import logging
 import re
 import shutil
+import tempfile
 import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import IO, AsyncIterator
 
 from .config import Camera, Config
 from .dvr import Dvr, DvrError
@@ -48,6 +56,8 @@ WINDOW = 30
 # Segments ready before the page is told to play: fewer and it stalls at once.
 READY = 2
 READY_WITHIN = 20.0
+# Live: the camera sends about ten pictures a second. None for this long, and it is started again.
+LIVE_WITHIN = 8.0
 # A recording that reaches this close to now is still being written.
 GROWING = timedelta(minutes=1)
 # Two of the DVR's blocks this close are one recording.
@@ -99,9 +109,12 @@ class Session:
 
 
 def play_args(encoder: str, device: str, source: str, quality: Quality | None, seconds: float | None,
-              folder: Path) -> list[str]:
-    """source → HLS in folder. quality None: the pictures are sent on as they are."""
+              folder: Path | None) -> list[str]:
+    """source → HLS in folder; None: → one MP4 without end on stdout, each picture sent as it comes.
+    quality None: the pictures are sent on as they are."""
     head = [FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
+    if folder is None:
+        head += ["-fflags", "nobuffer", "-flags", "low_delay"]
     if quality is None:
         video = ["-c:v", "copy"]
     else:
@@ -111,7 +124,7 @@ def play_args(encoder: str, device: str, source: str, quality: Quality | None, s
                  "-bufsize", f"{quality.rate[1] * 2}k"] if quality.rate else []
         if encoder.startswith("vaapi"):
             video = ["-vf", f"{slower}scale_vaapi={size}format=nv12:out_range=tv", "-c:v", "h264_vaapi",
-                     "-profile:v", "high", "-sei", "0", *(["-low_power", "1"] if encoder == "vaapi-lp" else []),
+                     *(["-bf", "0", "-async_depth", "1"] if folder is None else []), "-profile:v", "high", "-sei", "0", *(["-low_power", "1"] if encoder == "vaapi-lp" else []),
                      *(["-rc_mode", "VBR", *rates] if rates else ["-rc_mode", "CQP", "-qp", "26"])]
             head += ["-init_hw_device", f"vaapi=gpu:{device}", "-hwaccel", "vaapi", "-hwaccel_device", "gpu",
                      "-hwaccel_output_format", "vaapi"]
@@ -122,16 +135,43 @@ def play_args(encoder: str, device: str, source: str, quality: Quality | None, s
             head += ["-threads", "2"]
         # A segment a second, each starting on a key frame.
         video += ["-g", "250", "-force_key_frames", "expr:gte(t,n_forced)"]
-    return [*head, *reach(source), "-i", source, *(["-t", f"{seconds:.3f}"] if seconds else []), "-map", "0:v:0", "-an",
-            *video, "-map_metadata", "-1",
-            "-f", "hls", "-hls_time", "1", "-hls_list_size", str(WINDOW), "-hls_segment_type", "fmp4",
+    out = [*head, *reach(source), "-i", source, *(["-t", f"{seconds:.3f}"] if seconds else []), "-map", "0:v:0", "-an",
+           *video, "-map_metadata", "-1"]
+    if folder is None:
+        return [*out, "-f", "mp4", "-movflags", "empty_moov+default_base_moof+frag_every_frame",
+                "-flush_packets", "1", "pipe:1"]
+    return [*out, "-f", "hls", "-hls_time", "1", "-hls_list_size", str(WINDOW), "-hls_segment_type", "fmp4",
             "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", str(folder / "s%d.m4s"),
             "-hls_flags", "independent_segments+delete_segments+program_date_time+temp_file",
             str(folder / "index.m3u8")]
 
 
+@dataclass(eq=False)
+class Live:
+    """A camera now, for one viewer: ffmpeg's output as it comes."""
+
+    viewer: str
+    # Whether the DVR sends its main stream for it, which it does badly while the photos download.
+    heavy: bool
+    said: IO[bytes]
+    proc: asyncio.subprocess.Process | None = None
+    first: bytes = b""
+    seen: float = field(default_factory=time.monotonic)
+
+
 def _date(line: str) -> datetime:
     return datetime.strptime(line.removeprefix(DATE_TAG).strip(), "%Y-%m-%dT%H:%M:%S.%f%z")
+
+
+async def _stop(proc: asyncio.subprocess.Process) -> None:
+    # Asked first: ffmpeg then tells the DVR to stop playing.
+    with contextlib.suppress(ProcessLookupError):
+        proc.terminate()
+    try:
+        await asyncio.wait_for(proc.wait(), 2)
+    except TimeoutError:
+        proc.kill()
+        await proc.wait()
 
 
 class Player:
@@ -143,6 +183,7 @@ class Player:
         self._encoder = encoder
         self.root = config.state_dir / "play"
         self.sessions: dict[str, Session] = {}
+        self.lives: dict[str, Live] = {}
         self._gate = asyncio.Lock()
         self._sweeper: asyncio.Task | None = None
 
@@ -156,9 +197,84 @@ class Player:
             self._sweeper.cancel()
         for session in list(self.sessions.values()):
             await self._close(session)
+        for live in list(self.lives.values()):
+            await self._end(live)
 
     def watched(self) -> bool:
-        return bool(self.sessions)
+        """Whether somebody needs the DVR to themselves. The cameras' small live streams don't: they come as
+        steadily while the photos download (measured 2026-12-25); its main streams it then often refuses."""
+        return bool(self.sessions) or any(live.heavy for live in self.lives.values())
+
+    # ---- now --------------------------------------------------------------------------------------
+
+    async def live(self, viewer: str, camera: Camera, quality: str) -> AsyncIterator[bytes]:
+        """The camera now, about a second behind it. Returns once the first bytes are there."""
+        for wait in (*CROWDED_WAITS, None):
+            try:
+                return self._send(await self._live(viewer, camera, quality))
+            except Crowded:
+                if wait is None:
+                    raise
+                await asyncio.sleep(wait)
+        raise AssertionError
+
+    async def _live(self, viewer: str, camera: Camera, quality: str) -> Live:
+        heavy = quality != "sd"
+        async with self._gate:
+            if viewer in self.lives:
+                await self._end(self.lives[viewer])
+            await self._room()
+            live = self.lives[viewer] = Live(viewer, heavy, tempfile.TemporaryFile())
+        try:
+            encoder = self._encoder()
+            live.proc = await asyncio.create_subprocess_exec(
+                *play_args(encoder.name if encoder else "cpu", self.config.vaapi_device,
+                           self.dvr.live(camera.channel, sub=not heavy), QUALITIES[quality] if heavy else None, None, None),
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=live.said)
+            with contextlib.suppress(TimeoutError):
+                live.first = await asyncio.wait_for(live.proc.stdout.read(1 << 16), LIVE_WITHIN)
+            if not live.first:
+                live.said.seek(0)
+                said = self.dvr.scrub(live.said.read().decode(errors="replace")).strip()
+                log.warning("%s live failed: %s", camera.id, " / ".join(said.splitlines()[-3:]) or "no picture in time")
+                if self.dvr.crowded(said):
+                    raise Crowded("The DVR is sending too much at once. Try again in a moment.")
+                raise DvrError("The camera's live picture doesn't come. Try again.")
+        except BaseException:
+            await self._end(live)
+            raise
+        return live
+
+    async def _send(self, live: Live) -> AsyncIterator[bytes]:
+        try:
+            chunk = live.first
+            while chunk:
+                live.seen = time.monotonic()
+                yield chunk
+                chunk = await asyncio.wait_for(live.proc.stdout.read(1 << 16), LIVE_WITHIN)
+        except TimeoutError:
+            pass  # the camera went silent: the page asks again
+        finally:
+            await self._end(live)
+
+    async def _end(self, live: Live) -> None:
+        if self.lives.get(live.viewer) is live:
+            del self.lives[live.viewer]
+        if live.proc and live.proc.returncode is None:
+            await _stop(live.proc)
+        live.said.close()
+
+    async def _room(self) -> None:
+        """Makes sure there is place for one more."""
+        if len(self.sessions) + len(self.lives) >= MOST:
+            for other in list(self.sessions.values()):
+                if other.origin and time.monotonic() - other.seen > GONE:
+                    await self._close(other)
+        if len(self.sessions) + len(self.lives) >= MOST:
+            raise Refused("Too many people are watching already for the server. "
+                          "Try again when one of them stops.")
+
+    # ---- the past, and now for browsers that only play HLS ----------------------------------------
 
     async def play(self, viewer: str, camera: Camera, moment: datetime | None, quality: str) -> Session:
         """A session playing camera from moment (None: now, live), once its first pictures are there."""
@@ -191,13 +307,7 @@ class Player:
             before = self.sessions.get(viewer)
             if before:
                 await self._close(before)
-            if len(self.sessions) >= MOST:
-                for other in list(self.sessions.values()):
-                    if other.origin and time.monotonic() - other.seen > GONE:
-                        await self._close(other)
-            if len(self.sessions) >= MOST:
-                raise Refused("Too many people are watching already for the server. "
-                              "Try again when one of them stops.")
+            await self._room()
             session = Session(uuid.uuid4().hex, viewer, camera, self.root / uuid.uuid4().hex,
                               moment or datetime.now(timezone.utc), until)
             session.folder.mkdir(parents=True)
@@ -311,20 +421,17 @@ class Player:
         session.closed = True
         if self.sessions.get(session.viewer) is session:
             del self.sessions[session.viewer]
-        proc = session.proc
-        if proc and proc.returncode is None:
-            # Asked first: ffmpeg then tells the DVR to stop playing.
-            proc.terminate()
-            try:
-                await asyncio.wait_for(proc.wait(), 2)
-            except TimeoutError:
-                proc.kill()
-                await proc.wait()
+        if session.proc and session.proc.returncode is None:
+            await _stop(session.proc)
         shutil.rmtree(session.folder, ignore_errors=True)
 
     async def _sweep(self) -> None:
         while True:
             await asyncio.sleep(2)
+            for live in list(self.lives.values()):
+                # A page that vanished without a word, or takes nothing any more.
+                if live.first and time.monotonic() - live.seen > IDLE:
+                    await self._end(live)
             for session in list(self.sessions.values()):
                 if session.origin and time.monotonic() - session.seen > IDLE:
                     try:

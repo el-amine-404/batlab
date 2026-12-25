@@ -113,9 +113,11 @@ export function Seg({ label, names, value, onChange }: { label: string; names: s
 export type Choice = { value: string; name: string; aside?: string; size: string; about: string };
 
 /** A list of qualities, one chosen, with what it means under it. */
-export function Choices({ name, label, choices, value, onChange }: {
+export function Choices({ name, label, choices, value, onChange, explained = false }: {
   name: string;
   label: string;
+  /** Every choice says what it is, not only the chosen one. */
+  explained?: boolean;
   choices: Choice[];
   value: string;
   onChange: (value: string) => void;
@@ -128,7 +130,7 @@ export function Choices({ name, label, choices, value, onChange }: {
           <input type="radio" name={name} checked={c.value === value} onChange={() => onChange(c.value)} />
           <span>{c.name}{c.aside && <i> {c.aside}</i>}</span>
           <em>{c.size}</em>
-          {c.value === value && <small>{c.about}</small>}
+          {(explained || c.value === value) && <small>{c.about}</small>}
         </label>
       ))}
     </fieldset>

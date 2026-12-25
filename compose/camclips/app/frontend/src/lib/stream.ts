@@ -1,11 +1,13 @@
 /**
- * One camera's moving picture, live or from a past moment: HLS from the
+ * One camera's moving picture. Live: live.ts. From a past moment (and live
+ * where the browser can't do better): HLS from the
  * server (player.py). The playlist dates what it shows, so `shown()` is the
  * real moment on the screen. Moments are wall times in ms (lib/time.ts).
  */
 import type Hls from "hls.js";
 
 import { api, errorText, type Quality } from "./api";
+import { LiveFeed } from "./live";
 import { fromMs } from "./time";
 
 /** This page's own id: the server plays one thing for each. (Not randomUUID: it needs HTTPS.) */
@@ -14,6 +16,8 @@ const PAGE = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toS
 const LET_GO = 30_000;
 
 type Calls = {
+  /** The time now, as the server has it. */
+  now: () => number;
   /** Its first picture is there; it waits for go(). */
   ready: () => void;
   waiting: (on: boolean) => void;
@@ -24,6 +28,7 @@ type Calls = {
 
 export class Stream {
   private hls: Hls | null = null;
+  private feed: LiveFeed | null = null;
   private turn = 0;
   private open = false;
   private wanted = false;
@@ -41,7 +46,7 @@ export class Stream {
     on("waiting", () => this.open && !video.paused && calls.waiting(true));
     on("playing", () => {
       window.clearTimeout(this.letGo);
-      calls.waiting(false);
+      if (!this.feed) calls.waiting(false);
     });
     on("ended", () => this.open && calls.ended(this.last));
     const gone = () => this.leave();
@@ -61,6 +66,8 @@ export class Stream {
 
   private drop(): void {
     window.clearTimeout(this.letGo);
+    this.feed?.stop();
+    this.feed = null;
     this.hls?.destroy();
     this.hls = null;
     if (this.video.hasAttribute("src")) {
@@ -89,6 +96,14 @@ export class Stream {
       this.stop();
       this.calls.failed(message);
     };
+    if (ms === null && LiveFeed.works) {
+      this.feed = new LiveFeed(video, this.camera, `${this.viewer}-live`, quality, {
+        ready: () => mine === this.turn && this.calls.ready(),
+        waiting: (on) => mine === this.turn && this.calls.waiting(on),
+        failed: fail,
+      });
+      return;
+    }
     try {
       const [session, { default: Player }] = await Promise.all([
         api.play(this.viewer, this.camera, ms === null ? null : fromMs(ms), quality),
@@ -125,7 +140,8 @@ export class Stream {
 
   /** The moment on the screen; null when there is none. */
   shown(): number | null {
-    const { video, hls } = this;
+    const { video, hls, feed } = this;
+    if (feed) return video.readyState >= 2 ? (this.last = this.calls.now() - feed.late) : null;
     if (!hls && !video.hasAttribute("src")) return null;
     const date = hls ? hls.playingDate : (video as HTMLVideoElement & { getStartDate?: () => Date }).getStartDate?.();
     if (!date || Number.isNaN(date.getTime())) return null;

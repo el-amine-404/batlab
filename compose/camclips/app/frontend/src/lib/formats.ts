@@ -26,7 +26,7 @@ const PHOTO: Record<PhotoQuality, Record<string, number>> = {
 export const videoMb = (quality: SaveQuality, camera: string, ms: number) => ((VIDEO[quality][camera] ?? 3) * ms) / 8000;
 export const photoMb = (quality: PhotoQuality, camera: string) => PHOTO[quality][camera] ?? 0.7;
 
-export const SAVED_AS: Record<SaveQuality, string> = { original: "Original", full: "Full size", hd: "HD", sd: "SD" };
+export const SAVED_AS: Record<SaveQuality, string> = { original: "Full resolution, raw recording", full: "Full resolution, more compatible", hd: "HD", sd: "SD" };
 
 /** How much of the archive has its photos, 0 to 1. */
 export function readyShare(timelines: CameraTimeline[]): number {

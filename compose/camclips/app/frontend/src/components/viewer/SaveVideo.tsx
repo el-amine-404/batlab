@@ -5,7 +5,7 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { api, errorText, type SaveQuality } from "@/lib/api";
-import { SAVED_AS, videoMb } from "@/lib/formats";
+import { type CameraFormat, SAVED_AS, videoMb } from "@/lib/formats";
 import { keys } from "@/lib/queries";
 import { fromMs } from "@/lib/time";
 import { DAY, type Edge, MAX_PART, useView, type View } from "@/lib/view";
@@ -144,19 +144,21 @@ function PartCard({ view, index }: { view: View; index: number }) {
 }
 
 const ABOUT: Record<SaveQuality, string> = {
-  original: "Exactly what the DVR recorded. H.265: new phones and computers open it, some old ones don't.",
-  full: "Same size, converted to H.264. Opens everywhere.",
-  hd: "1920 x 1080, H.264. Opens everywhere.",
+  original: "H.265, exactly as the DVR recorded it. Less compatible: some older devices can't open it.",
+  full: "H.264, opens on almost anything. Converted, so a bigger file.",
+  hd: "1920 x 1080, H.264. Opens on almost anything.",
   sd: "640 x 360, H.264. Smallest file.",
 };
 
-export function SaveVideo({ view, onSaved }: { view: View; onSaved: () => void }) {
+export function SaveVideo({ view, formats, onSaved }: { view: View; formats: CameraFormat[]; onSaved: () => void }) {
   const client = useQueryClient();
   const parts = useView(view, (s) => s.parts);
   const join = useView(view, (s) => s.join);
   const quality = useView(view, (s) => s.saveQuality);
   const named = useView(view, (s) => s.named);
   const videos = view.videos();
+  // Each camera has its own size.
+  const size = [...new Set((videos.length ? videos.map((v) => v.cam) : view.visible()).map((c) => formats[c].size))].join(" and ");
   const save = useMutation({
     mutationFn: async () => {
       for (const video of videos) {
@@ -177,10 +179,10 @@ export function SaveVideo({ view, onSaved }: { view: View; onSaved: () => void }
       {parts.map((p, n) => <PartCard key={p.id} view={view} index={n} />)}
       <button type="button" className="add" onClick={() => view.addPart()}><Icon of={Plus} />Add a part at the red line</button>
       {parts.length > 1 && <Switch label="Join the parts into one video" on={join} onChange={(on) => view.set({ join: on })} />}
-      <Choices name="sq" label="Quality" value={quality}
+      <Choices explained name="sq" label="Quality" value={quality}
                onChange={(value) => { localStorage.setItem("camclips:save", value); view.set({ saveQuality: value as SaveQuality }); }}
                choices={(Object.keys(ABOUT) as SaveQuality[]).map((value) => ({
-                 value, name: SAVED_AS[value], about: ABOUT[value],
+                 value, name: SAVED_AS[value], about: `${value === "original" || value === "full" ? `${size}, ` : ""}${ABOUT[value]}`,
                  size: `about ${sizeText(videos.reduce((sum, v) => sum + videoMb(value, view.cameras[v.cam].id, v.length), 0))}`,
                }))} />
       <Switch label="Add date, time and camera name" on={named} onChange={(on) => view.set({ named: on })} />

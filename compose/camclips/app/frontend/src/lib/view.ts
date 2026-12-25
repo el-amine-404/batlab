@@ -79,6 +79,7 @@ class Pane {
     this.zoom = new Zoom(pane, this.lens, () => view.zoomed(this));
     this.photo = new PhotoScreen(this.photos, view.photos[index], (on) => view.set({ fetching: on }));
     this.stream = new Stream(this.video, view.cameras[index].id, {
+      now: () => view.now(),
       ready: () => view.ready(this),
       waiting: (on) => view.waiting(this, on),
       ended: (ms) => view.ended(this, ms),
@@ -359,6 +360,10 @@ export class View {
   }
 
   ready(pane: Pane): void {
+    if (this.state.live && this.state.moving) {
+      pane.stream.go(); // it connected again
+      return;
+    }
     if (!this.state.loading) return;
     pane.ready = true;
     // With both cameras, they start together.
@@ -516,7 +521,8 @@ export class View {
         const shown = this.focused?.stream.shown();
         if (shown) {
           this.set({ t: shown });
-          if (this.state.two && now - checked > 1000) {
+          // Live, each keeps up with its own camera.
+          if (this.state.two && !live && now - checked > 1000) {
             checked = now;
             this.eachPane((pane) => pane !== this.focused && pane.stream.follow(shown));
           }

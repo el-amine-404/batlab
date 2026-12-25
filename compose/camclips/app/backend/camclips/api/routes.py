@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .. import __version__
@@ -102,8 +102,11 @@ class PartOut(BaseModel):
     length: int = Field(description="Photos in it, one a second.")
 
 
+VIEWER = r"^[A-Za-z0-9-]{8,64}$"
+
+
 class PlayIn(BaseModel):
-    viewer: str = Field(pattern=r"^[A-Za-z0-9-]{8,64}$", description="The page's own id: one playback each.")
+    viewer: str = Field(pattern=VIEWER, description="The page's own id: one playback each.")
     camera: str = Field(max_length=40)
     at: str | None = Field(None, max_length=25, description="2026-12-18T14:30:00; without it, live.")
     quality: Literal["sd", "hd", "full"] = "sd"
@@ -401,6 +404,15 @@ async def play(body: PlayIn, ctx: Ctx, _who: Maker):
     session = await ctx.player.play(body.viewer, camera, moment, body.quality)
     return {"id": session.id, "url": f"/api/v1/play/{session.id}/index.m3u8",
             "start": ctx.clock.wall(session.start), "until": ctx.clock.wall(session.until) if session.until else None}
+
+
+@router.get("/cameras/{camera_id}/live.mp4", tags=["Watching"], summary="The camera now", response_class=StreamingResponse)
+async def live(camera_id: str, ctx: Ctx, _who: Maker, viewer: Annotated[str, Query(pattern=VIEWER)],
+               quality: Literal["sd", "hd", "full"] = "sd"):
+    """One MP4 that goes on until the reader leaves, each picture as it comes. Asking again with the same
+    `viewer` ends the one before."""
+    pictures = await ctx.player.live(viewer, _camera(ctx, camera_id), quality)
+    return StreamingResponse(pictures, media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
 
 @router.delete("/play/{viewer}", tags=["Watching"], status_code=204, summary="Stop playing")

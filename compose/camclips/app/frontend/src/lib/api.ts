@@ -165,6 +165,7 @@ export const urls = {
     `/api/v1/cameras/${camera}/photo?at=${wall(at)}&quality=${quality}&named=${named}`,
   part: (camera: string, name: string) => `/api/v1/cameras/${camera}/parts/${name}.mp4`,
   strip: (camera: string, name: string) => `/api/v1/cameras/${camera}/parts/${name}.jpg`,
+  live: (camera: string, viewer: string, quality: Quality) => `/api/v1/cameras/${camera}/live.mp4?viewer=${viewer}&quality=${quality}`,
   video: (clip: string, converted: boolean) => `/api/v1/clips/${clip}/video${converted ? "?converted=1" : ""}`,
   download: (clip: string) => `/api/v1/clips/${clip}/video?download=1`,
   picture: (clip: string) => `/api/v1/clips/${clip}/picture.jpg`,

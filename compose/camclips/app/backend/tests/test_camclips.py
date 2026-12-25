@@ -536,6 +536,26 @@ class ApiTest(unittest.TestCase):
             self.assertLess(abs((datetime.now(timezone.utc) - shown).total_seconds()), 60)
         self.client.delete("/api/v1/play/viewer-one", headers=self.page)
 
+    def test_live_without_end(self):
+        """One MP4, picture by picture; only the main streams make the photos wait."""
+        self.sign_in()
+        player = self.services.player
+        for quality in ("sd", "full"):
+            url = f"/api/v1/cameras/street/live.mp4?viewer=viewer-one&quality={quality}"
+            with self.client.stream("GET", url) as got:
+                self.assertEqual(got.status_code, 200)
+                self.assertEqual(got.headers["content-type"], "video/mp4")
+                data = b"".join(got.iter_bytes())
+            self.assertIn(b"avcC", data[:4000])
+            self.assertGreater(data.count(b"moof"), 5)
+            self.assertEqual(player.lives, {})
+        self.assertEqual(self.client.get("/api/v1/cameras/street/live.mp4?viewer=x").status_code, 422)
+        module = __import__("camclips.player", fromlist=["Live"])
+        for heavy in (False, True):
+            player.lives = {"v": module.Live("v", heavy, None)}
+            self.assertEqual(player.watched(), heavy)
+        player.lives = {}
+
     def test_watching_what_is_being_recorded(self):
         self.services.dvr.block_start = datetime.now(timezone.utc) - H
         asyncio.run(self.services.dvr.ensure_offsets())
@@ -633,7 +653,7 @@ class CrowdedTest(unittest.TestCase):
 
         class Busy(module.Player):
             def __init__(self, refusals):
-                self.sessions, self.refusals = {}, refusals
+                self.sessions, self.lives, self.refusals = {}, {}, refusals
 
             async def _play(self, *_):
                 asked.append(1)

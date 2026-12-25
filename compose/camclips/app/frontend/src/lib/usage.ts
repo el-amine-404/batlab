@@ -1,6 +1,12 @@
 /** How much data the page uses, from the browser's own account of what it fetched. */
 import { useEffect, useState } from "react";
 
+/** Bytes of live pictures since last looked at. The browser counts a request only when it ends, and live doesn't. */
+let live = 0;
+export function countLive(bytes: number): void {
+  live += bytes;
+}
+
 export function useUsage(): { rate: number; used: number } {
   const [usage, setUsage] = useState({ rate: 0, used: 0 });
   useEffect(() => {
@@ -9,11 +15,13 @@ export function useUsage(): { rate: number; used: number } {
     const last: number[] = [];
     let now = 0;
     const observer = new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) now += (entry as PerformanceResourceTiming).transferSize || 0;
+      for (const entry of list.getEntries()) if (!entry.name.includes("/live.mp4")) now += (entry as PerformanceResourceTiming).transferSize || 0;
       performance.clearResourceTimings();
     });
     observer.observe({ type: "resource", buffered: true });
     const timer = window.setInterval(() => {
+      now += live;
+      live = 0;
       used += now;
       last.push(now);
       now = 0;

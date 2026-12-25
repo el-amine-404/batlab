@@ -165,7 +165,7 @@ function Model({ camera, model }: { camera: string; model: string }) {
 }
 
 const WAITING = {
-  watching: "Paused while you watch or a video is made",
+  watching: "Paused while a recording plays, HD live is on, or a video is made. It goes on by itself.",
   hot: "Paused: the server is hot",
   done: "Up to date",
 } as const;

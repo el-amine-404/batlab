@@ -19,6 +19,7 @@ What the DVR does, measured on it (DS-7204HTHI-K1, V4.25.001):
 
 import asyncio
 import logging
+import re
 import time
 import urllib.parse
 import uuid
@@ -38,6 +39,8 @@ log = logging.getLogger("camclips.dvr")
 
 PAGE = 50
 EARLIEST_TTL = 600
+
+CROWDED = re.compile(r"\b453|\b5XX")
 
 
 class DvrError(Exception):
@@ -110,8 +113,8 @@ class Dvr:
         await self._client.aclose()
 
     def crowded(self, said: str) -> bool:
-        """Whether ffmpeg's error is the DVR sending all it can already (RTSP's 453)."""
-        if "453" not in said:
+        """Whether ffmpeg's error is the DVR sending all it can already: RTSP's 453, or 5xx for a live stream."""
+        if not CROWDED.search(said):
             return False
         self.refused = time.monotonic()
         return True

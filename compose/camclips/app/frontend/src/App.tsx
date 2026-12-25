@@ -185,7 +185,7 @@ function Page({ view, overview, timeline, device, busy }: {
         <TimelineHead view={view} />
         <Timeline view={view} />
       </div>
-      {saving && <aside><SaveVideo view={view} onSaved={() => setOpen("recordings")} /></aside>}
+      {saving && <aside><SaveVideo view={view} formats={formats} onSaved={() => setOpen("recordings")} /></aside>}
       {open === "calendar" && <Calendar view={view} onClose={() => setOpen(null)} />}
       {open === "photo" && <SavePhoto view={view} formats={formats} onClose={() => setOpen(null)} />}
       {open === "recordings" && <Recordings keepDays={overview.keep_days} onClose={() => setOpen(null)} />}
