@@ -60,6 +60,8 @@ JOINED = 3
 LATE = 1
 REST = 5
 TRIES = 3
+# What failed that often is tried again after this long (seconds): nothing is left out for good.
+AGAIN = 6 * 3600
 # While somebody watches, a block half done waits this long before it is given up (seconds).
 PATIENCE = 900
 # After the page asks the DVR for a picture, the DVR is left to it this long (seconds).
@@ -258,6 +260,7 @@ class Pictures:
         # Why nothing is being made: "watching", "hot", "done", None.
         self.waiting: str | None = None
         self._failed: dict[str, int] = {}
+        self._forgotten = time.monotonic()
         self._tasks: list[asyncio.Task] = []
 
     def _busy(self) -> bool:
@@ -368,6 +371,9 @@ class Pictures:
                     self.waiting = "hot"
                     await asyncio.sleep(10)
                     continue
+                if time.monotonic() - self._forgotten > AGAIN:
+                    self._failed.clear()
+                    self._forgotten = time.monotonic()
                 found = await self._next()
                 if not found:
                     self.waiting = "done"

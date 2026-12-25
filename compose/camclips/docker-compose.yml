@@ -84,7 +84,8 @@ services:
     # Both cameras at full size take 640 MB, most of it the iGPU's pictures
     # (measured 2026-12-25); photos and a video being made come on top.
     mem_limit: 2g
-    pids_limit: 128
+    # Threads count: each ffmpeg starts 20 to 40. With 128, the photos failed.
+    pids_limit: 512
     logging:
       driver: "json-file"
       options:
