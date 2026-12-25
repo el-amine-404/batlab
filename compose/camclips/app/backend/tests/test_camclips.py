@@ -652,3 +652,23 @@ class CrowdedTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WaitTest(unittest.TestCase):
+    def test_waits_when_hot_or_watched(self):
+        from types import SimpleNamespace
+
+        from camclips import pictures as module
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        watched = [False]
+        photos = module.Pictures(SimpleNamespace(pictures_dir=Path(folder.name), hot=80), None, None, None, None,
+                                 lambda: watched[0])
+        photos.asked = -1e9
+        for degrees, expected in ((80, None), (81, "hot"), (None, None)):
+            photos._felt = (-1e9, False)
+            with mock.patch.object(module, "heat", return_value=degrees):
+                self.assertEqual(photos._wait_for(), expected)
+        watched[0] = True
+        self.assertEqual(photos._wait_for(), "watching")

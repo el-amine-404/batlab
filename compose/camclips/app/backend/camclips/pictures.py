@@ -261,10 +261,21 @@ class Pictures:
         self.waiting: str | None = None
         self._failed: dict[str, int] = {}
         self._forgotten = time.monotonic()
+        # When the heat was last read, and whether it was too much.
+        self._felt = (0.0, False)
         self._tasks: list[asyncio.Task] = []
 
     def _busy(self) -> bool:
         return self._watching() or time.monotonic() - self.asked < ASKED
+
+    def _wait_for(self) -> str | None:
+        """Why the past's photos wait now. The heat is read once a second at most: this is asked for every
+        piece of a download."""
+        if self._busy():
+            return "watching"
+        if time.monotonic() - self._felt[0] > 1:
+            self._felt = time.monotonic(), (heat() or 0) > self.config.hot
+        return "hot" if self._felt[1] else None
 
     def start(self) -> None:
         self._tasks = [asyncio.create_task(self._live(c), name=f"camclips-live-{c.id}") for c in self.config.cameras]
@@ -363,12 +374,8 @@ class Pictures:
         while True:
             rest: float = REST
             try:
-                if self._busy():
-                    self.waiting = "watching"
-                    await asyncio.sleep(10)
-                    continue
-                if (heat() or 0) > self.config.hot:
-                    self.waiting = "hot"
+                self.waiting = self._wait_for()
+                if self.waiting:
                     await asyncio.sleep(10)
                     continue
                 if time.monotonic() - self._forgotten > AGAIN:
@@ -418,14 +425,16 @@ class Pictures:
                 stdout=asyncio.subprocess.DEVNULL, stderr=said)
         try:
             async for chunk in self.dvr.stream(block):
-                if self._busy():
+                if why := self._wait_for():
                     # Not read, the DVR stops sending; it goes on from there.
-                    held, self.waiting = time.monotonic(), "watching"
-                    while self._busy():
+                    held = time.monotonic()
+                    while why:
+                        self.waiting = why
                         # Too long, or the DVR refused somebody: this connection counts too.
                         if time.monotonic() - held > PATIENCE or self.dvr.refused > held:
                             return None
                         await asyncio.sleep(1)
+                        why = self._wait_for()
                     paused, self.waiting = True, None
                 try:
                     proc.stdin.write(chunk)
