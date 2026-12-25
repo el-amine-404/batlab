@@ -1,3 +1,4 @@
+import asyncio
 import re
 from typing import Literal
 from urllib.parse import quote
@@ -284,9 +285,25 @@ async def preview_file(youtube_id: str):
 @router.post("/previews/{youtube_id}/prepare", status_code=204, summary="Cut a preview's clip, answering once "
              "it's ready: 404 when the video has none, 429 when previews are resting",
              responses={404: {"model": schemas.Problem}, 429: {"model": schemas.Problem}})
-async def prepare_preview(youtube_id: str):
-    await _clip(youtube_id)
-    return Response(status_code=204)
+async def prepare_preview(youtube_id: str, request: Request):
+    clip, left = asyncio.ensure_future(_clip(youtube_id)), asyncio.ensure_future(_left(request))
+    try:
+        await asyncio.wait((clip, left), return_when=asyncio.FIRST_COMPLETED)
+        if clip.done():
+            clip.result()
+            return Response(status_code=204)
+        # The pointer left the card: its clip isn't waited for any more. Nobody reads this answer.
+        return Response(status_code=499)
+    finally:
+        for task in (clip, left):
+            task.cancel()
+        await asyncio.gather(clip, left, return_exceptions=True)
+
+
+async def _left(request: Request) -> None:
+    """Answers once the page has hung up."""
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
 
 
 @router.get("/files/{token}", summary="Download a file of a library, by the url /videos/{id}/files gave",

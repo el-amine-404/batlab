@@ -21,13 +21,14 @@ let restingUntil = 0;
 
 /**
  * Has the server cut a video's clip, answering once it's ready: "ready",
- * "none" (the video has no preview) or "resting" (not now).
+ * "none" (the video has no preview) or "resting" (not now). Hanging up (signal)
+ * tells the server the pointer left: it drops the clip.
  */
-async function clipFor(youtubeId: string): Promise<"ready" | "none" | "resting"> {
+async function clipFor(youtubeId: string, signal: AbortSignal): Promise<"ready" | "none" | "resting"> {
   if (ready.has(youtubeId)) return "ready";
   if (Date.now() < restingUntil) return "resting";
   try {
-    const answer = await fetch(`/api/v1/previews/${youtubeId}/prepare`, { method: "POST", headers: PAGE_HEADERS });
+    const answer = await fetch(`/api/v1/previews/${youtubeId}/prepare`, { method: "POST", headers: PAGE_HEADERS, signal });
     if (answer.ok) {
       ready.add(youtubeId);
       return "ready";
@@ -35,7 +36,7 @@ async function clipFor(youtubeId: string): Promise<"ready" | "none" | "resting">
     if (answer.status === 404) return "none";
     if (answer.status === 429) restingUntil = Date.now() + 60_000;
   } catch {
-    // offline, or the server restarting: nothing to play now
+    // the pointer left, offline, or the server restarting: nothing to play now
   }
   return "resting";
 }
@@ -131,12 +132,14 @@ export function useHoverPreview(video: Video) {
   // Which start the clip's answer belongs to: one that comes after the pointer left is dropped.
   const attempt = useRef(0);
   const timer = useRef<number | undefined>(undefined);
+  const asking = useRef<AbortController | null>(null);
   const held = useRef(false);
   const playable = video.youtube_id ? !unplayable.has(video.youtube_id) : !!video.preview_url;
 
   const stop = () => {
     window.clearTimeout(timer.current);
     attempt.current += 1;
+    asking.current?.abort();
     setPlaying(false);
     setClip(false);
     setShown(false);
@@ -156,7 +159,8 @@ export function useHoverPreview(video: Video) {
         return;
       }
       const mine = ++attempt.current;
-      void clipFor(id).then((answer) => {
+      asking.current = new AbortController();
+      void clipFor(id, asking.current.signal).then((answer) => {
         if (attempt.current !== mine) return;
         if (answer === "ready") return setClip(true);
         if (answer === "none") unplayable.add(id);
@@ -164,7 +168,12 @@ export function useHoverPreview(video: Video) {
       });
     }, delay);
   };
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  // The card gone (another page opened): nothing more is asked for it.
+  useEffect(() => () => {
+    window.clearTimeout(timer.current);
+    attempt.current += 1;
+    asking.current?.abort();
+  }, []);
 
   const toggleSound = (event: React.MouseEvent | React.PointerEvent) => {
     event.preventDefault();

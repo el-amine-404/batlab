@@ -131,19 +131,34 @@ def _quiet(stderr: bytes) -> str:
     return " / ".join(line.strip() for line in text.splitlines() if line.strip())[-300:]
 
 
-def _whole(clip: Path, seconds: float) -> bool:
+async def _run(*command: str, timeout: float) -> tuple[int, bytes, bytes]:
+    """command's exit code, output and complaint; killed when it takes too
+    long, or when whoever waits for it leaves (is cancelled)."""
+    process = await asyncio.create_subprocess_exec(*command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                                   stderr=subprocess.PIPE)
+    try:
+        async with asyncio.timeout(timeout):
+            said, complaint = await process.communicate()
+        return process.returncode, said, complaint
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+
+
+async def _whole(clip: Path, seconds: float) -> bool:
     """Whether the clip has its picture and its sound, both about seconds long:
     ffmpeg calls a stream that stopped half way done, and exits happy."""
-    asked = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json",
-                            str(clip)], capture_output=True, timeout=20, check=False)
+    _, said, _ = await _run("ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json",
+                            str(clip), timeout=20)
     try:
-        lasts = {s["codec_type"]: float(s["duration"]) for s in json.loads(asked.stdout)["streams"]}
+        lasts = {s["codec_type"]: float(s["duration"]) for s in json.loads(said)["streams"]}
     except (ValueError, KeyError):
         return False
     return min(lasts.get("video", 0), lasts.get("audio", 0)) >= seconds - SHORT
 
 
-def cut(found: dict, out: Path, timeout: int = 60) -> None:
+async def cut(found: dict, out: Path, timeout: int = 60) -> None:
     """Makes out, the clip of what reader.py found; raises when YouTube or ffmpeg won't."""
     streams, duration = found["streams"], found.get("duration")
     if not streams:
@@ -161,13 +176,14 @@ def cut(found: dict, out: Path, timeout: int = 60) -> None:
     command += ["-map", "0:v:0", "-map", f"{len(streams) - 1}:a:0", "-c", "copy",
                 # The index first: the page plays it before it has it all.
                 "-movflags", "+faststart", "-f", "mp4"]
-    partial = out.with_suffix(".part")
+    # A name of its own: a cut stopped and one begun again never share it.
+    partial = out.with_name(f"{out.stem}.{names[0]}.part")
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
-        done = subprocess.run([*command, str(partial)], capture_output=True, timeout=timeout, check=False)
-        if done.returncode or not partial.exists():
-            raise RuntimeError(f"ffmpeg couldn't cut it: {_quiet(done.stderr) or 'no clip'}")
-        if not _whole(partial, min(LENGTH, duration - start) if duration else LENGTH):
+        code, _, complaint = await _run(*command, str(partial), timeout=timeout)
+        if code or not partial.exists():
+            raise RuntimeError(f"ffmpeg couldn't cut it: {_quiet(complaint) or 'no clip'}")
+        if not await _whole(partial, min(LENGTH, duration - start) if duration else LENGTH):
             raise RuntimeError("the clip came out short: a stream stopped half way")
         os.replace(partial, out)
     finally:
@@ -225,7 +241,9 @@ class NewestFirst:
 class Clips:
     """The clips kept on disk (state/previews), made on demand: one cut per
     video at a time, a few at once, a failure not tried again for a while,
-    and the folder kept under KEEP_BYTES (about 1 MB a clip).
+    and the folder kept under KEEP_BYTES (about 1 MB a clip). A clip nobody
+    waits for any more (the pointer left its card) isn't made, nor counted
+    when YouTube hadn't been asked.
 
     Gentle with YouTube, whose bot check would also stop songdrop and videodrop
     (same address): at most BUDGET new clips per WINDOW, and none while the
@@ -241,9 +259,13 @@ class Clips:
         self.folder = folder
         self._reader = reader
         self._cutting: dict[str, "asyncio.Task[Path]"] = {}
+        self._waiting: dict[asyncio.Task, int] = {}
         self._failed: dict[str, float] = {}
         self._started: list[float] = []
         self._gate = NewestFirst(self.AT_ONCE)
+        # Left by a stop half way through a cut.
+        for partial in folder.glob("*.part"):
+            partial.unlink(missing_ok=True)
 
     def path(self, youtube_id: str) -> Path:
         return self.folder / f"{youtube_id}.mp4"
@@ -268,20 +290,34 @@ class Clips:
             raise LookupError(f"no preview for {youtube_id} for now")
         task = self._cutting.get(youtube_id)
         if task is None:
-            self._admit()
             task = asyncio.create_task(self._cut(youtube_id, out))
             self._cutting[youtube_id] = task
-            task.add_done_callback(lambda _: self._cutting.pop(youtube_id, None))
-        # Shielded: a page that stops waiting doesn't stop the cut, the next hover gets it.
-        return await asyncio.shield(task)
+            task.add_done_callback(lambda done: self._forget(youtube_id, done))
+        self._waiting[task] = self._waiting.get(task, 0) + 1
+        try:
+            # Shielded: others may wait for the same clip.
+            return await asyncio.shield(task)
+        finally:
+            self._waiting[task] -= 1
+            if not self._waiting[task]:
+                del self._waiting[task]
+                if not task.done():
+                    self._forget(youtube_id, task)
+                    task.cancel()
+
+    def _forget(self, youtube_id: str, task: asyncio.Task) -> None:
+        if self._cutting.get(youtube_id) is task:
+            del self._cutting[youtube_id]
+        if task.done() and not task.cancelled():
+            task.exception()
 
     async def _cut(self, youtube_id: str, out: Path) -> Path:
         async with self._gate:
             # YouTube refuses a stream now and then: the second time, asked the other way.
             for way in (LIGHT, FULL):
                 try:
-                    found = await self._reader.read(youtube_id, way)
-                    await asyncio.to_thread(cut, found, out)
+                    found = await self._reader.read(youtube_id, way, self._admit if way == LIGHT else None)
+                    await cut(found, out)
                     break
                 except Busy:
                     raise

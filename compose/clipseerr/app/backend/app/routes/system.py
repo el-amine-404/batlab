@@ -21,8 +21,7 @@ def _settings_out() -> dict:
             "storefronts": [{"value": k, "label": v} for k, v in sorted(STOREFRONTS.items(), key=lambda i: i[1])]}
 
 
-# HEAD too: Homepage asks that way.
-@public.head("/health", include_in_schema=False)
+@public.head("/health", include_in_schema=False)  # Homepage asks this way.
 @public.get("/health", summary="Whether clipseerr runs", response_model=schemas.Health)
 def health():
     return {"ok": True, "version": VERSION}

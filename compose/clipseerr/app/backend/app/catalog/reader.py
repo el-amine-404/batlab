@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import OrderedDict
+from collections.abc import Callable
 from contextlib import suppress
 
 log = logging.getLogger("clipseerr.reader")
@@ -48,7 +49,7 @@ class Reader:
     TIMEOUT = {LIGHT: 30, FULL: 60}
     # The helper is replaced after this many readings, and ended after this long without one.
     READS = 50
-    IDLE = 10 * 60
+    IDLE = 5 * 60
     # No reading at all for this long once YouTube asks to sign in: its bot
     # check would also stop songdrop and videodrop (same address).
     PAUSE = 60 * 60
@@ -85,28 +86,46 @@ class Reader:
         with suppress(LookupError, Busy):
             await self.read(self.READY)
 
-    async def read(self, youtube_id: str, way: str = LIGHT) -> dict:
+    async def read(self, youtube_id: str, way: str = LIGHT, admit: Callable[[], None] | None = None) -> dict:
         """{"duration", "streams": [{"url", "headers"}], "board"}; raises
-        LookupError when YouTube won't, Busy when it is left alone."""
-        async with self._one:
-            kept = self._kept.get(youtube_id)
-            if way == LIGHT and kept and time.monotonic() - kept[0] < self.KEEP:
-                return kept[1]
-            left = self._paused_until - time.monotonic()
-            if left > 0:
-                raise Busy(int(left) + 1)
-            answer = await self._ask({"id": youtube_id, "way": way}, self.TIMEOUT[way])
-            if error := answer.get("error"):
-                if BOT_CHECK.search(error):
-                    self._paused_until = time.monotonic() + self.PAUSE
-                    log.warning("YouTube asks to prove clipseerr isn't a bot: left alone for %d min", self.PAUSE // 60)
-                    raise Busy(self.PAUSE)
-                raise LookupError(error)
-            self._kept[youtube_id] = (time.monotonic(), answer)
-            self._kept.move_to_end(youtube_id)
-            while len(self._kept) > self.KEPT:
-                self._kept.popitem(last=False)
-            return answer
+        LookupError when YouTube won't, Busy when it is left alone.
+
+        Whoever asked may leave (be cancelled): a reading not begun is dropped,
+        one under way ends by itself, within 2 s or so, and is kept. Stopping
+        it would cost the helper and its good visitor. admit is called just
+        before YouTube is asked, and may refuse (raise)."""
+        await self._one.acquire()
+        reading = asyncio.create_task(self._read(youtube_id, way, admit))
+        reading.add_done_callback(self._read_done)
+        return await asyncio.shield(reading)
+
+    def _read_done(self, reading: asyncio.Task) -> None:
+        self._one.release()
+        if not reading.cancelled():
+            # Nobody may be waiting any more: don't let the task log "never retrieved".
+            reading.exception()
+
+    async def _read(self, youtube_id: str, way: str, admit: Callable[[], None] | None) -> dict:
+        kept = self._kept.get(youtube_id)
+        if way == LIGHT and kept and time.monotonic() - kept[0] < self.KEEP:
+            return kept[1]
+        left = self._paused_until - time.monotonic()
+        if left > 0:
+            raise Busy(int(left) + 1)
+        if admit:
+            admit()
+        answer = await self._ask({"id": youtube_id, "way": way}, self.TIMEOUT[way])
+        if error := answer.get("error"):
+            if BOT_CHECK.search(error):
+                self._paused_until = time.monotonic() + self.PAUSE
+                log.warning("YouTube asks to prove clipseerr isn't a bot: left alone for %d min", self.PAUSE // 60)
+                raise Busy(self.PAUSE)
+            raise LookupError(error)
+        self._kept[youtube_id] = (time.monotonic(), answer)
+        self._kept.move_to_end(youtube_id)
+        while len(self._kept) > self.KEPT:
+            self._kept.popitem(last=False)
+        return answer
 
     async def _ask(self, question: dict, timeout: float) -> dict:
         if self._idle:

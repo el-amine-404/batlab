@@ -544,7 +544,8 @@ Jellyfin play. Its API reference is at `/api/docs` on the service.
   once and kept (500 MB at most); a video's page shows frames along it. yt-dlp
   finds both in one helper process (`catalog/reader.py`), one video at a time,
   so its memory comes back and two Denos never run together; it starts when
-  someone browses and ends after 10 min without a new video. It asks with a
+  someone browses and ends after 5 min without a new video; a card the pointer
+  left is dropped and costs nothing of the budget. It asks with a
   YouTube client that needs no JavaScript (about 2 s), keeps a session whose
   streams YouTube serves whole (about half are refused past 2 MB), and falls
   back to yt-dlp's default clients with Deno (about 8 s, 300 MB). A clip

@@ -189,7 +189,7 @@ class Previews(unittest.TestCase):
 
         reader = _Reader()
         clips = preview.Clips(Path(tempfile.mkdtemp()), reader)
-        with _cutting(lambda found, out: 1 / 0):
+        with _cutting(_broken):
             for _ in range(2):
                 with self.assertRaises(LookupError):
                     asyncio.run(clips.get("aaaaaaaaaaa"))
@@ -218,6 +218,56 @@ class Previews(unittest.TestCase):
 
         self.assertEqual(asyncio.run(run()), ["c", "b", "a", "e"])
 
+    def test_a_card_left_costs_nothing(self):
+        from app.catalog import preview
+
+        reader = _Reader()
+        stopped = []
+
+        async def slow(found, out):
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                stopped.append(out.stem)
+                raise
+
+        async def run():
+            clips = preview.Clips(Path(tempfile.mkdtemp()), reader)
+            clips.AT_ONCE, clips.BUDGET = 2, 4
+            with _cutting(slow):
+                # Forty cards passed over: two begin, the others wait, then all are left.
+                cards = [asyncio.create_task(clips.get(f"{n:011d}")) for n in range(40)]
+                two = [asyncio.create_task(clips.get("0" * 11)) for _ in range(2)]
+                await asyncio.sleep(0.05)
+                for card in cards:
+                    card.cancel()
+                await asyncio.gather(*cards, return_exceptions=True)
+                await asyncio.sleep(0.05)
+                # The first is still wanted by two others: not stopped.
+                self.assertEqual((len(clips._cutting), len(clips._started)), (1, 2))
+                for task in two:
+                    task.cancel()
+                await asyncio.gather(*two, return_exceptions=True)
+                await asyncio.sleep(0.05)
+            self.assertEqual((clips._cutting, clips._waiting, clips._gate._free), ({}, {}, 2))
+            self.assertEqual(len(reader.asked), 2)
+            self.assertEqual(len(stopped), 2)
+            with _cutting(_made):
+                self.assertTrue((await clips.get("a" * 11)).exists())
+
+        asyncio.run(run())
+
+    def test_a_command_left_is_killed(self):
+        from app.catalog import preview
+
+        async def run():
+            started = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                await preview._run("sleep", "30", timeout=0.1)
+            self.assertLess(time.monotonic() - started, 5)
+
+        asyncio.run(run())
+
     def test_a_clip_that_stopped_half_way_is_refused(self):
         import subprocess
 
@@ -231,11 +281,11 @@ class Previews(unittest.TestCase):
                             "-f", "lavfi", "-t", str(sound), "-i", "anullsrc", "-c:v", "mpeg4", out], check=True)
             return out
 
-        self.assertTrue(preview._whole(clip("whole.mp4", 15, 15), 15))
-        self.assertFalse(preview._whole(clip("sound.mp4", 15, 2), 15))
-        self.assertFalse(preview._whole(clip("picture.mp4", 2, 15), 15))
+        self.assertTrue(asyncio.run(preview._whole(clip("whole.mp4", 15, 15), 15)))
+        self.assertFalse(asyncio.run(preview._whole(clip("sound.mp4", 15, 2), 15)))
+        self.assertFalse(asyncio.run(preview._whole(clip("picture.mp4", 2, 15), 15)))
         (folder / "no.mp4").write_bytes(b"x")
-        self.assertFalse(preview._whole(folder / "no.mp4", 15))
+        self.assertFalse(asyncio.run(preview._whole(folder / "no.mp4", 15)))
 
 
 class _Reader:
@@ -244,9 +294,19 @@ class _Reader:
     def __init__(self):
         self.asked = []
 
-    async def read(self, youtube_id, way="light"):
+    async def read(self, youtube_id, way="light", admit=None):
+        if admit:
+            admit()
         self.asked.append((youtube_id, way))
         return {"duration": 200, "streams": [], "board": None}
+
+
+async def _broken(found, out):
+    raise RuntimeError("no clip")
+
+
+async def _made(found, out):
+    out.write_bytes(b"clip")
 
 
 def _cutting(cut):
@@ -317,6 +377,24 @@ for line in sys.stdin:
             helper = r._helper
             await asyncio.wait_for(helper.wait(), 5)
             self.assertIsNone(r._helper)
+
+        self.reading(scenario)
+
+    def test_whoever_leaves_does_not_stop_the_helper(self):
+        async def scenario(r, _):
+            pid = (await r.read("first"))["pid"]
+            counted = []
+            left, waiting = (asyncio.create_task(r.read(v, admit=lambda v=v: counted.append(v)))
+                             for v in ("left", "never begun"))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            left.cancel()
+            waiting.cancel()
+            await asyncio.gather(left, waiting, return_exceptions=True)
+            self.assertEqual(counted, ["left"])
+            self.assertEqual((await r.read("next"))["pid"], pid)
+            self.assertIn("left", r._kept)
+            self.assertNotIn("never begun", r._kept)
 
         self.reading(scenario)
 
@@ -456,7 +534,7 @@ class PreviewBudget(unittest.TestCase):
 
         clips = preview.Clips(Path(tempfile.mkdtemp()), _Reader())
         clips.BUDGET = 2
-        with _cutting(lambda found, out: out.write_bytes(b"clip")):
+        with _cutting(_made):
             for vid in ("aaaaaaaaaaa", "bbbbbbbbbbb"):
                 asyncio.run(clips.get(vid))
             with self.assertRaises(preview.Busy):
