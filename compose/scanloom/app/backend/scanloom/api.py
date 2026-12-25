@@ -363,6 +363,7 @@ def create_app(config: Config | None = None, db: Database | None = None) -> Fast
 
     # ---- system ----------------------------------------------------------------------------
 
+    @legacy.head("/health")  # Homepage asks this way.
     @legacy.get("/health")
     @public.get("/health", tags=["System"])
     def health():

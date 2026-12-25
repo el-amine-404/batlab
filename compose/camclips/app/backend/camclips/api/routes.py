@@ -233,6 +233,7 @@ _frame_gate = asyncio.Semaphore(2)
 
 # ---- routes -------------------------------------------------------------------------------------
 
+@public.head("/health", include_in_schema=False)  # Homepage asks this way.
 @public.get("/health", summary="Whether camclips is up")
 def health() -> dict:
     return {"status": "ok", "version": __version__}

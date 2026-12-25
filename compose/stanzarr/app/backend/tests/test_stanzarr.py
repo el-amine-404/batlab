@@ -428,6 +428,7 @@ class Api(unittest.TestCase):
 
     def test_health_status_and_the_counts_at_zero(self):
         self.assertEqual(self.client.get("/api/v1/health").json()["ok"], True)
+        self.assertEqual(self.client.head("/api/v1/health").status_code, 200)
         found = self.client.get("/api/v1/system/status").json()
         self.assertEqual(found["songs"], 0)
         self.assertEqual(set(found["by_status"]), set(library.STATUSES))

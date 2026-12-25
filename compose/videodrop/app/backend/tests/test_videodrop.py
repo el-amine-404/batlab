@@ -372,6 +372,7 @@ class AuthTests(unittest.TestCase):
     def test_nobody_is_let_in_before_setup_and_the_code_makes_the_admin(self):
         anonymous = TestClient(self.app)
         self.assertEqual(anonymous.get("/api/v1/health").status_code, 200)
+        self.assertEqual(anonymous.head("/api/v1/health").status_code, 200)
         state = anonymous.get("/api/v1/auth/state").json()
         self.assertEqual((state["setup"], state["me"]), (True, None))
         for path in ("/api/v1/jobs", "/api/v1/settings", "/api/v1/status", "/api/v1/sites", "/api/v1/users"):

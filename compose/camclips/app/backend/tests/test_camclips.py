@@ -649,6 +649,7 @@ class ApiTest(unittest.TestCase):
 
     def test_needs_signing_in(self):
         self.assertEqual(self.client.get("/api/v1/health").status_code, 200)
+        self.assertEqual(self.client.head("/api/v1/health").status_code, 200)
         self.assertEqual(self.client.get("/api/v1/clips").status_code, 401)
 
     def test_keeper_sets_dvr_to_morocco(self):

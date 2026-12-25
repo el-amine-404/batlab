@@ -14,6 +14,7 @@ class LinkIn(BaseModel):
     url: str = Field(min_length=1, max_length=detect.MAX_URL_LENGTH, description="The link to download.")
 
 
+@public.head("/health", include_in_schema=False)  # Homepage asks this way.
 @public.get("/health", tags=["Service"], summary="Whether songdrop is up", response_model=schemas.Health)
 def health():
     return {"ok": True, "version": __version__}

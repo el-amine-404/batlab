@@ -54,6 +54,7 @@ class Api(unittest.TestCase):
 
     def test_nobody_unknown_is_let_in(self):
         anonymous = TestClient(app)
+        self.assertEqual(anonymous.head("/api/v1/health").status_code, 200)
         health = anonymous.get("/api/v1/health").json()
         self.assertTrue(health["ok"])
         self.assertRegex(health["version"], r"^\d+\.\d+\.\d+$")

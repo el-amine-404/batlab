@@ -346,6 +346,7 @@ class Access(Harness):
     def test_nobody_unknown_reads_or_changes(self):
         anonymous = TestClient(self.app)
         self.assertEqual(anonymous.get("/api/v1/health").status_code, 200)
+        self.assertEqual(anonymous.head("/api/v1/health").status_code, 200)
         self.assertEqual(anonymous.get("/api/v1/auth/state").json()["setup"], True)
         for path in ("/api/v1/feeds", "/api/v1/posts", "/api/v1/status", "/api/v1/settings",
                      "/api/v1/feeds/sexymusicvideos/feed.json", "/api/v1/feeds/sexymusicvideos/feed.atom",

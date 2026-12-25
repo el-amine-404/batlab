@@ -14,6 +14,7 @@ router = APIRouter()
 log = logging.getLogger("stanzarr")
 
 
+@public.head("/health", include_in_schema=False)  # Homepage asks this way.
 @public.get("/health", tags=["System"], summary="Whether Stanzarr can do its job", response_model=schemas.Health)
 def health(ctx: Ctx):
     """200 when it answers and its database is readable."""

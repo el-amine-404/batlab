@@ -367,6 +367,7 @@ class Flow(unittest.TestCase):
 
     def test_the_old_addresses(self):
         self.assertEqual(self.client.get("/api/v1/health").status_code, 200)
+        self.assertEqual(self.client.head("/api/v1/health").status_code, 200)
         self.assertEqual(self.client.get("/api/v1/system/status").status_code, 200)
         gone = self.client.get("/api/v1/projects")
         self.assertEqual(gone.status_code, 404)
