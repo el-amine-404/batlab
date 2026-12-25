@@ -2,7 +2,7 @@ import re
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -12,10 +12,16 @@ from ..catalog.models import (AlbumPage, ArtistPage, ArtistSummary, CategoryGrou
                               VideoDetail, Versions)
 from ..cache import tracking
 from ..catalog.preview import Busy
-from ..context import catalog, clips, frames, http, known, library, requests, settings
+from ..context import catalog, clips, frames, http, known, library, reader, requests, settings
 from ..problems import Problem
 
-router = APIRouter(tags=["Catalog"])
+
+async def _browsing() -> None:
+    """Someone browses: previews may be asked for soon."""
+    reader.wake()
+
+
+router = APIRouter(tags=["Catalog"], dependencies=[Depends(_browsing)])
 _YOUTUBE_ID = re.compile(r"[\w-]{11}")
 _404 = {404: {"model": schemas.Problem}, 502: {"model": schemas.Problem}}
 

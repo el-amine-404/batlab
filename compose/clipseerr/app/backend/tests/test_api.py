@@ -48,6 +48,7 @@ class Api(unittest.TestCase):
         anonymous = TestClient(app)
         health = anonymous.get("/api/v1/health").json()
         self.assertTrue(health["ok"])
+        self.assertEqual(anonymous.head("/api/v1/health").status_code, 200)
         self.assertRegex(health["version"], r"^\d+\.\d+\.\d+$")
         for path in ("/api/v1/requests", "/api/v1/home", "/api/v1/tags", "/api/v1/system/status", "/api/v1/settings",
                      "/api/v1/services", "/api/v1/users"):

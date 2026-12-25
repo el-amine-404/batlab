@@ -55,6 +55,9 @@ class Reader:
     # Answers kept a while: a card's preview, then its page's moments, ask YouTube once.
     KEEP = 20 * 60
     KEPT = 64
+    # The video wake() asks for, to find a visitor YouTube serves; and the least time between two tries.
+    READY = "dQw4w9WgXcQ"
+    WAKE_EVERY = 60
 
     def __init__(self, command: list[str] | None = None):
         self._command = command or [sys.executable, "-m", "app.catalog.reader"]
@@ -65,6 +68,22 @@ class Reader:
         self._idle: asyncio.TimerHandle | None = None
         self._paused_until = 0.0
         self._kept: OrderedDict[str, tuple[float, dict]] = OrderedDict()
+        self._waking: asyncio.Task | None = None
+        self._woken = -1e9
+
+    def wake(self) -> None:
+        """Someone browses: the helper started now, with a visitor YouTube
+        serves, so the first card rested on doesn't wait for it (about 3 s)."""
+        now = time.monotonic()
+        if self._helper or self._one.locked() or now < self._paused_until or now - self._woken < self.WAKE_EVERY:
+            return
+        self._woken = now
+        self._waking = asyncio.get_running_loop().create_task(self._ready())
+
+    async def _ready(self) -> None:
+        self._kept.pop(self.READY, None)
+        with suppress(LookupError, Busy):
+            await self.read(self.READY)
 
     async def read(self, youtube_id: str, way: str = LIGHT) -> dict:
         """{"duration", "streams": [{"url", "headers"}], "board"}; raises
@@ -127,6 +146,13 @@ class Reader:
             with suppress(ProcessLookupError):
                 os.killpg(helper.pid, signal.SIGKILL)
         return helper
+
+    async def stop(self) -> None:
+        if self._waking:
+            self._waking.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._waking
+        await self.close()
 
     async def close(self) -> None:
         if self._idle:

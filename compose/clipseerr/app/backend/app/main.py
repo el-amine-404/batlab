@@ -79,7 +79,7 @@ async def lifespan(_app: FastAPI):
         await housekeeping
     await engine.stop()
     await library.stop()
-    await reader.close()
+    await reader.stop()
     await notifier.drain()
     await http.aclose()
     db.close()

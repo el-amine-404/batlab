@@ -320,6 +320,23 @@ for line in sys.stdin:
 
         self.reading(scenario)
 
+    def test_browsing_starts_the_helper_once(self):
+        async def scenario(r, _):
+            r.wake()
+            r.wake()
+            await r._waking
+            helper = r._helper
+            self.assertIsNotNone(helper)
+            r.wake()
+            self.assertEqual((await r.read("a"))["pid"], helper.pid)
+            # Ended a moment ago: not started again at once by every page asked for.
+            await r.close()
+            r.wake()
+            self.assertFalse(r._one.locked() or r._helper)
+            self.assertTrue(r._waking.done())
+
+        self.reading(scenario)
+
     def test_the_bot_check_leaves_youtube_alone_but_an_age_limit_does_not(self):
         async def scenario(r, reader):
             with self.assertRaises(LookupError):
