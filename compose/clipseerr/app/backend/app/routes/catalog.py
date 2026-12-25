@@ -295,9 +295,10 @@ async def prepare_preview(youtube_id: str, request: Request):
         # The pointer left the card: its clip isn't waited for any more. Nobody reads this answer.
         return Response(status_code=499)
     finally:
-        for task in (clip, left):
-            task.cancel()
-        await asyncio.gather(clip, left, return_exceptions=True)
+        # Never waited for: the server's receive may swallow a cancel and wait on for the page to
+        # hang up, which kept a clip that was ready from being answered. Both end by themselves.
+        clip.cancel()
+        left.cancel()
 
 
 async def _left(request: Request) -> None:

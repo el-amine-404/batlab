@@ -3,11 +3,13 @@ sees and changes, the open callbacks, and the headers. Requests are made in
 the store (no catalog, no network); the server's loops never start (no
 lifespan)."""
 
+import asyncio
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = tempfile.mkdtemp(prefix="clipseerr-api-")
 for name, value in (("CLIPSEERR_STATE", ROOT), ("CLIPSEERR_STATIC", f"{ROOT}/static")):
@@ -55,6 +57,50 @@ class Api(unittest.TestCase):
             self.assertEqual(anonymous.get(path).status_code, 401, path)
         # The apps' callbacks only wake the engine: open.
         self.assertEqual(anonymous.post("/api/v1/hooks/songdrop?request=x").status_code, 200)
+
+    def test_a_ready_preview_is_answered_at_once_and_a_left_one_dropped(self):
+        """On a real server: only there does a page stay connected, or hang up."""
+        import http.client
+        import threading
+        import time
+
+        import uvicorn
+
+        from app.context import clips
+
+        clips.folder.mkdir(parents=True, exist_ok=True)
+        clips.path("r" * 11).write_bytes(b"clip")
+        begun, dropped = threading.Event(), threading.Event()
+
+        async def endless(youtube_id, out):
+            begun.set()
+            try:
+                await asyncio.sleep(60)
+            finally:
+                dropped.set()
+
+        server = uvicorn.Server(uvicorn.Config(app, port=0, lifespan="off", log_level="error"))
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        while not server.started:
+            time.sleep(0.02)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        headers = {**PAGE, "Cookie": "; ".join(f"{k}={v}" for k, v in self.admin.cookies.items())}
+        try:
+            for _ in range(5):
+                page = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                page.request("POST", f"/api/v1/previews/{'r' * 11}/prepare", headers=headers)
+                self.assertEqual(page.getresponse().status, 204)
+                page.close()
+            with mock.patch.object(clips, "_cut", endless):
+                page = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                page.request("POST", f"/api/v1/previews/{'s' * 11}/prepare", headers=headers)
+                self.assertTrue(begun.wait(5))
+                page.close()
+                self.assertTrue(dropped.wait(5))
+        finally:
+            server.should_exit = True
+            thread.join(5)
 
     def test_each_sees_their_own_requests(self):
         mine = self.sara.get("/api/v1/requests").json()
