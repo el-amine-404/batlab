@@ -22,6 +22,7 @@ from camclips.config import load  # noqa: E402
 from camclips.db import Database  # noqa: E402
 from camclips.dvr import Block, Dvr, DvrError  # noqa: E402
 from camclips.pictures import Part, Pictures, live_args  # noqa: E402
+from camclips.health import Health  # noqa: E402
 from camclips.times import Clock, Offsets, hik_zone, parse_dvr_wall  # noqa: E402
 
 H = timedelta(hours=1)
@@ -452,6 +453,104 @@ class PhotosTest(unittest.TestCase):
             self.assertAlmostEqual(part.start, 1766700000 + 60 * n - 1, delta=2)
             self.assertEqual(seconds_shown(self.pictures.store.path("rooftop", part)),
                              list(range(60 * n, 60 * n + 60)))
+
+
+class HealthTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.db = Database(Path(self.folder) / "t.db")
+        self.config = load({"CAMCLIPS_DVR_HOST": "dvr.invalid", "CAMCLIPS_DVR_USER": "u", "CAMCLIPS_DVR_PASSWORD": "p"})
+        self.dvr = mock.Mock(without_video=mock.AsyncMock(return_value={3, 4}), search=mock.AsyncMock(),
+                             disks=mock.AsyncMock(return_value={1: "ok"}),
+                             smart=mock.AsyncMock(return_value={"ok": True, "counts": {5: 0, 9: 104016}}))
+        self.told, self.now = [], 1798214400.0
+        for patch in (mock.patch("camclips.health.time.time", lambda: self.now),
+                      mock.patch("camclips.health.notify.send", self.send)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.works = True
+        self.health = self.fresh()
+
+    def tearDown(self):
+        self.db.close()
+        shutil.rmtree(self.folder)
+
+    def fresh(self):
+        return Health(self.config, self.db, self.dvr, Clock("Africa/Casablanca"), notify_url="http://x", tag="cameras")
+
+    def send(self, _url, title, body, _tag, kind):
+        if not self.works:
+            raise OSError("Apprise is down")
+        self.told.append((title, kind, body))
+
+    def look(self, kind, times=1):
+        for _ in range(times):
+            asyncio.run(self.health.look(kind, getattr(self.health, kind)))
+            self.now += 60
+        told, self.told = self.told, []
+        return told
+
+    def test_no_video(self):
+        self.assertEqual(self.look("video", 5), [])  # the inputs without a camera are nobody's
+        self.dvr.without_video.return_value = {2, 3, 4}
+        self.assertEqual(self.look("video", 2), [])
+        self.dvr.without_video.return_value = {3, 4}  # a flicker
+        self.assertEqual(self.look("video"), [])
+        self.dvr.without_video.return_value = {2, 3, 4}
+        told = self.look("video", 30)
+        self.assertEqual([t[:2] for t in told], [("No video from Street", "failure")])
+        self.assertIn("input 2 of the DVR", told[0][2])
+        self.dvr.without_video.side_effect = DvrError("off")  # no answer: neither over nor new
+        self.assertEqual(self.look("video", 5), [])
+        self.dvr.without_video.side_effect = None
+        self.health = self.fresh()  # a restart
+        self.assertEqual(self.look("video", 5), [])
+        self.now += 24 * 3600
+        self.assertEqual(len(self.look("video", 5)), 1)
+        self.dvr.without_video.return_value = {3, 4}
+        told = self.look("video", 3)
+        self.assertEqual([t[:2] for t in told], [("Video is back from Street", "success")])
+        self.assertIn("25 h", told[0][2])
+
+    def test_a_message_that_failed_goes_out_later(self):
+        self.dvr.without_video.return_value, self.works = {1, 2}, False
+        self.assertEqual(self.look("video", 5), [])
+        self.works = True
+        self.assertEqual([t[0] for t in self.look("video", 5)], ["No video from Rooftop, Street"])
+
+    def test_recording_stopped(self):
+        now = datetime.now(timezone.utc)
+        going = [Block("1", 1, now - H, now, "", datetime(2026, 12, 25))]
+        self.dvr.search.return_value = going
+        self.assertEqual(self.look("recording", 4), [])
+        self.dvr.search.side_effect = lambda track, *_a: going if track == self.config.cameras[0].track else []
+        told = self.look("recording", 6)
+        self.assertEqual([t[:2] for t in told], [("The DVR stopped recording Street", "failure")])
+        self.assertIn(Clock("Africa/Casablanca").wall(now)[11:16], told[0][2])
+        self.dvr.search.side_effect = None
+        self.assertEqual([t[0] for t in self.look("recording", 3)], ["The DVR records Street again"])
+
+    def test_no_camera_no_recording_is_one_problem(self):
+        self.dvr.without_video.return_value, self.dvr.search.return_value = {1, 2}, []
+        self.look("video", 3)
+        self.assertEqual(self.look("recording", 5), [])
+
+    def test_disk(self):
+        self.assertEqual(self.look("disk", 4) + self.look("smart", 4), [])
+        self.dvr.disks.return_value = {1: "error"}
+        self.assertIn("error", self.look("disk", 6)[0][2])
+        self.dvr.disks.return_value = {1: "ok"}
+        self.assertEqual([t[0] for t in self.look("disk", 2)], ["The DVR's disk is fine again"])
+        self.dvr.smart.return_value = {"ok": True, "counts": {5: 8, 197: 0}}
+        told = self.look("smart", 6)
+        self.assertEqual([t[0] for t in told], ["The DVR's disk is failing"])
+        self.assertIn("8 replaced sectors", told[0][2])
+        self.dvr.smart.return_value = {"ok": True, "counts": {5: 40, 197: 0}}  # worse: with the next day's message
+        self.assertEqual(self.look("smart", 4), [])
+        self.now += 24 * 3600
+        self.assertIn("40 replaced sectors", self.look("smart", 2)[0][2])
+        self.dvr.disks.return_value = {}
+        self.assertIn("no disk", self.look("disk", 3)[0][2])
 
 
 class FakeDvr(Dvr):

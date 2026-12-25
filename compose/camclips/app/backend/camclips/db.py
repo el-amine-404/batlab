@@ -36,6 +36,13 @@ SCHEMA = (
         id TEXT PRIMARY KEY,
         model TEXT NOT NULL
     )""",
+    # What #cameras was told is wrong with the DVR, until it is over (health.py).
+    """CREATE TABLE IF NOT EXISTS troubles (
+        key TEXT PRIMARY KEY,
+        since REAL NOT NULL,
+        told REAL NOT NULL,
+        what TEXT NOT NULL
+    )""",
 )
 # Columns added since: (table, column, what it is).
 ADDED = (

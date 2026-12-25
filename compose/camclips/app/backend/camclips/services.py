@@ -12,6 +12,7 @@ from .config import Config
 from .db import Database
 from .dvr import Dvr, DvrError
 from .feed import Feed
+from .health import Health
 from .jobs import Jobs
 from .keeper import ClockKeeper
 from .pictures import Pictures
@@ -36,6 +37,7 @@ class Services:
     player: Player
     archive: Archive
     pictures: Pictures
+    health: Health
     _tidier: asyncio.Task | None = None
 
     def camera(self, camera_id: str):
@@ -55,10 +57,12 @@ class Services:
         self.archive.start()
         self.pictures.start()
         self.keeper.start()
+        self.health.start()
         self._tidier = asyncio.create_task(self._tidy(), name="camclips-tidy")
 
     async def stop(self) -> None:
         await self.keeper.stop()
+        await self.health.stop()
         await self.pictures.stop()
         await self.player.stop()
         self.archive.stop()
@@ -86,14 +90,16 @@ def build(config: Config) -> Services:
     dvr = Dvr(config, offsets)
     clips = Clips(db, config.clips_dir, config.keep_days, config.clips_bytes)
     jobs = Jobs(config, dvr, clips, clock)
+    notify_url = os.environ.get("CAMCLIPS_APPRISE_URL", "").strip()
+    tag = os.environ.get("CAMCLIPS_APPRISE_TAG", "").strip() or None
     keeper = ClockKeeper(dvr, offsets, clock, enabled=os.environ.get("CAMCLIPS_SYNC_DVR_CLOCK", "true").lower()
                          not in ("0", "false", "no", "off"),
-                         notify_url=os.environ.get("CAMCLIPS_APPRISE_URL", "").strip(),
-                         tag=os.environ.get("CAMCLIPS_APPRISE_TAG", "").strip() or None)
+                         notify_url=notify_url, tag=tag)
+    health = Health(config, db, dvr, clock, notify_url=notify_url, tag=tag)
     feeds = {camera.id: Feed() for camera in config.cameras}
     player = Player(config, dvr, clock, lambda: jobs.encoder, feeds)
     archive = Archive(config, dvr, clock)
     pictures = Pictures(config, dvr, clock, archive, lambda: jobs.encoder,
                         lambda: player.watched() or any(j.state in ("queued", "running") for j in jobs.jobs.values()), feeds)
     return Services(config, db, accounts, clock, offsets, dvr, clips, jobs, keeper, player,
-                    archive, pictures)
+                    archive, pictures, health)

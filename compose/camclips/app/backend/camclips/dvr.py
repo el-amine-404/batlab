@@ -208,6 +208,25 @@ class Dvr:
         self._about = (time.monotonic(), about)
         return about
 
+    # ---- its health (health.py) ---------------------------------------------------------------
+
+    async def without_video(self) -> set[int]:
+        """The inputs that get no picture from a camera."""
+        root = _xml((await self._request("GET", "/ISAPI/System/Video/inputs/channels")).content)
+        return {int(_text(i, "{*}id")) for i in root.findall("{*}VideoInputChannel") if _text(i, "{*}resDesc") == "NO VIDEO"}
+
+    async def disks(self) -> dict[int, str]:
+        """Its disks, and what it says of each: ok, or what is wrong."""
+        root = _xml((await self._request("GET", "/ISAPI/ContentMgmt/Storage")).content)
+        return {int(_text(d, "{*}id")): _text(d, "{*}status") for d in root.findall(".//{*}hdd")}
+
+    async def smart(self, disk: int) -> dict:
+        """What the disk says of itself (S.M.A.R.T.), read, not tested: ok, and its counters by number."""
+        root = _xml((await self._request("GET", f"/ISAPI/ContentMgmt/Storage/hdd/{disk}/SMARTTest/status")).content)
+        rows = [r for r in root.findall(".//{*}TestResult") if _text(r, "{*}attributeID") not in ("", "0")]
+        return {"ok": _text(root, "{*}selfEvaluaingStatus") == "ok" and all(_text(r, "{*}status") == "ok" for r in rows),
+                "counts": {int(_text(r, "{*}attributeID")): int(_text(r, "{*}rawValue") or 0) for r in rows}}
+
     # ---- its clock --------------------------------------------------------------------------
 
     async def clock(self) -> tuple[timedelta, str, str]:

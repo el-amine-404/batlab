@@ -38,6 +38,16 @@ Two things keep that from happening again:
   here) with the reason (the name does not resolve; the DVR does not answer
   at its address; or it answers but Frigate gets no frames), again every 6
   hours while it lasts, and a message when it is back. `docker logs camwatch` shows the same.
+- **camclips says what camwatch can't see** (`compose/camclips`, `health.py`), in
+  the same channel: a camera that gives no video (its DVR input goes on sending
+  pictures, so Frigate sees nothing wrong), recording that stopped (nothing new
+  for 10 minutes), and the DVR's disk (its status every 5 minutes, S.M.A.R.T.
+  once a day). Seen three times in a row before it is told, again each day, and
+  when it is over. A DVR that doesn't answer proves nothing here: that is
+  camwatch's. The DVR only answers small questions (6 to 90 ms, its processor
+  stays at 5%); its own detections (tampering, line crossing) stay off.
+- **The DVR's disk has run for almost 12 years** (104,016 hours on 2026-12-25,
+  2 TB), without a bad sector so far.
 
 `cam-home --find` (or an RTSP scan of port 554) tells the DVR's address.
 

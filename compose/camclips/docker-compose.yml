@@ -45,6 +45,8 @@ services:
       # The DVR's time zone follows Morocco's, checked every ten minutes; a change
       # is said in #cameras (docs/cameras.md, Clocks).
       - CAMCLIPS_SYNC_DVR_CLOCK=true
+      # Where it says that, and what is wrong with the DVR: a camera without video,
+      # recording that stopped, a failing disk.
       - CAMCLIPS_APPRISE_URL=http://apprise:8000/notify/camwatch
       - CAMCLIPS_APPRISE_TAG=cameras
     volumes:
