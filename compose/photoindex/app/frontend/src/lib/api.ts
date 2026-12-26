@@ -67,6 +67,7 @@ export type Job = {
   bytes_done?: number; bytes_total?: number; rate?: number | null; unit?: "bytes" | "files" | null; eta?: string | null;
   paused?: string | null; paused_since?: string | null; paused_minutes?: number | null; started?: string; steps?: Step[];
   step?: number; steps_total?: number; last_finished?: string | null; last_status?: string | null;
+  overall?: { done: number; total: number; unit: "bytes" | "files" } | null;
 };
 export type Heat = { now: number | null; pause_at: number; resume_at: number; samples: [string, number | null, boolean][]; paused_since: string | null };
 /** [lon, lat, photos, videos, precision, error_m, first year, last year, a few file ids, town index] */

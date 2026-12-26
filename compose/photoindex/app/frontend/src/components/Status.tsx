@@ -67,6 +67,12 @@ export function HeatChip({ heat, job, p }: { heat: Heat | null; job: Job | null;
   );
 }
 
+function pausedFor(since: string | null | undefined) {
+  if (!since) return "Paused";
+  const minutes = Math.round((Date.now() - new Date(since).getTime()) / 60000);
+  return minutes < 1 ? "Paused just now" : `Paused for ${ago(since)}`;
+}
+
 function speed(job: Job) {
   if (!job.rate) return null;
   if (job.unit === "bytes") return `${fmt(job.rate / 1e6, 1)} MB/s`;
@@ -78,28 +84,33 @@ function speed(job: Job) {
 export function JobStrip({ job, heat }: { job: Job | null; heat: Heat | null }) {
   const [open, setOpen] = useState(false);
   if (!job?.running) return null;
-  const counts = job.unit === "bytes" && job.bytes_total
-    ? `${gb(job.bytes_done ?? 0)} of ${gb(job.bytes_total)} GB`
-    : job.total ? `${fmt(job.done ?? 0)} of ${fmt(job.total)} files` : null;
-  const left = job.paused
-    ? `Paused${job.paused_since ? ` for ${ago(job.paused_since)}` : ""}: lab2 is at ${job.paused}, goes on below ${heat?.resume_at ?? "?"} °C`
-    : job.eta ? `done about ${clock(job.eta)}` : "working out how long";
+  const whole = job.overall;
+  const counts = whole
+    ? whole.unit === "bytes" ? `${gb(whole.done)} of ${gb(whole.total)} GB` : `${fmt(whole.done)} of ${fmt(whole.total)} photos and videos`
+    : job.total ? `${fmt(job.done ?? 0)} of ${fmt(job.total)}` : null;
+  const now = job.temperature;
+  const resume = heat?.resume_at;
+  const state = !job.paused ? "working" : now != null && resume != null && now <= resume ? "starting" : "cooling";
+  const badge = { working: "Working", cooling: "Cooling down", starting: "Starting again" }[state];
+  const detail = state === "working"
+    ? [speed(job), job.eta ? `done about ${clock(job.eta)}` : "working out how long"].filter(Boolean).join(" · ")
+    : state === "cooling"
+      ? `${pausedFor(job.paused_since)} to let lab2 cool: ${now != null ? `${Math.round(now)} °C now, ` : ""}work goes on below ${resume ?? "?"} °C`
+      : `lab2 has cooled to ${Math.round(now ?? 0)} °C: work goes on within 30 s`;
   return (
     <section className="job" aria-label="The build now running">
       <button aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 600 }}>
-          <span className={`pulse ${job.paused ? "paused" : ""}`} aria-hidden />
-          Step {job.step} of {job.steps_total} · {job.label}
-        </span>
-        <span className="prog"><span style={{ width: `${job.pct ?? 0}%`, background: job.paused ? "var(--acc2)" : undefined }} /></span>
-        <span className="n mono" style={{ fontWeight: 600 }}>{fmt(job.pct ?? 0, 1)} %</span>
-        <span className="sub">{left}</span>
-        <ChevronDown size={18} aria-hidden style={{ transform: open ? "rotate(180deg)" : undefined, transition: "transform .2s", color: "var(--muted)" }} />
+        <span className={`badge ${state}`}><span className={`pulse ${state === "working" ? "" : "paused"}`} aria-hidden />{badge}</span>
+        <span style={{ fontWeight: 600 }}>{job.label} <span className="sub" style={{ fontWeight: 400 }}>· step {job.step} of {job.steps_total}</span></span>
+        <span className="prog"><span style={{ width: `${job.pct ?? 0}%`, background: state === "working" ? undefined : "var(--acc2)" }} /></span>
+        <span><b className="n mono">{fmt(job.pct ?? 0, 1)} %</b>{counts && <span className="sub"> · {counts}</span>}</span>
+        <span className="sub" style={{ flexBasis: "100%" }}>{detail}</span>
+        <ChevronDown size={18} aria-hidden style={{ position: "absolute", right: 16, top: 16, transform: open ? "rotate(180deg)" : undefined, transition: "transform .2s", color: "var(--muted)" }} />
       </button>
       {open && (
         <>
           <div className="facts">
-            {counts && <span><b>{counts}</b> done in this step</span>}
+            {job.total ? <span>This run: <b>{fmt(job.done ?? 0)} of {fmt(job.total)}</b> {job.unit === "bytes" ? "files" : "left at its start"}</span> : null}
             {speed(job) && <span><b>{speed(job)}</b> over the last 15 min</span>}
             {job.started && <span>Started at <b>{clock(job.started)}</b></span>}
             {job.paused_minutes != null && job.paused_minutes > 0 && <span>Waited for heat <b>{fmt(job.paused_minutes)} min</b> in the last 12 h</span>}

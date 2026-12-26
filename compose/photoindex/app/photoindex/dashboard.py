@@ -515,6 +515,17 @@ def job(connection, sensor, heat=None):
     window = 900
     since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=window)).isoformat(timespec="seconds")
     phase, rate, unit, left = run["phase"], None, None, None
+    # The whole step's progress, not only this run's: a restarted run carries on where the last one stopped.
+    overall = None
+    if phase == "vision":
+        overall = connection.execute(
+            "SELECT COUNT(*), COUNT(p.file_id) FROM files f LEFT JOIN pictures p ON p.file_id = f.id AND p.data_md5 = f.data_md5 "
+            "WHERE f.present = 1 AND f.kind IN ('photo', 'video')").fetchone()
+        overall = {"done": overall[1], "total": overall[0], "unit": "files"}
+    elif phase == "hash":
+        row = connection.execute("SELECT COALESCE(SUM(size), 0), COALESCE(SUM(CASE WHEN data_md5 IS NOT NULL THEN size END), 0) "
+                                 "FROM files WHERE present = 1 AND kind IN ('photo', 'video')").fetchone()
+        overall = {"done": row[1], "total": row[0], "unit": "bytes"}
     if phase == "hash":
         done = connection.execute("SELECT COALESCE(SUM(size), 0) FROM files WHERE hashed_at >= ?", (since,)).fetchone()[0]
         rate, unit = done / window, "bytes"
@@ -535,7 +546,9 @@ def job(connection, sensor, heat=None):
     steps = [{"key": k, "label": label, "state": "done" if i < at else "now" if i == at else "next"}
              for i, (k, label) in enumerate(STEPS)]
     labels = dict(STEPS)
-    return {"running": True, "phase": phase, "label": labels.get(phase, phase), "pct": round(pct, 1),
+    if overall and overall["total"]:
+        pct = 100 * overall["done"] / overall["total"]
+    return {"running": True, "phase": phase, "label": labels.get(phase, phase), "pct": round(pct, 1), "overall": overall,
             "done": run["done"], "total": run["total"], "bytes_done": run["bytes_done"], "bytes_total": run["bytes_total"],
             "rate": rate, "unit": unit, "eta": eta, "paused": run["paused"],
             "paused_since": heat.paused_since() if heat and run["paused"] else None,

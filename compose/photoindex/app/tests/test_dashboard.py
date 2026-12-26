@@ -111,7 +111,9 @@ class SnapshotTest(unittest.TestCase):
                              ("2026-01-01T00:01:00+00:00", 85, True, "vision")])
         self.c.execute("UPDATE runs SET paused = '86 °C'")
         job = dashboard.job(self.c, None, heat)
-        self.assertEqual((job["step"], job["steps_total"], job["pct"]), (4, 7, 50.0))
+        # The whole step: 2 of the 6 photos and videos have their fingerprints, whatever this run did.
+        self.assertEqual((job["step"], job["steps_total"], job["pct"]), (4, 7, 33.3))
+        self.assertEqual(job["overall"], {"done": 2, "total": 6, "unit": "files"})
         self.assertEqual([s["state"] for s in job["steps"]][2:5], ["done", "now", "next"])
         self.assertEqual(job["paused_since"], "2026-01-01T00:00:30+00:00")
 
