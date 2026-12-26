@@ -24,6 +24,11 @@ services:
       - PHOTOINDEX_PAUSE_AT=85
       - PHOTOINDEX_RESUME_AT=82
       - PHOTOINDEX_NOTIFY_TAG=alerts
+      # The networks in /config/models, checked before use (README.md, Models).
+      - PHOTOINDEX_THREADS=4
+      - PHOTOINDEX_SHA_SSCD=cd44b24db1666215b4d998da54cc724f83248a3d178c9693c22a5b28f31e27d1
+      - PHOTOINDEX_SHA_DETECTOR=5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91
+      - PHOTOINDEX_SHA_RECOGNISER=4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43
       - BATLAB_NOTIFY_BASE=http://apprise:8000/notify
     volumes:
       - ${VOLUMES_ROOT}/photoindex:/config
@@ -40,10 +45,10 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    # Two of lab2's eight threads at most: hashing reads 450 GB the first time.
-    cpus: 2
-    mem_limit: 1g
-    pids_limit: 64
+    # Six of lab2's eight threads (the user's choice, 2026-12-26): the networks use 4, picture decoding 2.
+    cpus: 6
+    mem_limit: 6g
+    pids_limit: 128
     healthcheck:
       test: ["CMD", "/opt/photoindex/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5)"]
       interval: 60s

@@ -8,7 +8,7 @@ import logging
 import os
 import time
 
-from . import db, exif, hashing, metadata, notices, scan, scrub, thermal
+from . import db, exif, hashing, metadata, models, notices, scan, scrub, similar, thermal, vision
 
 log = logging.getLogger("photoindex")
 
@@ -40,6 +40,20 @@ class Progress:
                                 (f"{degrees:.0f} °C" if degrees is not None else None, self.run_id))
         if degrees is not None:
             log.info("paused at %.0f °C", degrees)
+
+
+def _vision(connection, settings, gate, progress, should_stop):
+    waiting = vision.pending(connection)
+    if not waiting:
+        return {"pictures": 0}
+    try:
+        copies = models.Copies(settings.models, settings.threads)
+        faces = models.Faces(settings.models, settings.threads)
+    except models.Missing as error:
+        log.warning("fingerprints and faces skipped: %s", error)
+        return {"skipped": str(error)}
+    progress.phase("vision", len(waiting))
+    return vision.process(connection, copies, faces, settings.library, gate, progress, should_stop)
 
 
 def run(settings, should_stop=None, notify=notices.send):
@@ -75,7 +89,13 @@ def run(settings, should_stop=None, notify=notices.send):
             waiting = hashing.pending(connection)
             progress.phase("hash", len(waiting), sum(row["size"] for row in waiting))
             detail["hash"] = hashing.hash_files(connection, tool, settings.library, gate, progress, should_stop)
-        complete = not hashing.pending(connection) and not metadata.pending(connection)
+        if not (should_stop and should_stop()):
+            detail["vision"] = _vision(connection, settings, gate, progress, should_stop)
+        if not (should_stop and should_stop()):
+            progress.phase("similar")
+            detail["similar"] = dict(similar.rebuild(connection))
+        vision_done = "skipped" in detail.get("vision", {}) or not vision.pending(connection)
+        complete = not hashing.pending(connection) and not metadata.pending(connection) and vision_done
         if complete and not (should_stop and should_stop()):
             progress.phase("scrub")
             counts, findings = scrub.scrub(connection, settings.library, settings.scrub_bytes,

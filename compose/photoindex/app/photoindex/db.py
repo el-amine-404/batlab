@@ -11,7 +11,7 @@ import datetime
 import os
 import sqlite3
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
@@ -76,6 +76,47 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_at ON events(at);
 CREATE INDEX IF NOT EXISTS events_kind ON events(kind);
+CREATE TABLE IF NOT EXISTS pictures (
+    file_id     INTEGER PRIMARY KEY REFERENCES files(id),
+    data_md5    TEXT,
+    width       INTEGER,
+    height      INTEGER,
+    frames      INTEGER,
+    faces       INTEGER,
+    at          TEXT,
+    error       TEXT
+);
+CREATE TABLE IF NOT EXISTS fingerprints (
+    file_id     INTEGER NOT NULL REFERENCES files(id),
+    t           REAL NOT NULL DEFAULT -1,
+    pdq         BLOB,
+    pdq_quality INTEGER,
+    pdq8        BLOB,
+    sscd        BLOB,
+    PRIMARY KEY (file_id, t)
+);
+CREATE TABLE IF NOT EXISTS faces (
+    id          INTEGER PRIMARY KEY,
+    file_id     INTEGER NOT NULL REFERENCES files(id),
+    t           REAL NOT NULL DEFAULT -1,
+    x1 REAL, y1 REAL, x2 REAL, y2 REAL,
+    landmarks   TEXT,
+    score       REAL,
+    size_px     INTEGER,
+    vector      BLOB,
+    person_id   INTEGER
+);
+CREATE INDEX IF NOT EXISTS faces_file ON faces(file_id);
+CREATE TABLE IF NOT EXISTS similar (
+    a           INTEGER NOT NULL REFERENCES files(id),
+    b           INTEGER NOT NULL REFERENCES files(id),
+    kind        TEXT NOT NULL,
+    score       REAL,
+    detail      TEXT,
+    at          TEXT,
+    PRIMARY KEY (a, b)
+);
+CREATE INDEX IF NOT EXISTS similar_kind ON similar(kind);
 CREATE TABLE IF NOT EXISTS runs (
     id          INTEGER PRIMARY KEY,
     started     TEXT NOT NULL,
@@ -117,6 +158,8 @@ def connect(path):
         connection.execute("INSERT INTO settings VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
     elif int(found["value"]) > SCHEMA_VERSION:
         raise RuntimeError(f"the index is schema {found['value']}, newer than this program ({SCHEMA_VERSION})")
+    elif int(found["value"]) < SCHEMA_VERSION:
+        connection.execute("UPDATE settings SET value = ? WHERE key = 'schema_version'", (str(SCHEMA_VERSION),))
     return connection
 
 

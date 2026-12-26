@@ -23,6 +23,8 @@ class Settings:
     gone_ratio_limit: float
     port: int
     notify_base: str
+    models: str
+    threads: int
 
 
 def load():
@@ -41,4 +43,6 @@ def load():
         gone_ratio_limit=_float("PHOTOINDEX_GONE_LIMIT", 0.2),
         port=int(os.environ.get("PHOTOINDEX_PORT", 8080)),
         notify_base=os.environ.get("BATLAB_NOTIFY_BASE", ""),
+        models=os.path.join(config, "models"),
+        threads=int(os.environ.get("PHOTOINDEX_THREADS", 4)),
     )

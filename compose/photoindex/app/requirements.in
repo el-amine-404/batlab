@@ -4,3 +4,9 @@
 blake3==1.0.8
 # Making test photos now; visual fingerprints later.
 pillow==12.1.0
+# Fingerprints and faces (models.py): the networks, picture decoding, PDQ.
+onnxruntime==1.32.0
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+pillow-heif==1.8.1
+pdqhash==0.2.11

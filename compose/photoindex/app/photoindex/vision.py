@@ -1,0 +1,109 @@
+"""Fingerprints and faces of every photo and video, done again only when its
+picture data changes (data_md5): tag edits, renames and moves keep them.
+
+A photo gives one picture (t = -1); a video gives its keyframes (t = their
+second). Each picture gets PDQ (256 bits, and its 8 turned and mirrored
+forms) and SSCD (512 numbers), and its faces (box, landmarks, ArcFace
+vector). Vectors are stored as float16."""
+
+import concurrent.futures
+import json
+import os
+
+import numpy as np
+import pdqhash
+
+from . import db, media
+
+
+def pending(connection):
+    return connection.execute(
+        "SELECT f.* FROM files f LEFT JOIN pictures p ON p.file_id = f.id "
+        "WHERE f.present = 1 AND f.kind IN ('photo', 'video') AND f.data_md5 IS NOT NULL "
+        "AND (p.file_id IS NULL OR p.data_md5 IS NOT f.data_md5) "
+        "ORDER BY CASE f.kind WHEN 'video' THEN 1 ELSE 0 END, f.size").fetchall()
+
+
+def pdq_of(image):
+    pixels = np.asarray(image)
+    hashes, quality = pdqhash.compute_dihedral(pixels)
+    packed = [np.packbits(h.astype(np.uint8)).tobytes() for h in hashes]
+    return packed[0], int(quality), b"".join(packed)
+
+
+def f16(vector):
+    return np.asarray(vector, np.float16).tobytes()
+
+
+def _pictures(row, root):
+    path = os.path.join(root, row["path"])
+    if row["kind"] == "photo":
+        return [(-1.0, media.photo(path))]
+    return [(t if t is not None else float(i), image) for i, (t, image) in enumerate(media.keyframes(path))]
+
+
+def process(connection, copies, faces, root, gate=None, progress=None, should_stop=None, workers=2):
+    rows = pending(connection)
+    counts = {"pictures": 0, "frames": 0, "faces": 0, "failed": 0}
+    done = 0
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        futures = {}
+        queue = iter(rows)
+
+        def feed():
+            row = next(queue, None)
+            if row is not None:
+                futures[pool.submit(_pictures, row, root)] = row
+
+        for _ in range(workers * 2):
+            feed()
+        while futures:
+            if should_stop and should_stop():
+                for future in futures:
+                    future.cancel()
+                break
+            if gate:
+                gate.wait(should_stop)
+            future = next(concurrent.futures.as_completed(futures))
+            row = futures.pop(future)
+            feed()
+            done += 1
+            try:
+                pictures = future.result()
+                results = [(t, image.size, pdq_of(image), copies.describe(image), faces.find(image))
+                           for t, image in pictures]
+            except Exception as error:
+                with db.transaction(connection):
+                    connection.execute("INSERT OR REPLACE INTO pictures (file_id, data_md5, at, error) "
+                                       "VALUES (?, ?, ?, ?)", (row["id"], row["data_md5"], db.now(),
+                                                               f"{type(error).__name__}: {error}"[:500]))
+                counts["failed"] += 1
+                continue
+            _store(connection, row, results)
+            counts["pictures"] += 1
+            counts["frames"] += len(results)
+            counts["faces"] += sum(len(found) for *_, found in results)
+            if progress:
+                progress(done, len(rows))
+    return counts
+
+
+def _store(connection, row, results):
+    size = results[0][1] if results else (None, None)
+    with db.transaction(connection):
+        connection.execute("DELETE FROM fingerprints WHERE file_id = ?", (row["id"],))
+        connection.execute("DELETE FROM faces WHERE file_id = ? AND person_id IS NULL", (row["id"],))
+        for t, _, (pdq, quality, pdq8), vector, found in results:
+            connection.execute("INSERT INTO fingerprints (file_id, t, pdq, pdq_quality, pdq8, sscd) "
+                               "VALUES (?, ?, ?, ?, ?, ?)", (row["id"], t, pdq, quality, pdq8, f16(vector)))
+            for face in found:
+                connection.execute(
+                    "INSERT INTO faces (file_id, t, x1, y1, x2, y2, landmarks, score, size_px, vector) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (row["id"], t, *face["box"], json.dumps(face["landmarks"]), face["score"], face["size_px"],
+                     f16(face["vector"])))
+        connection.execute(
+            "INSERT OR REPLACE INTO pictures (file_id, data_md5, width, height, frames, faces, at, error) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
+            (row["id"], row["data_md5"], size[0], size[1], len(results),
+             sum(len(found) for *_, found in results), db.now()))

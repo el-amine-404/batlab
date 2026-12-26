@@ -331,3 +331,132 @@ class RunTest(unittest.TestCase):
             self.assertEqual(statuses, ["done", "done"])
         finally:
             shutil.rmtree(tmp)
+
+
+class MediaTest(unittest.TestCase):
+    def test_photo_is_turned_as_people_see_it(self):
+        from photoindex import media
+        tmp = tempfile.mkdtemp()
+        try:
+            path = os.path.join(tmp, "a.jpg")
+            make_jpeg(path, size=(400, 200))
+            write_tags(path, "-Orientation#=6")
+            self.assertEqual(media.photo(path).size, (200, 400))
+            big = os.path.join(tmp, "big.jpg")
+            make_jpeg(big, size=(4000, 3000))
+            self.assertEqual(max(media.photo(big).size), 1280)
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_video_keyframes_are_spread_and_timed(self):
+        from photoindex import media
+        tmp = tempfile.mkdtemp()
+        try:
+            path = os.path.join(tmp, "v.mp4")
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=30:size=640x360:rate=10",
+                            "-g", "10", "-c:v", "libx264", "-pix_fmt", "yuv420p", path], check=True)
+            frames = media.keyframes(path)
+            self.assertEqual(len(frames), 6, "one keyframe every 5 s of 30 s")
+            self.assertEqual([round(t) for t, _ in frames], [0, 5, 10, 15, 20, 25])
+            self.assertEqual(frames[0][1].size, (854, 480), "480 high, width kept even")
+        finally:
+            shutil.rmtree(tmp)
+
+
+class FakeCopies:
+    def describe(self, image):
+        import numpy as np
+        v = np.asarray(image.resize((8, 8)).convert("L"), np.float32).ravel() - 128
+        return v / (np.linalg.norm(v) or 1)
+
+
+class FakeFaces:
+    def find(self, image):
+        import numpy as np
+        return [{"box": [0.1, 0.1, 0.5, 0.5], "landmarks": [[0.2, 0.2]] * 5, "score": 0.9, "size_px": 50,
+                 "vector": np.ones(4, np.float32) / 2}]
+
+
+class VisionTest(Library):
+    def test_pictures_are_done_once_and_again_only_when_the_picture_changes(self):
+        from photoindex import vision
+        make_jpeg(self.path("v/a.jpg"), (10, 200, 10), size=(120, 80))
+        self.full_run()
+        counts = vision.process(self.connection, FakeCopies(), FakeFaces(), self.root)
+        self.assertEqual((counts["pictures"], counts["faces"], counts["failed"]), (1, 1, 0))
+        write_tags(self.path("v/a.jpg"), "-Model=x")
+        self.full_run()
+        self.assertEqual(vision.pending(self.connection), [], "a tag edit keeps the picture data")
+        Image.new("RGB", (120, 80), (200, 10, 10)).save(self.path("v/a.jpg"), "JPEG")
+        self.full_run()
+        self.assertEqual(len(vision.pending(self.connection)), 1)
+        vision.process(self.connection, FakeCopies(), FakeFaces(), self.root)
+        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM faces").fetchone()[0], 1)
+
+    def test_a_broken_file_is_recorded_not_fatal(self):
+        from photoindex import vision
+        make_jpeg(self.path("v/a.jpg"))
+        self.full_run()
+        with open(self.path("v/a.jpg"), "r+b") as file:
+            file.truncate(300)
+        os.utime(self.path("v/a.jpg"))
+        row = self.connection.execute("SELECT * FROM files").fetchone()
+        counts = vision.process(self.connection, FakeCopies(), FakeFaces(), self.root)
+        self.assertEqual(counts["failed"], 1)
+        self.assertIsNotNone(self.connection.execute("SELECT error FROM pictures WHERE file_id = ?",
+                                                     (row["id"],)).fetchone()["error"])
+
+
+class SimilarTest(Library):
+    def add(self, path, vector, taken=None, t=-1.0, kind="photo"):
+        import numpy as np
+        cursor = self.connection.execute(
+            "INSERT INTO files (path, kind, ext, size, mtime_ns, ctime_ns, inode, dev, first_seen, last_seen) "
+            "VALUES (?, ?, 'jpg', 1, 1, 1, ?, 1, 'x', 'x')", (path, kind, hash(path) % 10**9))
+        fid = cursor.lastrowid
+        self.connection.execute("INSERT INTO meta (file_id, date_taken) VALUES (?, ?)", (fid, taken))
+        v = np.asarray(vector, np.float32); v /= np.linalg.norm(v)
+        self.connection.execute("INSERT INTO fingerprints (file_id, t, sscd) VALUES (?, ?, ?)",
+                                (fid, t, v.astype(np.float16).tobytes()))
+        return fid
+
+    def test_copies_need_the_same_second_bursts_and_look_alikes_are_apart(self):
+        from photoindex import similar
+        a = self.add("a.jpg", [1, 0, 0, 0.1], "2020:01:01 10:00:00")
+        copy = self.add("copy.jpg", [1, 0, 0, 0.12], "2020:01:01 10:00:00")
+        whatsapp = self.add("wa.jpg", [1, 0, 0, 0.09], None)
+        burst = self.add("burst.jpg", [1, 0, 0, 0.11], "2020:01:01 10:00:04")
+        later = self.add("later.jpg", [1, 0, 0, 0.13], "2021:05:01 10:00:00")
+        other = self.add("other.jpg", [0, 1, 0, 0], "2020:01:01 10:00:00")
+        similar.rebuild(self.connection)
+        kinds = {(r["a"], r["b"]): r["kind"] for r in self.connection.execute("SELECT * FROM similar")}
+        self.assertEqual(kinds[(a, copy)], "copy")
+        self.assertEqual(kinds[(a, whatsapp)], "copy")
+        self.assertEqual(kinds[(a, burst)], "similar-shot")
+        self.assertEqual(kinds[(a, later)], "look-alike")
+        self.assertFalse(any(other in pair for pair in kinds))
+
+    def test_video_copies_and_overlaps(self):
+        from photoindex import similar
+        import numpy as np
+        rng = np.random.default_rng(1)
+        scenes = rng.normal(size=(10, 16))
+        for i in range(10):
+            self.add(f"v1#{i}", scenes[i], kind="video", t=float(i)) if i == 0 else None
+        v1 = self.connection.execute("SELECT id FROM files WHERE path = 'v1#0'").fetchone()[0]
+        for i in range(1, 10):
+            self.connection.execute("INSERT INTO fingerprints (file_id, t, sscd) VALUES (?, ?, ?)",
+                                    (v1, float(i), (scenes[i] / np.linalg.norm(scenes[i])).astype(np.float16).tobytes()))
+        v2 = self.add("v2#0", scenes[2] + 0.01, kind="video", t=0.0)
+        for i in range(3, 9):
+            self.connection.execute("INSERT INTO fingerprints (file_id, t, sscd) VALUES (?, ?, ?)",
+                                    (v2, float(i), (scenes[i] / np.linalg.norm(scenes[i])).astype(np.float16).tobytes()))
+        v3 = self.add("v3#0", scenes[0], kind="video", t=0.0)
+        for k, i in enumerate((1, 50, 51, 52, 53)):
+            vec = scenes[1] if i == 1 else rng.normal(size=16)
+            self.connection.execute("INSERT INTO fingerprints (file_id, t, sscd) VALUES (?, ?, ?)",
+                                    (v3, float(k + 1), (vec / np.linalg.norm(vec)).astype(np.float16).tobytes()))
+        similar.rebuild(self.connection)
+        kinds = {(r["a"], r["b"]): r["kind"] for r in self.connection.execute("SELECT * FROM similar")}
+        self.assertEqual(kinds[(v1, v2)], "video-copy", "all of the cut's frames are in the long one")
+        self.assertEqual(kinds[(v1, v3)], "video-overlap")

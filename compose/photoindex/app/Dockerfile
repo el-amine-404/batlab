@@ -6,7 +6,7 @@ ARG BASE_IMAGE
 FROM ${BASE_IMAGE} AS app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libimage-exiftool-perl \
+ && apt-get install -y --no-install-recommends libimage-exiftool-perl ffmpeg \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/photoindex
