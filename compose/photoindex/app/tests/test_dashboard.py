@@ -121,6 +121,8 @@ class SnapshotTest(unittest.TestCase):
         t = self.s.timeline()
         self.assertEqual((t["months"][0], t["months"][-1], t["busiest"]), ("1995-07", "2019-06", 2019))
         self.assertEqual(sum(t["photos"]) + sum(t["videos"]), 4)
+        self.assertEqual(sum(p + v for _, p, v in t["days"]), 4)
+        self.assertEqual(t["days"][-2:], [["2019-06-12", 2, 0], ["2019-06-13", 0, 1]])
         cal = self.s.calendar(2019)
         self.assertEqual(cal["days"], [("2019-06-12", 2), ("2019-06-13", 1)])
         self.assertEqual(self.s.cameras()[0], {"camera": "Apple iPhone 12 Pro", "files": 2})

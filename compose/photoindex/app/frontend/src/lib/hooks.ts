@@ -82,6 +82,13 @@ export const fmt = (value: number, digits = 0) =>
 
 export const gb = (bytes: number) => fmt(bytes / 1e9, bytes >= 1e11 ? 0 : 1);
 
+/** A size in the unit that reads best: 412 KB, 3.4 MB, 12.2 GB. */
+export function size(bytes: number) {
+  const units = [["TB", 1e12], ["GB", 1e9], ["MB", 1e6], ["KB", 1e3]] as const;
+  for (const [unit, n] of units) if (bytes >= n) return `${fmt(bytes / n, bytes / n >= 100 ? 0 : 1)} ${unit}`;
+  return `${fmt(bytes)} B`;
+}
+
 export const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 

@@ -377,7 +377,9 @@ class Snapshot:
             year, month = (year + 1, 1) if month == 12 else (year, month + 1)
         yearly = collections.Counter(i.date[0] for i in self.items if i.date)
         busiest = max(yearly, key=yearly.get)
-        return {"months": labels, "photos": photos, "videos": videos, "busiest": busiest,
+        daily = collections.Counter(("%04d-%02d-%02d" % i.date, i.kind) for i in self.items if i.date)
+        days = [[d, daily[(d, "photo")], daily[(d, "video")]] for d in sorted({d for d, _ in daily})]
+        return {"months": labels, "photos": photos, "videos": videos, "days": days, "busiest": busiest,
                 "busiest_count": yearly[busiest], "undated": sum(1 for i in self.items if not i.date)}
 
     def calendar(self, year=None):

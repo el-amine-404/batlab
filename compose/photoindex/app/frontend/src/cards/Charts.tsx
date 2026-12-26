@@ -1,4 +1,4 @@
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { ArrowLeft, Calendar as CalendarIcon, ChevronLeft, ChevronRight, ExternalLink, Ruler } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 
 import { base, Chart } from "@/components/Chart";
@@ -6,7 +6,7 @@ import { Problem, Skeleton } from "@/components/ui";
 import { Seg, ViewPicker } from "@/components/ViewPicker";
 import type { Calendar, Camera, Folder, Format, Timeline } from "@/lib/api";
 import { FORMATS, KINDS } from "@/lib/formats";
-import { escapeHtml as esc, fmt, gb, usePersisted, useData, type Palette } from "@/lib/hooks";
+import { escapeHtml as esc, fmt, gb, size, useDismiss, usePersisted, useData, type Palette } from "@/lib/hooks";
 
 type Row = { name: string; value: number; colour: string; tip?: string };
 type Cat = "bars" | "donut" | "tiles";
@@ -21,14 +21,17 @@ function categorical(p: Palette, rows: Row[], view: Cat, show: (v: number) => st
   const cursor = clickable ? "pointer" : "default";
   const byName = (d: { name: string }) => tip(rows.find((r) => r.name === d.name) ?? rows[0]);
   if (view === "donut") {
+    const rest = rows.filter((r) => r.value / total < SMALL);
+    const shown = rest.length > 1 ? [...rows.filter((r) => r.value / total >= SMALL), { name: `Other (${rest.length})`, value: rest.reduce((a, r) => a + r.value, 0), colour: p.muted, tip: rest.map((r) => r.name).join(", ") }] : rows;
+    const byShown = (d: { name: string }) => tip(shown.find((r) => r.name === d.name) ?? shown[0]);
     return {
-      ...b, tooltip: { ...b.tooltip, trigger: "item", formatter: byName },
+      ...b, tooltip: { ...b.tooltip, trigger: "item", formatter: byShown },
       series: [{
-        type: "pie", radius: ["42%", "68%"], center: ["50%", "50%"], padAngle: 1.5, minAngle: 2, cursor, avoidLabelOverlap: true,
-        itemStyle: { borderRadius: 6 }, emphasis: { scaleSize: 6 },
-        label: { color: p.ink, fontSize: 13, lineHeight: 17, formatter: (d: { name: string; percent: number }) => (d.percent >= 1.5 ? `${d.name}\n{m|${fmt(d.percent, 1)} %}` : ""), rich: { m: { color: p.muted, fontSize: 12 } } },
-        labelLine: { length: 10, length2: 10, lineStyle: { color: p.muted } },
-        data: rows.map((r) => ({ name: r.name, value: r.value, itemStyle: { color: r.colour } })),
+        type: "pie", radius: ["58%", "88%"], center: ["50%", "50%"], padAngle: 1.5, minAngle: 3, cursor,
+        itemStyle: { borderRadius: 6 }, emphasis: { scaleSize: 5 },
+        label: { position: "inside", color: p.onColour, fontWeight: 600, fontSize: 12, formatter: (d: { percent: number }) => (d.percent >= 8 ? `${fmt(d.percent, 0)} %` : "") },
+        labelLine: { show: false },
+        data: shown.map((r) => ({ name: r.name, value: r.value, itemStyle: { color: r.colour } })),
       }],
     };
   }
@@ -59,86 +62,153 @@ function categorical(p: Palette, rows: Row[], view: Cat, show: (v: number) => st
   };
 }
 
-const catHeight = (view: Cat, rows: number) => (view === "bars" ? Math.max(160, rows * 46 + 24) : 340);
+const SMALL = 0.025;
+const catHeight = (view: Cat, rows: number) => (view === "bars" ? Math.max(160, rows * 46 + 24) : view === "donut" ? 260 : 340);
+
+/** The donut with its total in the middle and every name, count and share in a list beside it. */
+function DonutWith({ option, rows, show, label, unit, onPick }: {
+  option: Parameters<typeof Chart>[0]["option"]; rows: Row[]; show: (v: number) => string; label: string; unit: string; onPick?: (name: string) => void;
+}) {
+  const total = rows.reduce((a, r) => a + r.value, 0) || 1;
+  return (
+    <div className="row" style={{ alignItems: "center", gap: 24 }}>
+      <div className="donut" style={{ flex: "0 1 260px", minWidth: 220 }}>
+        <Chart option={option} height={260} label={label} onClick={onPick ? (d) => onPick(d.name) : undefined} />
+        <div className="mid"><b>{unit === "GB" ? gb(total) : fmt(total)}</b><span>{unit === "GB" ? "GB in all" : unit}</span></div>
+      </div>
+      <div className="keys" style={{ flex: "1 1 240px" }}>
+        {rows.map((r) => (
+          <div key={r.name} title={r.tip}>
+            <i style={{ background: r.colour }} aria-hidden />
+            {onPick ? <button onClick={() => onPick(r.name)}>{r.name}</button> : <span>{r.name}</span>}
+            <span className="n">{show(r.value)}</span>
+            <span className="n pc">{fmt((100 * r.value) / total, 1)} %</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 // ---- when ------------------------------------------------------------------------------------------
+
+type Level = { year?: number; month?: number };
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 export function TimelineCard({ p }: { p: Palette }) {
   const { data, error } = useData<Timeline>("/timeline", 300_000);
   const [view, setView] = usePersisted("timeline.view", "columns", ["columns", "line", "area"] as const);
-  const [grain, setGrain] = usePersisted("timeline.grain", "months", ["months", "years"] as const);
-  const [zoom, setZoom] = useState<[number, number] | null>(null);
-  const timer = useRef(0);
+  const [at, setAt] = useState<Level>({});
+  // Counts per year, per month of a year and per day of a month, from the days the server sends.
+  const count = useMemo(() => {
+    const years = new Map<number, [number, number]>(), months = new Map<string, [number, number]>(), days = new Map<string, [number, number]>();
+    const add = (m: Map<number | string, [number, number]>, k: number | string, ph: number, vi: number) => {
+      const c = m.get(k) ?? [0, 0]; c[0] += ph; c[1] += vi; m.set(k, c);
+    };
+    for (const [d, ph, vi] of data?.days ?? []) {
+      add(years as Map<number | string, [number, number]>, Number(d.slice(0, 4)), ph, vi);
+      add(months as Map<number | string, [number, number]>, d.slice(0, 7), ph, vi);
+      days.set(d, [ph, vi]);
+    }
+    return { years, months, days, list: [...years.keys()].sort((x, y) => x - y) };
+  }, [data]);
+  const level = at.month ? "days" : at.year ? "months" : "years";
+  const pad = (n: number) => String(n).padStart(2, "0");
   const series = useMemo(() => {
-    if (!data?.months.length) return null;
-    if (grain === "months") return { labels: data.months, photos: data.photos, videos: data.videos };
-    const years: string[] = [], photos: number[] = [], videos: number[] = [];
-    data.months.forEach((m, i) => {
-      const y = m.slice(0, 4);
-      if (years[years.length - 1] !== y) { years.push(y); photos.push(0); videos.push(0); }
-      photos[photos.length - 1] += data.photos[i];
-      videos[videos.length - 1] += data.videos[i];
-    });
-    return { labels: years, photos, videos };
-  }, [data, grain]);
-  const [start, end] = zoom ?? (grain === "months" && series ? [Math.max(0, 100 - (100 * 60) / series.labels.length), 100] : [0, 100]);
-  const visible = series ? (series.labels.length * (end - start)) / 100 : 0;
+    const out: { label: string; key: number; photos: (number | null)[]; videos: (number | null)[] } = { label: "", key: 0, photos: [], videos: [] };
+    const labels: string[] = [], keys: number[] = [];
+    const push = (label: string, key: number, c?: [number, number]) => {
+      labels.push(label); keys.push(key);
+      out.photos.push(c?.[0] ? c[0] : null); out.videos.push(c?.[1] ? c[1] : null);
+    };
+    if (level === "years" && count.list.length) {
+      for (let y = count.list[0]; y <= count.list[count.list.length - 1]; y++) push(String(y), y, count.years.get(y));
+    } else if (level === "months") {
+      MONTHS.forEach((m, i) => push(m, i + 1, count.months.get(`${at.year}-${pad(i + 1)}`)));
+    } else if (level === "days") {
+      const n = new Date(at.year!, at.month!, 0).getDate();
+      for (let d = 1; d <= n; d++) push(String(d), d, count.days.get(`${at.year}-${pad(at.month!)}-${pad(d)}`));
+    }
+    return { labels, keys, photos: out.photos, videos: out.videos };
+  }, [count, level, at]);
+  const totals = series.photos.map((v, i) => (v ?? 0) + (series.videos[i] ?? 0));
   const option = useMemo(() => {
-    if (!series) return null;
-    const close = visible <= 40;
-    const totals = series.photos.map((v, i) => v + series.videos[i]);
-    const month = (v: string) => MONTHS[Number(v.slice(5, 7)) - 1];
+    if (!series.labels.length) return null;
     const type = view === "columns" ? "bar" : "line";
     const area = view === "area";
-    const common = { type, stack: view === "line" ? undefined : "a", smooth: true, showSymbol: close && type === "line", cursor: grain === "years" ? "pointer" : "default", emphasis: { disabled: true } };
+    const clickable = level !== "days";
+    const where = level === "years" ? "Year" : level === "months" ? `Month of ${at.year}` : `Day of ${MONTH_NAMES[at.month! - 1]} ${at.year}`;
+    const name = (i: number) => (level === "years" ? series.labels[i] : level === "months" ? `${MONTH_NAMES[i]} ${at.year}` : `${series.labels[i]} ${MONTH_NAMES[at.month! - 1]} ${at.year}`);
+    const common = { type, stack: view === "line" ? undefined : "a", smooth: false, connectNulls: false, showSymbol: type === "line", symbolSize: 7, cursor: clickable ? "pointer" : "default", emphasis: { disabled: true } };
     return {
-      ...base(p), grid: { left: 48, right: 16, top: 34, bottom: 72 },
+      ...base(p), grid: { left: 64, right: 16, top: 40, bottom: 52 },
       legend: { top: 0, right: 0, textStyle: { color: p.muted }, icon: "roundRect", itemWidth: 10, itemHeight: 10 },
       tooltip: { ...base(p).tooltip, trigger: "axis", axisPointer: { type: type === "bar" ? "shadow" : "line", shadowStyle: { color: "rgba(128, 128, 128, 0.14)" }, lineStyle: { color: p.muted } },
-        formatter: (d: { axisValue: string; dataIndex: number; seriesName: string; value: number; marker: string }[]) => {
-          const label = grain === "months" ? `${month(d[0].axisValue)} ${d[0].axisValue.slice(0, 4)}` : d[0].axisValue;
-          return `<b>${label}</b>: ${fmt(totals[d[0].dataIndex])}<br>` + d.map((x) => `${x.marker}${x.seriesName}: <b>${fmt(x.value)}</b>`).join("<br>") +
-            (grain === "years" ? `<br><span style="color:${p.muted}">Click to see its months</span>` : "");
-        } },
-      xAxis: { type: "category", data: series.labels, boundaryGap: type === "bar", axisLine: { lineStyle: { color: p.line } }, axisTick: { show: false },
-        axisLabel: grain === "years" ? { color: p.muted, hideOverlap: true }
-          : close ? { color: p.muted, interval: 0, hideOverlap: true, lineHeight: 16, formatter: (v: string) => (v.endsWith("-01") || visible <= 14 ? `${month(v)}\n{y|${v.slice(0, 4)}}` : month(v)), rich: { y: { color: p.ink, fontWeight: 600 } } }
-          : { color: p.muted, interval: 0, hideOverlap: true, formatter: (v: string) => (v.endsWith("-01") ? v.slice(0, 4) : "") } },
-      yAxis: { type: "value", splitLine: { lineStyle: { color: p.line } }, axisLabel: { color: p.muted } },
-      dataZoom: [{ type: "inside", start, end, zoomOnMouseWheel: "shift", moveOnMouseWheel: false },
-        { type: "slider", start, end, height: 26, bottom: 10, borderColor: p.line, fillerColor: p.soft, handleStyle: { color: p.acc },
-          textStyle: { color: p.muted }, dataBackground: { lineStyle: { color: p.light }, areaStyle: { color: p.soft } },
-          labelFormatter: (_: number, v: string) => (grain === "months" ? `${month(v)} ${v.slice(0, 4)}` : v) }],
+        formatter: (d: { dataIndex: number; seriesName: string; value: number | null; marker: string }[]) =>
+          `<b>${name(d[0].dataIndex)}</b>: ${totals[d[0].dataIndex] ? fmt(totals[d[0].dataIndex]) : "nothing"}` +
+          (totals[d[0].dataIndex] ? "<br>" + d.map((x) => `${x.marker}${x.seriesName}: <b>${fmt(x.value ?? 0)}</b>`).join("<br>") : "") +
+          (clickable && totals[d[0].dataIndex] ? `<br><span style="color:${p.muted}">Click to see its ${level === "years" ? "months" : "days"}</span>` : "") },
+      xAxis: { type: "category", data: series.labels, boundaryGap: true, name: where, nameLocation: "middle", nameGap: 32, nameTextStyle: { color: p.muted, fontSize: 12 },
+        axisLine: { lineStyle: { color: p.line } }, axisTick: { show: false }, axisLabel: { color: p.muted, interval: 0, hideOverlap: true } },
+      yAxis: { type: "value", minInterval: 1, name: "Photos and videos", nameLocation: "middle", nameGap: 46, nameTextStyle: { color: p.muted, fontSize: 12 },
+        splitLine: { lineStyle: { color: p.line } }, axisLabel: { color: p.muted } },
       series: [
-        { ...common, name: "Photos", data: series.photos, itemStyle: { color: p.acc }, lineStyle: { color: p.acc, width: 2 }, areaStyle: area ? { color: p.acc, opacity: 0.35 } : undefined, barCategoryGap: "18%" },
-        { ...common, name: "Videos", data: series.videos, itemStyle: { color: p.acc2, borderRadius: type === "bar" ? [3, 3, 0, 0] : 0 }, lineStyle: { color: p.acc2, width: 2 }, areaStyle: area ? { color: p.acc2, opacity: 0.35 } : undefined,
-          label: { show: close && view !== "line", position: "top", color: p.ink, fontSize: 12, formatter: (d: { dataIndex: number }) => (totals[d.dataIndex] ? fmt(totals[d.dataIndex]) : "") } },
+        { ...common, name: "Photos", data: series.photos, itemStyle: { color: p.acc }, lineStyle: { color: p.acc, width: 2 }, areaStyle: area ? { color: p.acc, opacity: 0.35 } : undefined, barCategoryGap: "22%" },
+        { ...common, name: "Videos", data: series.videos, itemStyle: { color: p.acc2, borderRadius: type === "bar" ? [3, 3, 0, 0] : 0 }, lineStyle: { color: p.acc2, width: 2 }, areaStyle: area ? { color: p.acc2, opacity: 0.35 } : undefined },
+        // The total over each bar, from a see-through series so it sits on top of the stack.
+        ...(view !== "line" ? [{ type: "bar", stack: "a", silent: true, data: totals.map(() => 0.0001), itemStyle: { color: "transparent" }, tooltip: { show: false },
+          label: { show: true, position: "top", color: p.ink, fontSize: 12, fontWeight: 600, formatter: (d: { dataIndex: number }) => (totals[d.dataIndex] ? fmt(totals[d.dataIndex]) : "") } }] : []),
       ],
     };
-  }, [series, view, grain, start, end, visible, p]);
-  const changeGrain = (g: "months" | "years") => { setZoom(null); setGrain(g); };
-  const openYear = (index: number) => {
-    if (grain !== "years" || !data || !series) return;
-    const year = series.labels[index];
-    const first = data.months.findIndex((m) => m.startsWith(year));
-    const last = data.months.length - 1 - [...data.months].reverse().findIndex((m) => m.startsWith(year));
-    setGrain("months");
-    setZoom([(100 * first) / data.months.length, (100 * (last + 1)) / data.months.length]);
+  }, [series, totals, view, level, at, p]);
+  const open = (index: number) => {
+    if (!totals[index]) return;
+    if (level === "years") setAt({ year: series.keys[index] });
+    else if (level === "months") setAt({ year: at.year, month: series.keys[index] });
   };
+  // The year or month before or after this one that has photos.
+  const step = (dir: -1 | 1) => {
+    if (level === "months") {
+      const i = count.list.indexOf(at.year!) + dir;
+      return count.list[i] !== undefined ? { year: count.list[i] } : null;
+    }
+    if (level === "days") {
+      const keys = [...count.months.keys()].sort();
+      const i = keys.indexOf(`${at.year}-${pad(at.month!)}`) + dir;
+      return keys[i] ? { year: Number(keys[i].slice(0, 4)), month: Number(keys[i].slice(5, 7)) } : null;
+    }
+    return null;
+  };
+  const prev = step(-1), next = step(1);
+  const shownTotal = totals.reduce((x, y) => x + y, 0);
+  const title = level === "years"
+    ? data?.busiest ? `${data.busiest} was the busiest year: ${fmt(data.busiest_count ?? 0)} photos and videos` : "Over the years"
+    : `${level === "months" ? at.year : `${MONTH_NAMES[at.month! - 1]} ${at.year}`}: ${fmt(shownTotal)} photos and videos`;
   return (
     <section id="time" className="card" aria-labelledby="timeh">
       <div className="head"><div>
-        <h2 id="timeh">{data?.busiest ? `${data.busiest} was the busiest year: ${fmt(data.busiest_count ?? 0)} photos and videos` : "Over the years"}</h2>
-        <div className="sub">{grain === "months" ? "Per month. Drag the handles under the chart, or Shift and scroll, to zoom in: months and counts show as you get closer." : "Per year. Click a year to see its months."}{data?.undated ? ` ${fmt(data.undated)} have no date and aren't shown.` : ""}</div>
+        <h2 id="timeh">{title}</h2>
+        <div className="sub">{level === "years" ? "Per year. Click a year to see its months, then a month to see its days." : level === "months" ? "Per month. Click a month to see its days." : "Per day."}
+          {level === "years" && data?.undated ? ` ${fmt(data.undated)} have no date and aren't shown.` : ""}</div>
       </div>
-        <div className="tools">
-          <Seg label="Group by" value={grain} onChange={changeGrain} options={[["months", "Months"], ["years", "Years"]] as const} />
-          <ViewPicker views={["columns", "line", "area"] as const} value={view} onChange={setView} />
-        </div>
+        <div className="tools"><ViewPicker views={["columns", "line", "area"] as const} value={view} onChange={setView} /></div>
+      </div>
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 6, minHeight: 42 }}>
+        <nav className="trail" aria-label="Where you are">
+          {level === "years" ? <b>All years</b> : <button onClick={() => setAt({})}>All years</button>}
+          {at.year && <><span aria-hidden>›</span>{level === "months" ? <b>{at.year}</b> : <button onClick={() => setAt({ year: at.year })}>{at.year}</button>}</>}
+          {at.month && <><span aria-hidden>›</span><b>{MONTH_NAMES[at.month - 1]}</b></>}
+        </nav>
+        {level !== "years" && (
+          <div className="stepper" role="group" aria-label={level === "months" ? "Change the year" : "Change the month"}>
+            <button disabled={!prev} onClick={() => prev && setAt(prev)} aria-label="Before"><ChevronLeft size={18} /></button>
+            <span className="now" style={{ textAlign: "center" }}>{level === "months" ? at.year : `${MONTHS[at.month! - 1]} ${at.year}`}</span>
+            <button disabled={!next} onClick={() => next && setAt(next)} aria-label="After"><ChevronRight size={18} /></button>
+          </div>
+        )}
       </div>
       {error ? <Problem text={error} /> : option ? (
-        <Chart option={option} height={360} merge label="Photos and videos over time" onClick={(d) => openYear(d.dataIndex)}
-          onZoom={(s, e) => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setZoom([s, e]), 120); }} />
+        <Chart option={option} height={360} label="Photos and videos over time" onClick={(d) => open(d.dataIndex)} />
       ) : <Skeleton height={360} />}
     </section>
   );
@@ -168,17 +238,30 @@ export function CalendarCard({ p }: { p: Palette }) {
       <div className="head">
         <div><h2 id="calh">Days with photos</h2>
           <div className="sub">{data?.year ? `${fmt(data.days.length)} days in ${data.year}` : ""}{busiest ? `; the busiest was ${new Date(`${busiest[0]}T12:00`).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}, with ${fmt(busiest[1])}.` : ""}</div></div>
-        {data && data.years.length > 0 && (
-          <label className="sub" style={{ display: "flex", alignItems: "center", gap: 8 }}>Year
-            <select value={data.year ?? ""} onChange={(e) => setYear(Number(e.target.value))}
-              style={{ font: "inherit", fontSize: 16, minHeight: 40, borderRadius: 10, border: "1px solid var(--line)", background: "var(--card)", color: "var(--ink)", padding: "0 10px" }}>
-              {data.years.map((y) => <option key={y}>{y}</option>)}
-            </select>
-          </label>
-        )}
+        {data && data.year && data.years.length > 0 && <YearStepper years={data.years} year={data.year} onChange={setYear} />}
       </div>
       {error ? <Problem text={error} /> : option ? <Chart option={option} height={150} label={`Photos per day in ${data?.year}`} /> : <Skeleton height={150} />}
     </section>
+  );
+}
+
+/** ‹ 2026 › with every year in a pop-up grid. Years come newest first. */
+function YearStepper({ years, year, onChange }: { years: number[]; year: number; onChange: (y: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useDismiss(ref, open, () => setOpen(false));
+  const i = years.indexOf(year);
+  return (
+    <div className="stepper" ref={ref} role="group" aria-label="Year">
+      <button disabled={i >= years.length - 1} onClick={() => onChange(years[i + 1])} aria-label="Year before"><ChevronLeft size={18} /></button>
+      <button className="now" aria-expanded={open} onClick={() => setOpen(!open)}><CalendarIcon size={14} aria-hidden style={{ marginRight: 6 }} />{year}</button>
+      <button disabled={i <= 0} onClick={() => onChange(years[i - 1])} aria-label="Year after"><ChevronRight size={18} /></button>
+      {open && (
+        <div className="years" role="listbox" aria-label="Pick a year">
+          {[...years].sort((a, b) => a - b).map((y) => <button key={y} role="option" aria-pressed={y === year} aria-selected={y === year} onClick={() => { onChange(y); setOpen(false); }}>{y}</button>)}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -190,7 +273,7 @@ export function FormatsCard({ p }: { p: Palette }) {
   const [measure, setMeasure] = usePersisted("formats.measure", "files", ["files", "bytes"] as const);
   const rows = useMemo(() => (data ?? []).map((f, i) => ({ ...f, colour: p.series[i % p.series.length] }))
     .sort((a, b) => (measure === "files" ? b.files - a.files : b.bytes - a.bytes)), [data, measure, p]);
-  const show = (v: number) => (measure === "files" ? `${fmt(v)} files` : `${gb(v)} GB`);
+  const show = (v: number) => (measure === "files" ? `${fmt(v)} files` : size(v));
   const option = useMemo(() => rows.length ? categorical(p, rows.map((r) => ({ name: r.format, value: measure === "files" ? r.files : r.bytes, colour: r.colour, tip: FORMATS[r.format]?.name ?? KINDS[r.kind] })), view, show) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rows, view, measure, p]);
@@ -200,14 +283,18 @@ export function FormatsCard({ p }: { p: Palette }) {
       <div className="head">
         <div><h2 id="fmth">Formats</h2><div className="sub">Every file in the library, {fmt(total)} in all, by kind of file. Sidecars and notes are counted too.</div></div>
         <div className="tools">
-          <Seg label="Measure" value={measure} onChange={setMeasure} options={[["files", "Files"], ["bytes", "Size"]] as const} />
+          <Seg label="Count" Icon={Ruler} value={measure} onChange={setMeasure} options={[["files", "Files"], ["bytes", "Size"]] as const} />
           <ViewPicker views={["donut", "bars", "tiles"] as const} value={view} onChange={setView} />
         </div>
       </div>
       {error ? <Problem text={error} /> : !option ? <Skeleton height={340} /> : (
         <div className="row" style={{ alignItems: "flex-start" }}>
-          <div style={{ flex: "1 1 360px" }}><Chart option={option} height={catHeight(view, rows.length)} label="Files by format" /></div>
+          <div className={view === "donut" ? "donut" : undefined} style={{ flex: "1 1 320px", alignSelf: view === "donut" ? "center" : undefined }}>
+            <Chart option={option} height={catHeight(view, rows.length)} label="Files by format" />
+            {view === "donut" && <div className="mid"><b>{measure === "files" ? fmt(total) : size(rows.reduce((a, r) => a + r.bytes, 0))}</b><span>{measure === "files" ? "files" : "in all"}</span></div>}
+          </div>
           <div className="fmt-list" style={{ flex: "1.4 1 420px" }}>
+            <div className="fmt-head" aria-hidden><span /><span>Format</span><span>What it is</span><span style={{ textAlign: "end" }}>Files</span><span style={{ textAlign: "end" }}>Size</span></div>
             {rows.map((r) => {
               const about = FORMATS[r.format];
               return (
@@ -216,7 +303,7 @@ export function FormatsCard({ p }: { p: Palette }) {
                   <b>{about ? <a href={about.url} target="_blank" rel="noreferrer noopener" title={`About ${about.name}`} style={{ color: "inherit", textDecoration: "none" }}>{r.format} <ExternalLink size={12} aria-label="(opens Wikipedia)" /></a> : r.format}</b>
                   <span className="sub">{about ? about.about : "A file the index keeps track of but doesn't read."} <span className="pill">{KINDS[r.kind] ?? r.kind}</span></span>
                   <span className="n" style={{ textAlign: "end", fontWeight: 600 }}>{fmt(r.files)}</span>
-                  <span className="n sub size" style={{ textAlign: "end", minWidth: 64 }}>{gb(r.bytes)} GB</span>
+                  <span className="n sub size" style={{ textAlign: "end" }}>{size(r.bytes)}</span>
                 </div>
               );
             })}
@@ -254,7 +341,7 @@ export function FoldersCard({ p }: { p: Palette }) {
         <div><h2 id="foldh">Folders</h2>
           <div className="sub">{open ? `The folders inside ${open.name}.` : "How the library splits into its themes, the numbered folders at the top. Click one to see the folders inside it."}</div></div>
         <div className="tools">
-          <Seg label="Measure" value={measure} onChange={setMeasure} options={[["files", "Files"], ["bytes", "Size"]] as const} />
+          <Seg label="Count" Icon={Ruler} value={measure} onChange={setMeasure} options={[["files", "Files"], ["bytes", "Size"]] as const} />
           <ViewPicker views={["bars", "donut", "tiles"] as const} value={view} onChange={setView} />
         </div>
       </div>
@@ -264,7 +351,9 @@ export function FoldersCard({ p }: { p: Palette }) {
           <span>· {fmt(open.files)} files · {gb(open.bytes)} GB</span>
         </div>
       )}
-      {error ? <Problem text={error} /> : option ? <Chart option={option} height={catHeight(view, rows.length)} label="Files by folder" onClick={(d) => click(d.name)} /> : <Skeleton height={380} />}
+      {error ? <Problem text={error} /> : !option ? <Skeleton height={380} />
+        : view === "donut" ? <DonutWith option={option} rows={rows} show={show} label="Files by folder" unit={measure === "files" ? "files" : "GB"} onPick={open ? undefined : click} />
+        : <Chart option={option} height={catHeight(view, rows.length)} label="Files by folder" onClick={(d) => click(d.name)} />}
     </section>
   );
 }
@@ -278,8 +367,10 @@ export function CamerasCard({ p }: { p: Palette }) {
   const option = useMemo(() => (rows.length ? categorical(p, rows, view, (v) => `${fmt(v)} files`) : null), [rows, view, p]);
   return (
     <section className="card" style={{ flex: "1 1 340px" }} aria-labelledby="camh">
-      <div className="head"><h2 id="camh">Cameras</h2><ViewPicker views={["bars", "donut"] as const} value={view} onChange={setView} /></div>
-      {error ? <Problem text={error} /> : option ? <Chart option={option} height={catHeight(view, rows.length)} label="Files by camera" /> : <Skeleton height={380} />}
+      <div className="head"><h2 id="camh">Cameras</h2><div className="tools"><ViewPicker views={["bars", "donut"] as const} value={view} onChange={setView} /></div></div>
+      {error ? <Problem text={error} /> : !option ? <Skeleton height={380} />
+        : view === "donut" ? <DonutWith option={option} rows={rows} show={(v) => `${fmt(v)}`} label="Files by camera" unit="files" />
+        : <Chart option={option} height={catHeight(view, rows.length)} label="Files by camera" />}
     </section>
   );
 }
