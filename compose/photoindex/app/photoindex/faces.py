@@ -63,9 +63,14 @@ def crop(connection, library, cache, face_id):
 THUMB = 360
 
 
-def thumbnail(connection, library, cache, file_id):
-    """A photo's or video's small JPEG (360 px on its long side), cut once and kept; None when there is no such file."""
-    path = os.path.join(cache, f"{int(file_id)}.jpg")
+BIG = 1280
+
+
+def thumbnail(connection, library, cache, file_id, big=False):
+    """A photo's or video's JPEG, 360 px on its long side (1280 px with big, to compare copies), cut once and
+    kept; None when there is no such file."""
+    side = BIG if big else THUMB
+    path = os.path.join(cache, "big" if big else "", f"{int(file_id)}.jpg")
     if os.path.isfile(path):
         with open(path, "rb") as file:
             return file.read()
@@ -75,14 +80,14 @@ def thumbnail(connection, library, cache, file_id):
         return None
     source = os.path.join(library, row["path"])
     if row["kind"] == "photo":
-        image = media.photo(source, long_side=THUMB * 2)
+        image = media.photo(source, long_side=side * 2)
     else:
-        image = media.frame(source, 1.0)
-    image.thumbnail((THUMB, THUMB), Image.LANCZOS)
+        image = media.frame(source, 1.0, short_side=side if big else 480)
+    image.thumbnail((side, side), Image.LANCZOS)
     buffer = io.BytesIO()
-    image.convert("RGB").save(buffer, "JPEG", quality=82)
+    image.convert("RGB").save(buffer, "JPEG", quality=85 if big else 82)
     data = buffer.getvalue()
-    os.makedirs(cache, exist_ok=True)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     temporary = path + ".part"
     with open(temporary, "wb") as file:
         file.write(data)

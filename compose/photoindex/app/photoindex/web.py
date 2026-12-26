@@ -19,7 +19,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import dashboard, db, faces, runner, thermal
+from . import dashboard, db, dupes, faces, runner, thermal
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -178,10 +178,10 @@ def create_app(settings, schedule=True) -> FastAPI:
         return Response(body, media_type="application/json")
 
     @api.get("/files/{file_id}/thumb.jpg", tags=["Library"])
-    def thumb(file_id: int):
+    def thumb(file_id: int, big: bool = False):
         c = connection()
         try:
-            data = faces.thumbnail(c, settings.library, settings.thumb_cache, file_id)
+            data = faces.thumbnail(c, settings.library, settings.thumb_cache, file_id, big)
         finally:
             c.close()
         if data is None:
@@ -197,6 +197,47 @@ def create_app(settings, schedule=True) -> FastAPI:
         kind = {".pmtiles": "application/octet-stream", ".pbf": "application/x-protobuf", ".json": "application/json",
                 ".png": "image/png"}.get(found.suffix)
         return FileResponse(found, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
+
+    @api.get("/dupes", tags=["Duplicates"])
+    def dupe_tabs():
+        c = connection()
+        try:
+            return {"tabs": dupes.tabs(c)}
+        finally:
+            c.close()
+
+    @api.get("/dupes/{tab}", tags=["Duplicates"])
+    def dupe_page(tab: str, state: str = "open", offset: int = 0, limit: int = 12):
+        if tab not in dupes.TABS or state not in ("open", "decided"):
+            raise HTTPException(404, "No such list of duplicates.")
+        items = {i.id: i for i in snap().items}
+        c = connection()
+        try:
+            return dupes.page(c, items, tab, state, max(offset, 0), min(max(limit, 1), 240))
+        finally:
+            c.close()
+
+    @api.put("/dupes/{tab}/{key}", tags=["Duplicates"])
+    def dupe_decide(tab: str, key: str, body: dict, who=Depends(gate.principal)):
+        if tab not in dupes.TABS:
+            raise HTTPException(404, "No such list of duplicates.")
+        c = connection()
+        try:
+            return dupes.decide(c, tab, key, body.get("keep") or [], who.name)
+        except dupes.Refused as error:
+            raise HTTPException(409, str(error)) from error
+        finally:
+            c.close()
+
+    @api.delete("/dupes/{tab}/{key}", tags=["Duplicates"])
+    def dupe_undo(tab: str, key: str):
+        c = connection()
+        try:
+            if not dupes.undo(c, key):
+                raise HTTPException(404, "There is no choice to undo for that group.")
+            return {"undone": key}
+        finally:
+            c.close()
 
     @api.get("/faces", tags=["People"])
     def best_faces(limit: int = 36):

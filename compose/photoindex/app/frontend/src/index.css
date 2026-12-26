@@ -207,3 +207,42 @@ tbody tr:last-child td { border-bottom: 0; }
 .trail button { border: 0; background: none; padding: 4px 8px; min-height: 32px; border-radius: 8px; color: var(--acc); font-weight: 600; }
 .trail button:hover { background: var(--soft); }
 .trail b { color: var(--ink); }
+.sections a[aria-current="page"] { color: var(--ink); font-weight: 600; }
+button.primary { background: var(--acc); border-color: var(--acc); color: #fff; }
+button.primary:hover { background: var(--acc); filter: brightness(1.08); }
+.pill.good { background: color-mix(in srgb, var(--good) 16%, transparent); color: var(--good); display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 14px; }
+.tabs button { border-radius: 99px; min-height: 38px; font-size: 14px; }
+.tabs button[aria-selected="true"] { background: var(--ink); color: var(--card); border-color: var(--ink); }
+.tabs .count { font-variant-numeric: tabular-nums; font-size: 12px; padding: 0 7px; border-radius: 99px; background: var(--soft); color: var(--muted); }
+.tabs button[aria-selected="true"] .count { background: color-mix(in srgb, var(--card) 22%, transparent); color: var(--card); }
+.dupe h3 { font-size: 17px; }
+.copies { display: grid; gap: 0 14px; overflow-x: auto; align-items: start; }
+.copy { display: grid; gap: 8px; padding: 10px; border-radius: 14px; border: 2px solid transparent; margin-bottom: 10px; }
+.copy.kept { border-color: color-mix(in srgb, var(--good) 55%, transparent); background: color-mix(in srgb, var(--good) 5%, transparent); }
+.copy.goes { opacity: .78; border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
+.copy .shot { all: unset; position: relative; display: block; cursor: zoom-in; border-radius: 10px; overflow: hidden; background: var(--soft); aspect-ratio: 4 / 3; }
+.copy .shot img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.copy .shot .zoom { position: absolute; right: 8px; top: 8px; padding: 5px; border-radius: 8px; background: rgba(0,0,0,.5); color: #fff; display: grid; }
+.copy .badge-v { position: absolute; left: 8px; bottom: 8px; display: inline-flex; gap: 5px; align-items: center; padding: 2px 8px; border-radius: 99px; background: rgba(0,0,0,.6); color: #fff; font-size: 12px; }
+.copy .keep { display: flex; align-items: center; gap: 8px; font-weight: 600; min-height: 32px; cursor: pointer; }
+.copy .keep input { width: 20px; height: 20px; accent-color: var(--good); }
+.copy .why { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; min-height: 18px; }
+.copy .why .ok { color: var(--good); display: inline-flex; gap: 3px; align-items: center; }
+.copy .why .bad { color: var(--acc2); }
+.fact-name, .fact { padding: 7px 10px; border-top: 1px solid var(--line); font-size: 14px; }
+.fact-name { color: var(--muted); font-size: 13px; }
+.fact.diff { font-weight: 600; }
+.fact.good { color: var(--good); }
+.fact .none { color: var(--muted); font-weight: 400; }
+.fact.path { font-size: 12px; color: var(--muted); word-break: break-all; font-weight: 400; }
+.dupe-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: flex-end; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.dupe-foot .sub { margin-right: auto; }
+.lightbox { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.86); display: grid; place-items: center; padding: 24px; }
+.lightbox figure { position: relative; margin: 0; max-width: min(1280px, 100%); display: grid; gap: 10px; }
+.lightbox img { max-width: 100%; max-height: calc(100vh - 140px); object-fit: contain; border-radius: 10px; margin: 0 auto; }
+.lightbox figcaption { color: #eee; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.lightbox figcaption .sub { color: #bbb; }
+.lightbox .nav, .lightbox .close { position: absolute; background: rgba(0,0,0,.55); color: #fff; border: 0; border-radius: 99px; width: 44px; padding: 0; justify-content: center; }
+.lightbox .nav { top: 40%; } .lightbox .prev { left: 8px; } .lightbox .next { right: 8px; } .lightbox .close { top: 8px; right: 8px; }
+@media (prefers-color-scheme: dark) { button.primary { color: #0b0c10; } }

@@ -5,6 +5,9 @@
                          is complete
     photoindex run       one run now
     photoindex status    the numbers, as JSON
+    photoindex dupes     the duplicate choices saved on the page and not carried out yet,
+                         as JSON for the photo tools (core.py): what to keep, what to
+                         delete, which tags to copy first. Changes nothing.
 """
 
 import argparse
@@ -65,11 +68,14 @@ def serve(settings):
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     parser = argparse.ArgumentParser(prog="photoindex")
-    parser.add_argument("command", choices=["serve", "run", "status"], nargs="?", default="serve")
+    parser.add_argument("command", choices=["serve", "run", "status", "dupes"], nargs="?", default="serve")
     args = parser.parse_args(argv)
     settings = config.load()
     if args.command == "serve":
         serve(settings)
+    elif args.command == "dupes":
+        from . import dupes
+        print(json.dumps(dupes.plan(db.connect(settings.database)), indent=2, ensure_ascii=False))
     elif args.command == "run":
         print(json.dumps(runner.run(settings), indent=2, default=str))
     else:

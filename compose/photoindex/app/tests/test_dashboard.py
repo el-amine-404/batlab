@@ -203,6 +203,19 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/v1/files/999/thumb.jpg").status_code, 404)
         self.assertIn("pause_at", self.client.get("/api/v1/heat").json())
 
+    def test_duplicate_choices_need_someone_and_the_page(self):
+        self.assertEqual(self.client.put("/api/v1/dupes/copies/abc", json={"keep": [1]}).status_code, 401)
+        self.sign_in()
+        self.assertEqual(self.client.get("/api/v1/dupes").json()["tabs"][0]["tab"], "copies")
+        self.assertEqual(self.client.get("/api/v1/dupes/copies").json()["total"], 0)
+        self.assertEqual(self.client.get("/api/v1/dupes/nope").status_code, 404)
+        self.assertEqual(self.client.put("/api/v1/dupes/copies/abc", json={"keep": [1]}).status_code, 403)
+        r = self.client.put("/api/v1/dupes/copies/abc", json={"keep": [1]}, headers={"X-Photoindex-Page": "1"})
+        self.assertEqual(r.status_code, 409)
+        r = self.client.get("/api/v1/files/1/thumb.jpg?big=true")
+        self.assertEqual(r.headers["content-type"], "image/jpeg")
+        self.assertTrue(os.path.isfile(os.path.join(self.settings.thumb_cache, "big", "1.jpg")))
+
     def test_the_page_is_served_for_its_own_routes(self):
         r = self.client.get("/map")
         self.assertIn("<title>page</title>", r.text)

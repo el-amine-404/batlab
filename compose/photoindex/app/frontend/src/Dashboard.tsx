@@ -2,6 +2,7 @@ import { Download, Image as ImageIcon, LogOut, User } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CalendarCard, CamerasCard, FoldersCard, FormatsCard, TimelineCard } from "@/cards/Charts";
+import { Duplicates } from "@/cards/Duplicates";
 import { MapCard } from "@/cards/MapCard";
 import { HeatChip, JobStrip } from "@/components/Status";
 import { Count, Problem, Skeleton } from "@/components/ui";
@@ -35,6 +36,7 @@ function Header({ me, job, heat, p, onSignedOut }: { me: Me; job: Job | null; he
         <div className="logo"><i><ImageIcon size={18} aria-hidden /></i>Photos</div>
         <nav className="sections" aria-label="Sections">
           <a href="#overview">Overview</a><a href="#map">Map</a><a href="#time">Timeline</a><a href="#people">People</a><a href="#health">Health</a>
+          <a href="#/duplicates" aria-current={location.hash === "#/duplicates" ? "page" : undefined}>Duplicates</a>
         </nav>
         <HeatChip heat={heat} job={job} p={p} />
         <div className="menu" ref={menu}>
@@ -257,6 +259,25 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
   const coverage = useData<Ring[]>("/coverage");
   const job = useData<Job>("/job", 15_000);
   const heat = useData<Heat>("/heat", 30_000);
+  // #/duplicates is a page of its own; any other #section is a part of the dashboard.
+  const [hash, setHash] = useState(location.hash);
+  useEffect(() => {
+    const changed = () => {
+      setHash(location.hash);
+      if (location.hash.startsWith("#/")) window.scrollTo(0, 0);
+      else requestAnimationFrame(() => document.getElementById(location.hash.slice(1))?.scrollIntoView());
+    };
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
+  if (hash === "#/duplicates") {
+    return (
+      <>
+        <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
+        <Duplicates />
+      </>
+    );
+  }
   return (
     <>
       <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
