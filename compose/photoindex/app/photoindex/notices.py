@@ -1,9 +1,12 @@
 """Discord cards, through Apprise, only for real events: the first build
 finished, a file went bad on the disk, the scan refused to run (once, until
-it runs again) or a run crashed (once per new error)."""
+it runs again), a run crashed (once per new error) or work keeps stopping
+for heat (HeatWatch)."""
 
+import collections
 import logging
 import os
+import time
 
 from batlab_common import notify
 
@@ -101,3 +104,49 @@ def _set(connection, key, value):
         connection.execute("DELETE FROM settings WHERE key = ?", (f"notice:{key}",))
     else:
         connection.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (f"notice:{key}", value))
+
+
+class HeatWatch:
+    """Tells when work keeps stopping for heat: at least `pauses` pauses within
+    `window` seconds, and at least half of that time spent waiting. One card,
+    then another only every `every` seconds while it goes on."""
+
+    def __init__(self, pause_at, resume_at, step=lambda: None, send=send, clock=time.monotonic,
+                 window=600, pauses=5, every=7200):
+        self.pause_at, self.resume_at, self.step, self.send, self.clock = pause_at, resume_at, step, send, clock
+        self.window, self.pauses, self.every = window, pauses, every
+        self.spans = collections.deque()  # [start, end or None, degrees]
+        self.last_card = None
+
+    def __call__(self, degrees):
+        moment = self.clock()
+        if degrees is not None:
+            self.spans.append([moment, None, degrees])
+            self.check(moment)
+        elif self.spans and self.spans[-1][1] is None:
+            self.spans[-1][1] = moment
+        while self.spans and self.spans[0][1] is not None and self.spans[0][1] < moment - self.window:
+            self.spans.popleft()
+
+    def waited(self, moment):
+        start = moment - self.window
+        return sum(min(end if end is not None else moment, moment) - max(begin, start)
+                   for begin, end, _ in self.spans if (end if end is not None else moment) > start)
+
+    def check(self, moment):
+        recent = [s for s in self.spans if s[0] >= moment - self.window]
+        share = self.waited(moment) / self.window
+        if len(recent) < self.pauses or share < 0.5:
+            return False
+        if self.last_card is not None and moment - self.last_card < self.every:
+            return False
+        self.last_card = moment
+        minutes = self.window // 60
+        fields = [("Pauses", f"{len(recent)} in the last {minutes} minutes: one every {_duration(self.window / len(recent)) if self.window / len(recent) >= 60 else f'{self.window / len(recent):.0f} s'}"),
+                  ("Waiting", f"{share * 100:.0f} % of the last {minutes} minutes"),
+                  ("Temperature", f"{recent[-1][2]:.0f} °C; work pauses above {self.pause_at:.0f} °C and goes on below {self.resume_at:.0f} °C")]
+        step = self.step()
+        if step:
+            fields.append(("Step", step))
+        self.send("Photo index keeps stopping for heat", fields, "warning")
+        return True

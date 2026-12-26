@@ -17,6 +17,11 @@ class Busy(RuntimeError):
     pass
 
 
+STEP_LABELS = {"scan": "Finding new and changed files", "tags": "Reading tags", "hash": "Hashing",
+               "vision": "Fingerprints and faces", "similar": "Listing duplicates", "scrub": "Damage check",
+               "backup": "Saving a copy of the index"}
+
+
 class Progress:
     """Writes a run's phase and counts to the runs table, at most every 2 s."""
 
@@ -68,8 +73,20 @@ def run(settings, should_stop=None, notify=notices.send):
     started = time.monotonic()
     run_id = connection.execute("INSERT INTO runs (started, status) VALUES (?, 'running')", (db.now(),)).lastrowid
     progress = Progress(connection, run_id)
-    gate = thermal.Gate(settings.temperature_file or None, settings.pause_at, settings.resume_at,
-                        on_pause=progress.paused)
+    def step():
+        row = connection.execute("SELECT phase, done, total FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if not row or not row["phase"]:
+            return None
+        label = STEP_LABELS.get(row["phase"], row["phase"])
+        return f"{label}: {row['done']:,} of the {row['total']:,} files left when this run started"
+
+    watch = notices.HeatWatch(settings.pause_at, settings.resume_at, step, notify)
+
+    def paused(degrees):
+        progress.paused(degrees)
+        watch(degrees)
+
+    gate = thermal.Gate(settings.temperature_file or None, settings.pause_at, settings.resume_at, on_pause=paused)
     detail = {}
     status = "failed"
     try:

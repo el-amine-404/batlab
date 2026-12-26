@@ -46,9 +46,11 @@ loses the file being read.
   first, so moving a whole theme is fine.
 - Files are never forgotten: a deleted file keeps its row and hashes, so a
   copy of it that comes back is recognised.
-- lab2 stays cool: at most 6 CPU threads, the lowest normal disk priority, and work waits
-  while lab2 is above 85 °C and goes on at 82 °C (the user's limit, 2026-12-25; the
-  i5-8350U throttles itself near 100 °C).
+- lab2 stays cool enough: at most 7 CPUs (one left for Frigate), the lowest normal disk
+  priority, and work waits while lab2 is above 90 °C and goes on at 86 °C (the user's
+  limit, raised from 85/82 on 2026-12-26; the i5-8350U is rated to 100 °C and throttles
+  itself before that; lab2 has no battery). When work keeps stopping for heat (5 pauses
+  in 10 minutes, half of that time waiting) a Discord card says so, at most every 2 hours.
 
 ## Fingerprints and faces
 

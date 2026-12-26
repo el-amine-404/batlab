@@ -209,3 +209,43 @@ class WebTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HeatWatchTest(unittest.TestCase):
+    def setUp(self):
+        from photoindex import notices
+        self.now = 0.0
+        self.cards = []
+        self.watch = notices.HeatWatch(90, 86, lambda: "Fingerprints and faces: 10 of 20", lambda *a: self.cards.append(a),
+                                       clock=lambda: self.now)
+
+    def cycle(self, work, wait, degrees=91):
+        self.now += work
+        self.watch(degrees)
+        self.now += wait
+        self.watch(None)
+
+    def test_a_few_pauses_say_nothing(self):
+        for _ in range(4):
+            self.cycle(60, 40)
+        self.assertEqual(self.cards, [])
+
+    def test_short_pauses_say_nothing_either(self):
+        for _ in range(10):
+            self.cycle(50, 10)
+        self.assertEqual(self.cards, [])
+
+    def test_stopping_all_the_time_sends_one_card_then_waits(self):
+        for _ in range(8):
+            self.cycle(30, 45)
+        self.assertEqual(len(self.cards), 1)
+        title, fields, kind = self.cards[0]
+        self.assertEqual((title, kind), ("Photo index keeps stopping for heat", "warning"))
+        self.assertIn("in the last 10 minutes", dict(fields)["Pauses"])
+        self.assertIn("pauses above 90 °C and goes on below 86 °C", dict(fields)["Temperature"])
+        for _ in range(60):
+            self.cycle(30, 45)
+        self.assertEqual(len(self.cards), 1)
+        for _ in range(60):
+            self.cycle(30, 45)
+        self.assertEqual(len(self.cards), 2)

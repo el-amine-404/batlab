@@ -23,11 +23,11 @@ services:
       - PHOTOINDEX_LIBRARY=/library
       - PHOTOINDEX_RUN_AT=03:00
       - PHOTOINDEX_SCRUB_GB=15
-      - PHOTOINDEX_PAUSE_AT=85
-      - PHOTOINDEX_RESUME_AT=82
+      - PHOTOINDEX_PAUSE_AT=90
+      - PHOTOINDEX_RESUME_AT=86
       - PHOTOINDEX_NOTIFY_TAG=alerts
       # The networks in /config/models, checked before use (README.md, Models).
-      - PHOTOINDEX_THREADS=4
+      - PHOTOINDEX_THREADS=6
       - PHOTOINDEX_SHA_SSCD=cd44b24db1666215b4d998da54cc724f83248a3d178c9693c22a5b28f31e27d1
       - PHOTOINDEX_SHA_DETECTOR=5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91
       - PHOTOINDEX_SHA_RECOGNISER=4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43
@@ -48,8 +48,8 @@ services:
     cap_drop:
       - ALL
     # Six of lab2's eight threads (the user's choice, 2026-12-26): the networks use 4, picture decoding 2.
-    cpus: 6
-    mem_limit: 6g
+    cpus: 7
+    mem_limit: 8g
     pids_limit: 128
     healthcheck:
       test: ["CMD", "/opt/photoindex/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health', timeout=5)"]
