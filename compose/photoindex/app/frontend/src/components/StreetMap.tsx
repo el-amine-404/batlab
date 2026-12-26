@@ -87,7 +87,16 @@ export default function StreetMap({ spots, towns, kind, approx, dark, p, onSelec
   props.current = { spots, towns, kind, onSelect };
 
   useImperativeHandle(ref, () => ({
-    flyTo: (lon, lat, zoom = 13) => map.current?.flyTo({ center: [lon, lat], zoom, speed: 1.6, essential: true }),
+    // A short ease for a place close by; a jump for one far away, which loads only the tiles where it lands
+    // (a long flight asks for every tile on the way, and the tiles come over Tailscale).
+    flyTo: (lon, lat, zoom = 13) => {
+      const m = map.current;
+      if (!m) return;
+      const here = m.getCenter();
+      const far = Math.hypot(here.lng - lon, here.lat - lat) > 0.5 || Math.abs(m.getZoom() - zoom) > 4;
+      if (far) m.jumpTo({ center: [lon, lat], zoom });
+      else m.easeTo({ center: [lon, lat], zoom, duration: 600 });
+    },
   }), []);
 
   useEffect(() => {
@@ -97,6 +106,8 @@ export default function StreetMap({ spots, towns, kind, approx, dark, p, onSelec
     const made = new maplibregl.Map({
       container: box.current, style: style(dark, p, data.current), attributionControl: { compact: true },
       center: [0, 30], zoom: 1.5, maxZoom: 19, dragRotate: false, pitchWithRotate: false,
+      // No cross-fade of labels: during a zoom the old and new counts were drawn on top of each other.
+      fadeDuration: 0, maxTileCacheSize: 600, refreshExpiredTiles: false,
     });
     map.current = made;
     made.touchZoomRotate.disableRotation();
@@ -126,13 +137,13 @@ export default function StreetMap({ spots, towns, kind, approx, dark, p, onSelec
       const f = e.features?.[0];
       if (!f) return;
       const zoom = await (made.getSource("spots") as GeoJSONSource).getClusterExpansionZoom(f.properties.cluster_id as number);
-      made.easeTo({ center: (f.geometry as unknown as Point).coordinates, zoom: zoom + 0.3 });
+      made.easeTo({ center: (f.geometry as unknown as Point).coordinates, zoom: zoom + 0.3, duration: 500 });
     });
     made.on("click", "spot", (e: MapLayerMouseEvent) => {
       const f = e.features?.[0];
       if (!f) return;
       props.current.onSelect(f.properties.i as number);
-      made.easeTo({ center: (f.geometry as unknown as Point).coordinates, zoom: Math.max(made.getZoom(), 16) });
+      made.easeTo({ center: (f.geometry as unknown as Point).coordinates, zoom: Math.max(made.getZoom(), 16), duration: 500 });
     });
     return () => { popup.remove(); made.remove(); map.current = null; };
     // The map is made once; what changes later goes through the effects below, so the view stays where it is.

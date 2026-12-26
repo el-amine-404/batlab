@@ -93,3 +93,28 @@ def thumbnail(connection, library, cache, file_id, big=False):
         file.write(data)
     os.replace(temporary, path)
     return data
+
+
+def prepare_thumbnails(connection, library, cache, gate=None, progress=None, should_stop=None, log=None):
+    """Cuts the small picture of every photo and video that has none yet, so the page never waits for the disk.
+    A file that can't be read is counted and skipped; the page tries it again when someone looks."""
+    rows = [r["id"] for r in connection.execute("SELECT id FROM files WHERE present = 1 AND kind IN ('photo', 'video') ORDER BY id")]
+    waiting = [i for i in rows if not os.path.isfile(os.path.join(cache, f"{i}.jpg"))]
+    made = failed = 0
+    if progress:
+        progress.phase("thumbs", len(waiting))
+    for done, file_id in enumerate(waiting, 1):
+        if should_stop and should_stop():
+            break
+        if gate:
+            gate.wait(should_stop)
+        try:
+            thumbnail(connection, library, cache, file_id)
+            made += 1
+        except Exception as error:  # a broken file: noted, and the run goes on
+            failed += 1
+            if log:
+                log.warning("no small picture for file %s: %s", file_id, error)
+        if progress:
+            progress(done, len(waiting))
+    return {"made": made, "failed": failed, "had": len(rows) - len(waiting)}

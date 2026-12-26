@@ -153,7 +153,7 @@ tbody tr:last-child td { border-bottom: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .fmt-list { display: flex; flex-direction: column; }
-.fmt-row { display: grid; grid-template-columns: 14px 72px 1fr 64px 76px; gap: 4px 12px; align-items: baseline; padding: 10px 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.fmt-row { display: grid; grid-template-columns: 14px 72px 1fr 64px 76px; gap: 4px 12px; align-items: start; line-height: 20px; padding: 10px 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
 .fmt-row:last-child { border-bottom: 0; }
 .fmt-row i { width: 10px; height: 10px; border-radius: 3px; align-self: center; }
 .fmt-row .sub { font-size: 13px; }
@@ -161,7 +161,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .crumb { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
 .crumb button { min-height: 32px; padding: 0 10px; font-size: 14px; }
 .map-wrap { position: relative; flex: 999 1 600px; height: 580px; border-radius: 16px; overflow: hidden; background: var(--soft); }
-.side { flex: 1 1 280px; max-height: 580px; display: flex; flex-direction: column; gap: 10px; }
+.side { flex: 1 1 280px; max-height: 580px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
 .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
 .thumbs img { width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: var(--soft); display: block; }
 .maplibregl-popup-content { background: var(--card) !important; color: var(--ink); border-radius: 12px !important; border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25) !important; padding: 8px 12px !important; font: 14px/1.45 "Geist Variable", system-ui, sans-serif; }
@@ -199,9 +199,9 @@ tbody tr:last-child td { border-bottom: 0; }
 .stepper > button:disabled { color: var(--muted); opacity: .45; cursor: default; }
 .stepper > button:not(:disabled):hover { background: var(--card); }
 .stepper .now { font-weight: 600; font-variant-numeric: tabular-nums; min-width: 72px; }
-.years { position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 8px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 12px 32px rgba(0,0,0,.22); }
-.years button { border: 0; background: none; min-height: 34px; border-radius: 8px; color: var(--ink); justify-content: center; font-variant-numeric: tabular-nums; }
-.years button:hover { background: var(--soft); }
+.years { position: absolute; top: calc(100% + 8px); right: 0; z-index: 20; display: grid; grid-template-columns: repeat(4, 68px); gap: 6px; padding: 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 12px 32px rgba(0,0,0,.22); }
+.years button { border: 0; background: var(--soft); min-height: 38px; padding: 0; border-radius: 10px; color: var(--ink); justify-content: center; font-variant-numeric: tabular-nums; font-size: 14px; }
+.years button:hover { background: var(--line); }
 .years button[aria-pressed="true"] { background: var(--acc); color: var(--on-acc, #fff); }
 .trail { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
 .trail button { border: 0; background: none; padding: 4px 8px; min-height: 32px; border-radius: 8px; color: var(--acc); font-weight: 600; }
@@ -246,3 +246,26 @@ button.primary:hover { background: var(--acc); filter: brightness(1.08); }
 .lightbox .nav, .lightbox .close { position: absolute; background: rgba(0,0,0,.55); color: #fff; border: 0; border-radius: 99px; width: 44px; padding: 0; justify-content: center; }
 .lightbox .nav { top: 40%; } .lightbox .prev { left: 8px; } .lightbox .next { right: 8px; } .lightbox .close { top: 8px; right: 8px; }
 @media (prefers-color-scheme: dark) { button.primary { color: #0b0c10; } }
+
+.fmt-row > i { width: 10px; height: 10px; border-radius: 3px; margin-top: 5px; }
+.fmt-row > b a { display: inline-flex; align-items: center; gap: 4px; }
+.maplibregl-ctrl-scale { background: color-mix(in srgb, var(--card) 80%, transparent) !important; color: var(--ink) !important; border: 1.5px solid var(--muted) !important; border-top: 0 !important; border-radius: 0 0 4px 4px; font: 500 11px "Geist Variable", system-ui, sans-serif !important; padding: 1px 6px !important; }
+.icon-btn { min-height: 26px; width: 26px; padding: 0; justify-content: center; border-radius: 7px; border: 0; background: transparent; color: var(--muted); flex: none; }
+.icon-btn:hover { background: var(--soft); color: var(--ink); }
+.with-copy { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.dl-menu { min-width: 300px !important; }
+.dl-menu a { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; color: var(--ink); text-decoration: none; }
+.dl-menu a:hover { background: var(--soft); }
+.dl-menu a svg { margin-top: 2px; color: var(--acc); flex: none; }
+.dl-menu small { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
+.thumb { position: relative; margin: 0; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--soft); }
+.thumb.loading { background: linear-gradient(90deg, var(--soft), var(--line), var(--soft)); background-size: 200% 100%; animation: shimmer 1.4s infinite linear; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .thumb.loading { animation: none; } }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb .no-pic { display: grid; place-items: center; gap: 4px; height: 100%; font-size: 11px; color: var(--muted); text-align: center; }
+.thumb .kind { position: absolute; left: 6px; bottom: 6px; padding: 3px; border-radius: 6px; background: rgba(0,0,0,.55); color: #fff; display: grid; }
+.thumb .copy-on { position: absolute; right: 4px; top: 4px; opacity: 0; transition: opacity .15s; }
+.thumb:hover .copy-on, .thumb:focus-within .copy-on { opacity: 1; }
+.thumb .copy-on .icon-btn { background: rgba(0,0,0,.55); color: #fff; }

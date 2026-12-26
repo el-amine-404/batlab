@@ -1,9 +1,10 @@
-import { Download, Image as ImageIcon, LogOut, User } from "lucide-react";
+import { FileJson, FileSpreadsheet, Image as ImageIcon, LogOut, User } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CalendarCard, CamerasCard, FoldersCard, FormatsCard, TimelineCard } from "@/cards/Charts";
 import { Duplicates } from "@/cards/Duplicates";
 import { MapCard } from "@/cards/MapCard";
+import { CopyPath, DownloadMenu, useCopyRoot } from "@/components/Actions";
 import { HeatChip, JobStrip } from "@/components/Status";
 import { Count, Problem, Skeleton } from "@/components/ui";
 import { post, type Faces, type Fix, type Health, type Heat, type Job, type Me, type Overview, type Ring } from "@/lib/api";
@@ -128,16 +129,17 @@ function RingButton({ r, total, selected, onClick, p }: { r: Ring; total: number
 
 function FixTable({ what }: { what: "gps" | "date" }) {
   const { data, error } = useData<Fix>(`/fix/${what}`);
+  const root = useCopyRoot();
   if (error) return <Problem text={error} />;
   if (!data) return <Skeleton height={120} />;
   return (
     <>
       <div className="head" style={{ margin: "22px 0 8px" }}>
         <div><h3 style={{ fontSize: 16 }}>To fix, by folder</h3><span className="sub">{fmt(data.folders)} folders</span></div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          <a className="btn" href={`/api/v1/fix/${what}/export.csv`} download><Download size={16} aria-hidden />Spreadsheet (CSV)</a>
-          <a className="btn" href={`/api/v1/fix/${what}/export.json`} download><Download size={16} aria-hidden />For the offline app (JSON)</a>
-        </div>
+        <DownloadMenu choices={[
+          { href: `/api/v1/fix/${what}/export.csv`, label: "Spreadsheet (CSV)", about: "Opens in LibreOffice or Excel: one row per file.", icon: <FileSpreadsheet size={18} aria-hidden /> },
+          { href: `/api/v1/fix/${what}/export.json`, label: "For the offline app (JSON)", about: "The files to fix, grouped by folder, for the app.", icon: <FileJson size={18} aria-hidden /> },
+        ]} />
       </div>
       {data.rows.length === 0 ? <div className="empty">Nothing to fix.</div> : (
         <div className="scroll" style={{ maxHeight: 440, overflowY: "auto" }}>
@@ -152,7 +154,7 @@ function FixTable({ what }: { what: "gps" | "date" }) {
                 const [theme, ...rest] = r.folder.split("/");
                 return (
                   <tr key={r.folder}>
-                    <td data-l="Folder" style={{ fontWeight: 500 }}>{theme}{rest.length > 0 && <span className="sub"> / {rest.join(" / ")}</span>}</td>
+                    <td data-l="Folder" style={{ fontWeight: 500 }}><span className="with-copy">{theme}{rest.length > 0 && <span className="sub"> / {rest.join(" / ")}</span>}<CopyPath path={r.folder} root={root} /></span></td>
                     <td data-l="Files" className="num">{fmt(r.files)}</td>
                     <td data-l={what === "gps" ? "No place" : "No date"} className="num"><b>{fmt(r.missing)}</b></td>
                     {what === "gps" && <td data-l="Approximate" className="num">{fmt(r.approximate)}</td>}

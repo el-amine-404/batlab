@@ -1,6 +1,7 @@
 import { Check, ChevronLeft, ChevronRight, Clapperboard, CopyCheck, Maximize2, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { CopyPath, useCopyRoot } from "@/components/Actions";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, request } from "@/lib/api";
 import { fmt, size, useData } from "@/lib/hooks";
@@ -78,6 +79,7 @@ function GroupCard({ tab, group, onDone }: { tab: string; group: Group; onDone: 
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
+  const root = useCopyRoot();
   // The best copy first, then the rest as the server sent them.
   const files = useMemo(() => [...group.files].sort((a, b) => Number(b.best) - Number(a.best)), [group.files]);
   const going = files.filter((f) => !keep.has(f.id));
@@ -147,7 +149,7 @@ function GroupCard({ tab, group, onDone }: { tab: string; group: Group; onDone: 
           </div>
         ))}
         <div className="fact-name">Where</div>
-        {files.map((f) => <div key={f.id} className="fact mono path" title={f.path}>{f.path}</div>)}
+        {files.map((f) => <div key={f.id} className="fact mono path" title={f.path}><span className="with-copy">{f.path}<CopyPath path={f.path} root={root} /></span></div>)}
       </div>
       <div className="dupe-foot">
         {problem && <Problem text={problem} />}

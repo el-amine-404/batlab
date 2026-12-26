@@ -8,7 +8,7 @@ import logging
 import os
 import time
 
-from . import db, exif, hashing, metadata, models, notices, scan, scrub, similar, thermal, vision
+from . import db, exif, faces, hashing, metadata, models, notices, scan, scrub, similar, thermal, vision
 
 log = logging.getLogger("photoindex")
 
@@ -19,7 +19,7 @@ class Busy(RuntimeError):
 
 STEP_LABELS = {"scan": "Finding new and changed files", "tags": "Reading tags", "hash": "Hashing",
                "vision": "Fingerprints and faces", "similar": "Listing duplicates", "scrub": "Damage check",
-               "backup": "Saving a copy of the index"}
+               "thumbs": "Small pictures for the page", "backup": "Saving a copy of the index"}
 
 
 class Progress:
@@ -111,6 +111,9 @@ def run(settings, should_stop=None, notify=notices.send):
         if not (should_stop and should_stop()):
             progress.phase("similar")
             detail["similar"] = dict(similar.rebuild(connection))
+        if not (should_stop and should_stop()):
+            detail["thumbs"] = faces.prepare_thumbnails(connection, settings.library, settings.thumb_cache, gate, progress,
+                                                        should_stop, log)
         vision_done = "skipped" in detail.get("vision", {}) or not vision.pending(connection)
         complete = not hashing.pending(connection) and not metadata.pending(connection) and vision_done
         if complete and not (should_stop and should_stop()):

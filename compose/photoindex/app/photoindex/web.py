@@ -177,6 +177,17 @@ def create_app(settings, schedule=True) -> FastAPI:
         body = dashboard.dumps(snap().spots()).encode()
         return Response(body, media_type="application/json")
 
+    @api.get("/places/spot", tags=["Charts"])
+    def spot_files(lon: float, lat: float, precision: str = "exact", kind: str = "all", offset: int = 0, limit: int = 48):
+        if kind not in ("all", "photos", "videos"):
+            raise HTTPException(422, "kind is all, photos or videos.")
+        return snap().spot_files(lon, lat, precision, kind, max(offset, 0), min(max(limit, 1), 200))
+
+    @api.get("/settings", tags=["Library"])
+    def page_settings():
+        """What the page needs to know: where the library is as the laptop sees it, to copy a file's path."""
+        return {"copy_root": settings.copy_root}
+
     @api.get("/files/{file_id}/thumb.jpg", tags=["Library"])
     def thumb(file_id: int, big: bool = False):
         c = connection()

@@ -26,6 +26,8 @@ services:
       - PHOTOINDEX_PAUSE_AT=90
       - PHOTOINDEX_RESUME_AT=86
       - PHOTOINDEX_NOTIFY_TAG=alerts
+      # The library as the laptop mounts it (the photos share), for Copy path on the page.
+      - PHOTOINDEX_COPY_ROOT=${PHOTOS_COPY_ROOT:-/mnt/lab2/photos/library}
       # The networks in /config/models, checked before use (README.md, Models).
       - PHOTOINDEX_THREADS=6
       - PHOTOINDEX_SHA_SSCD=cd44b24db1666215b4d998da54cc724f83248a3d178c9693c22a5b28f31e27d1

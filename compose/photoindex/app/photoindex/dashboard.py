@@ -363,6 +363,16 @@ class Snapshot:
                         index[name]])
         return {"spots": out, "towns": names}
 
+    def spot_files(self, lon, lat, level, kind="all", offset=0, limit=48):
+        """Every photo and video of one spot of the map (as spots() rounds it), newest first."""
+        wanted = [i for i in self.items if i.lat is not None and round(i.lat, 4) == round(lat, 4)
+                  and round(i.lon, 4) == round(lon, 4) and precision(i.error_m) == level
+                  and (kind == "all" or i.kind == kind.rstrip("s"))]
+        wanted.sort(key=lambda i: (i.date or (0, 0, 0), i.id), reverse=True)
+        return {"total": len(wanted), "offset": offset,
+                "files": [{"id": i.id, "kind": i.kind, "name": i.path.rsplit("/", 1)[-1], "path": i.path,
+                           "date": "%04d-%02d-%02d" % i.date if i.date else None} for i in wanted[offset:offset + limit]]}
+
     def timeline(self):
         months = collections.Counter((i.date[0], i.date[1], i.kind) for i in self.items if i.date)
         if not months:
@@ -456,7 +466,8 @@ class Cache:
 
 
 STEPS = [("scan", "Finding new and changed files"), ("tags", "Reading tags"), ("hash", "Hashing"),
-         ("vision", "Fingerprints and faces"), ("similar", "Listing duplicates"), ("scrub", "Damage check"),
+         ("vision", "Fingerprints and faces"), ("similar", "Listing duplicates"), ("thumbs", "Small pictures for the page"),
+         ("scrub", "Damage check"),
          ("backup", "Saving a copy of the index")]
 
 

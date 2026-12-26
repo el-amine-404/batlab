@@ -1,11 +1,58 @@
-import { X } from "lucide-react";
-import { lazy, Suspense, useMemo, useRef, useState } from "react";
+import { Clapperboard, ImageOff, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { Problem, Skeleton } from "@/components/ui";
 import { Seg } from "@/components/ViewPicker";
 import type { Places, Spots } from "@/lib/api";
+import { request } from "@/lib/api";
 import { fmt, useData, type Palette } from "@/lib/hooks";
+import { CopyPath, useCopyRoot } from "@/components/Actions";
 import type { Kind, MapHandle } from "@/components/StreetMap";
+
+type SpotFile = { id: number; kind: "photo" | "video"; name: string; path: string; date: string | null };
+
+/** A small picture that says so when it can't be had, and tries once more a few seconds later. */
+export function Thumb({ file, root }: { file: SpotFile; root: string }) {
+  const [tries, setTries] = useState(0);
+  const [state, setState] = useState<"loading" | "ok" | "failed">("loading");
+  const src = `/api/v1/files/${file.id}/thumb.jpg${tries ? `?try=${tries}` : ""}`;
+  const failed = () => {
+    if (tries < 1) window.setTimeout(() => { setTries(tries + 1); setState("loading"); }, 4000);
+    else setState("failed");
+  };
+  return (
+    <figure className={`thumb ${state}`} title={`${file.name}${file.date ? ` · ${file.date}` : ""}`}>
+      {state === "failed" ? <span className="no-pic"><ImageOff size={18} aria-hidden />Not readable</span>
+        : <img src={src} alt={file.name} loading="lazy" decoding="async" onLoad={() => setState("ok")} onError={failed} />}
+      {file.kind === "video" && <span className="kind" aria-label="Video"><Clapperboard size={12} aria-hidden /></span>}
+      <span className="copy-on"><CopyPath path={file.path} root={root} /></span>
+    </figure>
+  );
+}
+
+/** Every photo and video of one spot, 24 at a time. */
+function SpotFiles({ lon, lat, level, kind }: { lon: number; lat: number; level: string; kind: string }) {
+  const [files, setFiles] = useState<SpotFile[]>([]);
+  const [total, setTotal] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const root = useCopyRoot();
+  const load = async (offset: number) => {
+    setBusy(true);
+    try {
+      const r = await request<{ total: number; files: SpotFile[] }>(`/places/spot?lon=${lon}&lat=${lat}&precision=${level}&kind=${kind}&offset=${offset}&limit=24`);
+      setTotal(r.total);
+      setFiles((old) => (offset ? [...old, ...r.files] : r.files));
+    } finally { setBusy(false); }
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { setFiles([]); load(0); }, [lon, lat, level, kind]);
+  return (
+    <>
+      <div className="thumbs">{files.map((f) => <Thumb key={f.id} file={f} root={root} />)}</div>
+      {files.length < total && <button onClick={() => load(files.length)} disabled={busy}>Show {fmt(Math.min(24, total - files.length))} more of {fmt(total - files.length)}</button>}
+    </>
+  );
+}
 
 // The map library is big: it loads only with this card.
 const StreetMap = lazy(() => import("@/components/StreetMap"));
@@ -54,10 +101,7 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
                   {fmt(spot[2])} photos · {fmt(spot[3])} videos{spot[6] ? (spot[6] === spot[7] ? ` · ${spot[6]}` : ` · ${spot[6]}–${spot[7]}`) : ""}<br />
                   {spot[4] === "exact" ? "Taken right here, within about 10 m." : `Approximate: somewhere within about ${fmt((spot[5] ?? 0) / 1000)} km (the orange circle).`}
                 </div>
-                <div className="thumbs">
-                  {spot[8].map((id) => <img key={id} src={`/api/v1/files/${id}/thumb.jpg`} alt="" loading="lazy" width={180} height={180} />)}
-                </div>
-                {spot[2] + spot[3] > spot[8].length && <span className="note">The newest {spot[8].length} of {fmt(spot[2] + spot[3])}.</span>}
+                <SpotFiles lon={spot[0]} lat={spot[1]} level={spot[4]} kind={kind} />
               </>
             ) : (
               <>
@@ -69,7 +113,7 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
                     </button>
                   ))}
                 </div>
-                <span className="note">Orange circles are approximate places, as big as their precision. Town names: GeoNames. Map: © OpenStreetMap, from lab2 itself.</span>
+                <span className="note">Orange circles are approximate places, as big as their precision. The map is stored on lab2 and nothing is asked of any other server, so where your photos were taken never leaves home. Town names: GeoNames. Map: © OpenStreetMap, Protomaps.</span>
               </>
             )}
           </div>

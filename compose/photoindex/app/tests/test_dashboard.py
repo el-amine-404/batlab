@@ -112,7 +112,7 @@ class SnapshotTest(unittest.TestCase):
         self.c.execute("UPDATE runs SET paused = '86 °C'")
         job = dashboard.job(self.c, None, heat)
         # The whole step: 2 of the 6 photos and videos have their fingerprints, whatever this run did.
-        self.assertEqual((job["step"], job["steps_total"], job["pct"]), (4, 7, 33.3))
+        self.assertEqual((job["step"], job["steps_total"], job["pct"]), (4, 8, 33.3))
         self.assertEqual(job["overall"], {"done": 2, "total": 6, "unit": "files"})
         self.assertEqual([s["state"] for s in job["steps"]][2:5], ["done", "now", "next"])
         self.assertEqual(job["paused_since"], "2026-01-01T00:00:30+00:00")
@@ -122,6 +122,9 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual((t["months"][0], t["months"][-1], t["busiest"]), ("1995-07", "2019-06", 2019))
         self.assertEqual(sum(t["photos"]) + sum(t["videos"]), 4)
         self.assertEqual(sum(p + v for _, p, v in t["days"]), 4)
+        spot = self.s.spot_files(-6.84, 34.02, "exact")
+        self.assertEqual((spot["total"], spot["files"][0]["name"]), (1, "a.jpg"))
+        self.assertEqual(self.s.spot_files(-6.84, 34.02, "exact", "videos")["total"], 0)
         self.assertEqual(t["days"][-2:], [["2019-06-12", 2, 0], ["2019-06-13", 0, 1]])
         cal = self.s.calendar(2019)
         self.assertEqual(cal["days"], [("2019-06-12", 2), ("2019-06-13", 1)])
@@ -202,6 +205,15 @@ class WebTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.settings.thumb_cache, "1.jpg")))
         self.assertEqual(self.client.get("/api/v1/files/999/thumb.jpg").status_code, 404)
         self.assertIn("pause_at", self.client.get("/api/v1/heat").json())
+        os.remove(os.path.join(self.settings.thumb_cache, "1.jpg"))
+        from photoindex import faces as faces_module
+        c = db.connect(self.settings.database)
+        add(c, "a/missing.jpg")
+        made = faces_module.prepare_thumbnails(c, self.settings.library, self.settings.thumb_cache)
+        c.close()
+        self.assertEqual((made["made"], made["failed"]), (1, 1))
+        self.assertTrue(os.path.isfile(os.path.join(self.settings.thumb_cache, "1.jpg")))
+        self.assertEqual(self.client.get("/api/v1/settings").json(), {"copy_root": ""})
 
     def test_duplicate_choices_need_someone_and_the_page(self):
         self.assertEqual(self.client.put("/api/v1/dupes/copies/abc", json={"keep": [1]}).status_code, 401)

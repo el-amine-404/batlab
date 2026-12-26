@@ -29,6 +29,7 @@ class Settings:
     face_cache: str
     thumb_cache: str
     maps: str
+    copy_root: str
     static: str
 
 
@@ -54,5 +55,7 @@ def load():
         face_cache=os.path.join(config, "cache", "faces"),
         thumb_cache=os.path.join(config, "cache", "thumbs"),
         maps=os.path.join(config, "maps"),
+        # The library as the laptop sees it (the share mounted in Dolphin), for the page's Copy path buttons.
+        copy_root=os.environ.get("PHOTOINDEX_COPY_ROOT", "").rstrip("/"),
         static=os.environ.get("PHOTOINDEX_STATIC", "/opt/photoindex/static"),
     )
