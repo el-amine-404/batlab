@@ -15,8 +15,9 @@ def add(connection, path, kind="photo", size=1000, md5="m", taken=None, offset=N
     ext = path.rsplit(".", 1)[-1]
     cursor = connection.execute(
         "INSERT INTO files (path, kind, ext, size, mtime_ns, ctime_ns, inode, dev, first_seen, last_seen, data_md5, "
-        "verified_at, meta_stamp) VALUES (?, ?, ?, ?, 1, 1, ?, 1, 'x', 'x', ?, ?, 's')",
-        (path, kind, ext, size, abs(hash(path)) % 10**9, md5 and f"{md5}-{path}", verified))
+        "hashed_at, verified_at, meta_stamp) VALUES (?, ?, ?, ?, 1, 1, ?, 1, 'x', 'x', ?, ?, ?, 's')",
+        (path, kind, ext, size, abs(hash(path)) % 10**9, md5 and f"{md5}-{path}", md5 and "2026-01-01T00:00:00+00:00",
+         verified or (md5 and "2026-01-01T00:00:00+00:00")))
     fid = cursor.lastrowid
     connection.execute("INSERT INTO meta (file_id, date_taken, date_offset, gps_lat, gps_lon, gps_error_m, make, model) "
                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (fid, taken, offset, lat, lon, error, make, model))

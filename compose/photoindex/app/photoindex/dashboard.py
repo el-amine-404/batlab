@@ -21,7 +21,7 @@ import time
 from . import db, thermal
 
 ROWS = """
-SELECT f.id, f.path, f.kind, f.ext, f.size, f.data_md5, f.hash_error, f.meta_error, f.verified_at,
+SELECT f.id, f.path, f.kind, f.ext, f.size, f.data_md5, f.hash_error, f.meta_error, f.hashed_at, f.verified_at,
        m.date_taken, m.date_offset, m.gps_lat, m.gps_lon, m.gps_error_m, m.make, m.model, m.duration_s,
        s.date_taken AS side_date, s.gps_lat AS side_lat, s.gps_lon AS side_lon, s.gps_error_m AS side_error,
        p.data_md5 AS pic_md5, p.error AS pic_error, p.faces AS pic_faces
@@ -68,7 +68,10 @@ class Item:
         self.ext = (row["ext"] or "").lower()
         self.folder = os.path.dirname(row["path"])
         self.theme = row["path"].split("/", 1)[0] if "/" in row["path"] else ""
-        self.md5, self.hash_error, self.verified_at = row["data_md5"], row["hash_error"], row["verified_at"]
+        self.md5, self.hash_error = row["data_md5"], row["hash_error"]
+        # Hashing stamps verified_at too: only a later stamp is a damage check (scrub.py) reading it again.
+        verified, hashed = row["verified_at"], row["hashed_at"]
+        self.verified_at = verified if verified and hashed and verified > hashed else None
         if row["side_lat"] is not None:
             self.lat, self.lon, self.error_m, self.place_by_hand = row["side_lat"], row["side_lon"], row["side_error"], True
         else:
