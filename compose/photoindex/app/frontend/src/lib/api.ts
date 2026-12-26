@@ -61,5 +61,15 @@ export type Format = { format: string; files: number; bytes: number; kind: strin
 export type Folder = { name: string; files: number; bytes: number; children: { name: string; files: number; bytes: number }[] };
 export type Camera = { camera: string; files: number };
 export type Health = { checked_30_days: number; rot: number; unstable: number; unreadable_tags: number; hash_errors: number; moved_week: number; gone_week: number };
-export type Job = { running: boolean; temperature: number | null; phase?: string; label?: string; pct?: number; done?: number; total?: number; eta?: string | null; paused?: string | null };
+export type Step = { key: string; label: string; state: "done" | "now" | "next" };
+export type Job = {
+  running: boolean; temperature: number | null; phase?: string; label?: string; pct?: number; done?: number; total?: number;
+  bytes_done?: number; bytes_total?: number; rate?: number | null; unit?: "bytes" | "files" | null; eta?: string | null;
+  paused?: string | null; paused_since?: string | null; paused_minutes?: number | null; started?: string; steps?: Step[];
+  step?: number; steps_total?: number; last_finished?: string | null; last_status?: string | null;
+};
+export type Heat = { now: number | null; pause_at: number; resume_at: number; samples: [string, number | null, boolean][]; paused_since: string | null };
+/** [lon, lat, photos, videos, precision, error_m, first year, last year, a few file ids, town index] */
+export type Spot = [number, number, number, number, string, number | null, number | null, number | null, number[], number];
+export type Spots = { spots: Spot[]; towns: string[] };
 export type Faces = { faces: { id: number; folder: string; score: number }[]; total: number };

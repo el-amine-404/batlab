@@ -90,6 +90,31 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(places["top"][0]["name"], "Rabat, Morocco")
         self.assertIn("Paris", " ".join(t["name"] for t in places["top"]))
 
+    def test_spots_keep_street_detail_and_formats_list_every_kind(self):
+        found = self.s.spots()
+        spots = {(s[0], s[1]): s for s in found["spots"]}
+        self.assertEqual(found["towns"][spots[(-6.84, 34.02)][9]], "Rabat, Morocco")
+        self.assertEqual(len(spots), 3)
+        self.assertEqual(spots[(-6.84, 34.02)][2:5], [1, 0, "exact"])
+        self.assertEqual(spots[(-6.841, 34.021)][4:6], ["5km", 5000])
+        add(self.c, "13 Old/scan.jpg.xmp.bak", kind="other")
+        formats = {f["format"]: f for f in dashboard.Snapshot(self.c).formats()}
+        self.assertEqual(formats["XMP"]["kind"], "sidecar")
+        self.assertEqual(formats["BAK"]["kind"], "other")
+
+    def test_the_job_names_its_steps(self):
+        self.c.execute("INSERT INTO runs (started, status, phase, done, total) VALUES (?, 'running', 'vision', 5, 10)",
+                       (db.now(),))
+        heat = dashboard.Heat(os.path.join(self.tmp, "index.db"), None)
+        heat.samples.extend([("2026-01-01T00:00:00+00:00", 80, False, "vision"),
+                             ("2026-01-01T00:00:30+00:00", 86, True, "vision"),
+                             ("2026-01-01T00:01:00+00:00", 85, True, "vision")])
+        self.c.execute("UPDATE runs SET paused = '86 °C'")
+        job = dashboard.job(self.c, None, heat)
+        self.assertEqual((job["step"], job["steps_total"], job["pct"]), (4, 7, 50.0))
+        self.assertEqual([s["state"] for s in job["steps"]][2:5], ["done", "now", "next"])
+        self.assertEqual(job["paused_since"], "2026-01-01T00:00:30+00:00")
+
     def test_charts(self):
         t = self.s.timeline()
         self.assertEqual((t["months"][0], t["months"][-1], t["busiest"]), ("1995-07", "2019-06", 2019))
@@ -97,6 +122,9 @@ class SnapshotTest(unittest.TestCase):
         cal = self.s.calendar(2019)
         self.assertEqual(cal["days"], [("2019-06-12", 2), ("2019-06-13", 1)])
         self.assertEqual(self.s.cameras()[0], {"camera": "Apple iPhone 12 Pro", "files": 2})
+        add(self.c, "x/1.jpg", make="samsung", model="SM-G530H")
+        add(self.c, "x/2.jpg", make="SAMSUNG", model="SAMSUNG SM-G530H")
+        self.assertIn({"camera": "Samsung SM-G530H", "files": 2}, dashboard.Snapshot(self.c).cameras())
         self.assertEqual(self.s.formats()[0]["format"], "JPG")
         self.assertEqual([f["name"] for f in self.s.folders()], ["01 Family", "13 Old"])
 
@@ -155,6 +183,21 @@ class WebTest(unittest.TestCase):
         self.assertEqual(image.headers["content-type"], "image/jpeg")
         self.assertTrue(os.path.isfile(os.path.join(self.settings.face_cache, f"{faces['faces'][0]['id']}.jpg")))
         self.assertEqual(self.client.get("/api/v1/job").json()["running"], False)
+
+    def test_map_files_are_read_in_ranges_and_thumbnails_are_kept(self):
+        self.sign_in()
+        os.makedirs(self.settings.maps)
+        with open(os.path.join(self.settings.maps, "world.pmtiles"), "wb") as f:
+            f.write(bytes(range(256)) * 4)
+        r = self.client.get("/api/v1/map/world.pmtiles", headers={"Range": "bytes=10-19"})
+        self.assertEqual((r.status_code, r.content), (206, bytes(range(10, 20))))
+        self.assertEqual(self.client.get("/api/v1/map/../index.db").status_code, 404)
+        self.assertEqual(self.client.get("/api/v1/places/spots").json(), {"spots": [], "towns": []})
+        r = self.client.get("/api/v1/files/1/thumb.jpg")
+        self.assertEqual(r.headers["content-type"], "image/jpeg")
+        self.assertTrue(os.path.isfile(os.path.join(self.settings.thumb_cache, "1.jpg")))
+        self.assertEqual(self.client.get("/api/v1/files/999/thumb.jpg").status_code, 404)
+        self.assertIn("pause_at", self.client.get("/api/v1/heat").json())
 
     def test_the_page_is_served_for_its_own_routes(self):
         r = self.client.get("/map")

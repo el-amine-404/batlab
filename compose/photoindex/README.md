@@ -118,8 +118,21 @@ check. A strip at the top shows the build while one runs.
   or JSON (`/api/v1/fix/{date,gps}/export.json`) for the offline app.
 - **Place names**: the nearest town of 15,000 people or more, from
   GeoNames' `cities15000` (CC BY 4.0, in `photoindex/data`), worked out
-  here: no outside service sees a place. The map is ECharts on a world
-  outline served by the page itself.
+  here: no outside service sees a place.
+- **The map**: MapLibre on lab2's own copy of Protomaps' OpenStreetMap
+  build, in `/config/maps` (`maps.sh` fetches it): the world down to towns
+  (1.6 GB) and street level in the countries with photos (about 13 GB). Only
+  whole countries' boxes are downloaded, so Protomaps never learns a place;
+  looking at the map asks lab2 alone. Places within about 10 m are one dot;
+  dots gather into numbered circles until zoomed in, and an approximate
+  place is an orange circle as big as its precision. A click shows the
+  newest photos taken there (thumbnails cut once, kept in
+  `/config/cache/thumbs`). To add a country, add its box to `maps.sh` and
+  run it again.
+- **Heat**: the chip in the top bar shows lab2's temperature over the last
+  12 hours (read every 30 s, kept in memory) and where work waited.
+- **Charts**: each one can be drawn another way (bars, donut, tiles, line,
+  area); the choice is kept in the browser.
 - **Faces**: each crop is cut from its photo the first time it is shown, and
   kept in `/config/cache/faces`.
 - **API**: `/api/v1/…`, its reference at `/docs`; only `/api/v1/health` is

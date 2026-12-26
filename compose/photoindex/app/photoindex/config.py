@@ -27,6 +27,8 @@ class Settings:
     threads: int
     accounts: str
     face_cache: str
+    thumb_cache: str
+    maps: str
     static: str
 
 
@@ -50,5 +52,7 @@ def load():
         threads=int(os.environ.get("PHOTOINDEX_THREADS", 4)),
         accounts=os.path.join(config, "accounts.db"),
         face_cache=os.path.join(config, "cache", "faces"),
+        thumb_cache=os.path.join(config, "cache", "thumbs"),
+        maps=os.path.join(config, "maps"),
         static=os.environ.get("PHOTOINDEX_STATIC", "/opt/photoindex/static"),
     )

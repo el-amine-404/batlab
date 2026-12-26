@@ -58,3 +58,33 @@ def crop(connection, library, cache, face_id):
         file.write(data)
     os.replace(temporary, path)
     return data
+
+
+THUMB = 360
+
+
+def thumbnail(connection, library, cache, file_id):
+    """A photo's or video's small JPEG (360 px on its long side), cut once and kept; None when there is no such file."""
+    path = os.path.join(cache, f"{int(file_id)}.jpg")
+    if os.path.isfile(path):
+        with open(path, "rb") as file:
+            return file.read()
+    row = connection.execute("SELECT path, kind FROM files WHERE id = ? AND present = 1 AND kind IN ('photo', 'video')",
+                             (int(file_id),)).fetchone()
+    if not row:
+        return None
+    source = os.path.join(library, row["path"])
+    if row["kind"] == "photo":
+        image = media.photo(source, long_side=THUMB * 2)
+    else:
+        image = media.frame(source, 1.0)
+    image.thumbnail((THUMB, THUMB), Image.LANCZOS)
+    buffer = io.BytesIO()
+    image.convert("RGB").save(buffer, "JPEG", quality=82)
+    data = buffer.getvalue()
+    os.makedirs(cache, exist_ok=True)
+    temporary = path + ".part"
+    with open(temporary, "wb") as file:
+        file.write(data)
+    os.replace(temporary, path)
+    return data

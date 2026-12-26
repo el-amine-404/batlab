@@ -35,6 +35,11 @@ LEFT JOIN pictures p ON p.file_id = f.id
 WHERE f.present = 1 AND f.kind IN ('photo', 'video')"""
 
 APPROXIMATE_M = 1000
+MAKERS = {"samsung": "Samsung", "apple": "Apple", "huawei": "Huawei", "xiaomi": "Xiaomi", "nikon": "Nikon",
+          "nikon corporation": "Nikon", "canon": "Canon", "sony": "Sony", "infinix": "Infinix", "oppo": "OPPO",
+          "lge": "LG", "lg electronics": "LG", "motorola": "Motorola", "google": "Google", "oneplus": "OnePlus",
+          "hmd global": "Nokia", "nokia": "Nokia", "tecno": "TECNO", "realme": "realme", "gopro": "GoPro",
+          "dji": "DJI", "fujifilm": "Fujifilm", "olympus imaging corp.": "Olympus", "panasonic": "Panasonic"}
 ZONE = re.compile(r"([+-]\d\d:?\d\d|Z)$")
 
 
@@ -81,7 +86,11 @@ class Item:
         self.date_by_hand = bool(row["side_date"] and self.date)
         self.zone = bool(row["date_offset"] or (text and ZONE.search(str(text).strip())))
         make, model = (row["make"] or "").strip(), (row["model"] or "").strip()
-        self.camera = model if model.lower().startswith(make.lower()) or not make else f"{make} {model}".strip()
+        # One spelling per maker: phones write "samsung", "SAMSUNG" or "Samsung".
+        make = MAKERS.get(make.lower(), make)
+        if model.lower().startswith(make.lower()) and make:
+            model = model[len(make):].strip()
+        self.camera = f"{make} {model}".strip() if make else model
         self.duration = row["duration_s"] or 0
         if row["pic_error"] and row["pic_md5"] == self.md5:
             self.vision = "failed"
@@ -154,6 +163,9 @@ class Snapshot:
         self.unreadable = one("SELECT COUNT(*) FROM files WHERE present = 1 AND kind IN ('photo', 'video') "
                               "AND meta_error IS NOT NULL")
         self.faces_total = one("SELECT COUNT(*) FROM faces")
+        self.others = [dict(r) for r in connection.execute(
+            "SELECT upper(COALESCE(NULLIF(ext, ''), '?')) AS format, kind, COUNT(*) AS files, SUM(size) AS bytes "
+            "FROM files WHERE present = 1 AND kind NOT IN ('photo', 'video') GROUP BY 1, 2")]
         self.similar = dict(connection.execute("SELECT kind, COUNT(*) FROM similar GROUP BY kind").fetchall())
 
     def _ago(self, days):
@@ -322,6 +334,35 @@ class Snapshot:
         return {"points": points, "top": top[:40], "places": len(top),
                 "with_place": sum(p["photos"] + p["videos"] for p in points)}
 
+    def spots(self):
+        if getattr(self, "_spots", None) is None:
+            self._spots = self._make_spots()
+        return self._spots
+
+    def _make_spots(self):
+        """Every place about 10 m wide, for the street map: its counts, years and a few files to show."""
+        found = collections.defaultdict(lambda: {"photos": 0, "videos": 0, "error_m": 0, "from": None, "to": None,
+                                                 "ids": []})
+        for i in sorted((i for i in self.items if i.lat is not None), key=lambda i: i.date or (0, 0, 0), reverse=True):
+            spot = found[(round(i.lat, 4), round(i.lon, 4), precision(i.error_m))]
+            spot["photos" if i.kind == "photo" else "videos"] += 1
+            spot["error_m"] = max(spot["error_m"], i.error_m or 0)
+            if i.date:
+                spot["from"] = min(spot["from"] or 9999, i.date[0])
+                spot["to"] = max(spot["to"] or 0, i.date[0])
+            if len(spot["ids"]) < 8:
+                spot["ids"].append(i.id)
+        names, index, finder, out = [], {}, towns(), []
+        for k, v in found.items():
+            town = finder.near(k[0], k[1])
+            name = f"{town[0]}, {town[1]}" if town else ""
+            if name not in index:
+                index[name] = len(names)
+                names.append(name)
+            out.append([k[1], k[0], v["photos"], v["videos"], k[2], v["error_m"] or None, v["from"], v["to"], v["ids"],
+                        index[name]])
+        return {"spots": out, "towns": names}
+
     def timeline(self):
         months = collections.Counter((i.date[0], i.date[1], i.kind) for i in self.items if i.date)
         if not months:
@@ -354,7 +395,9 @@ class Snapshot:
             row["files"] += 1
             row["bytes"] += i.size
             row["kind"] = i.kind
-        return sorted(({"format": k, **v} for k, v in found.items()), key=lambda r: -r["files"])
+        rows = [{"format": k, **v} for k, v in found.items()]
+        rows += [{"format": r["format"], "kind": r["kind"], "files": r["files"], "bytes": r["bytes"] or 0} for r in self.others]
+        return sorted(rows, key=lambda r: -r["files"])
 
     def folders(self):
         themes = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
@@ -410,34 +453,94 @@ class Cache:
             return self.value
 
 
-def job(connection, sensor):
-    """The running build, for the strip at the top: its step, how far, when it should end."""
+STEPS = [("scan", "Finding new and changed files"), ("tags", "Reading tags"), ("hash", "Hashing"),
+         ("vision", "Fingerprints and faces"), ("similar", "Listing duplicates"), ("scrub", "Damage check"),
+         ("backup", "Saving a copy of the index")]
+
+
+class Heat:
+    """lab2's temperature, and whether the run was paused, every 30 s for the last 12 hours (in memory)."""
+
+    def __init__(self, database, sensor, every=30, keep=1440):
+        self.database, self.sensor, self.every = database, sensor, every
+        self.samples = collections.deque(maxlen=keep)
+        self.lock = threading.Lock()
+
+    def sample(self):
+        degrees = thermal.read(self.sensor) if self.sensor else None
+        paused, phase = False, None
+        try:
+            connection = db.connect(self.database)
+            try:
+                run = connection.execute("SELECT status, phase, paused FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+            finally:
+                connection.close()
+            if run and run["status"] == "running":
+                paused, phase = bool(run["paused"]), run["phase"]
+        except Exception:
+            pass
+        with self.lock:
+            self.samples.append((db.now(), degrees, paused, phase))
+
+    def loop(self, stop):
+        while not stop.is_set():
+            self.sample()
+            stop.wait(self.every)
+
+    def history(self):
+        with self.lock:
+            return list(self.samples)
+
+    def paused_since(self):
+        since = None
+        for at, _degrees, paused, _phase in reversed(self.history()):
+            if not paused:
+                break
+            since = at
+        return since
+
+    def paused_minutes(self, since_iso):
+        """Minutes paused since the run started, from the samples (they cover 12 hours at most)."""
+        return round(sum(self.every for at, _d, paused, _p in self.history() if paused and at >= since_iso) / 60)
+
+
+def job(connection, sensor, heat=None):
+    """The running build, for the strip at the top: its steps, how far, how fast, when it should end."""
     run = connection.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
     temperature = thermal.read(sensor) if sensor else None
     if not run or run["status"] != "running":
-        return {"running": False, "temperature": temperature}
-    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=15)).isoformat(timespec="seconds")
-    phase, left, per_second = run["phase"], None, None
+        last = run["finished"] if run else None
+        return {"running": False, "temperature": temperature, "last_finished": last,
+                "last_status": run["status"] if run else None}
+    window = 900
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=window)).isoformat(timespec="seconds")
+    phase, rate, unit, left = run["phase"], None, None, None
     if phase == "hash":
         done = connection.execute("SELECT COALESCE(SUM(size), 0) FROM files WHERE hashed_at >= ?", (since,)).fetchone()[0]
-        per_second = done / 900
+        rate, unit = done / window, "bytes"
         left = max(run["bytes_total"] - run["bytes_done"], 0)
         pct = 100 * run["bytes_done"] / run["bytes_total"] if run["bytes_total"] else 0
     else:
         if phase == "vision":
-            per_second = connection.execute("SELECT COUNT(*) FROM pictures WHERE at >= ?", (since,)).fetchone()[0] / 900
+            rate = connection.execute("SELECT COUNT(*) FROM pictures WHERE at >= ?", (since,)).fetchone()[0] / window
+            unit = "files"
         left = max(run["total"] - run["done"], 0)
         pct = 100 * run["done"] / run["total"] if run["total"] else 0
-    steps = {"scan": "Looking for new and changed files", "tags": "Reading tags", "hash": "Hashing",
-             "vision": "Fingerprints and faces", "similar": "Listing duplicates", "scrub": "Damage check",
-             "backup": "Saving a copy of the index"}
     eta = None
-    if per_second:
-        eta = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=left / per_second)).isoformat(
+    if rate:
+        eta = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=left / rate)).isoformat(
             timespec="minutes")
-    return {"running": True, "phase": phase, "label": steps.get(phase, phase), "pct": round(pct, 1),
-            "done": run["done"], "total": run["total"], "eta": eta, "paused": run["paused"],
-            "started": run["started"], "temperature": temperature}
+    keys = [k for k, _ in STEPS]
+    at = keys.index(phase) if phase in keys else -1
+    steps = [{"key": k, "label": label, "state": "done" if i < at else "now" if i == at else "next"}
+             for i, (k, label) in enumerate(STEPS)]
+    labels = dict(STEPS)
+    return {"running": True, "phase": phase, "label": labels.get(phase, phase), "pct": round(pct, 1),
+            "done": run["done"], "total": run["total"], "bytes_done": run["bytes_done"], "bytes_total": run["bytes_total"],
+            "rate": rate, "unit": unit, "eta": eta, "paused": run["paused"],
+            "paused_since": heat.paused_since() if heat and run["paused"] else None,
+            "paused_minutes": heat.paused_minutes(run["started"]) if heat else None,
+            "started": run["started"], "temperature": temperature, "steps": steps, "step": at + 1, "steps_total": len(STEPS)}
 
 
 def dumps(value):

@@ -7,7 +7,6 @@ already turned by ffmpeg."""
 
 import io
 import json
-import re
 import subprocess
 
 from PIL import Image, ImageOps
@@ -62,6 +61,19 @@ def keyframes(path, timeout=120):
     if not frames and errors:
         raise RuntimeError(errors[0][0][:300])
     return frames
+
+
+def frame(path, t=1.0, short_side=480, timeout=60):
+    """One frame near second t (the first one when the video is shorter)."""
+    scale = f"scale='if(gt(iw,ih),-2,{short_side})':'if(gt(iw,ih),{short_side},-2)'"
+    for at in (t, 0.0):
+        process = subprocess.run(
+            ["ffmpeg", "-v", "error", "-threads", "2", "-ss", f"{at:.3f}", "-i", path, "-frames:v", "1",
+             "-vf", scale, "-f", "image2pipe", "-c:v", "png", "-"], capture_output=True, timeout=timeout)
+        images = _split_png(process.stdout)
+        if images:
+            return images[0]
+    raise RuntimeError("no frame could be read")
 
 
 def _split_png(data):

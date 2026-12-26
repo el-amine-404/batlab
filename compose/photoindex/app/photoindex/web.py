@@ -28,7 +28,7 @@ gate = Gate("photoindex", PERMISSIONS, user_default=[], key_default=KEY_DEFAULT,
 
 # The page loads only its own files; the face crops are its own too.
 PAGE_POLICY = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
-               "script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+               "script-src 'self'; worker-src 'self' blob:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
                "form-action 'self'; object-src 'none'")
 
 FIX_NAMES = {"gps": "photos-without-an-exact-place", "date": "photos-without-a-date"}
@@ -51,11 +51,13 @@ def create_app(settings, schedule=True) -> FastAPI:
     cache = dashboard.Cache(settings.database)
     sensor = settings.temperature_file or thermal.find_sensor()
     stop = threading.Event()
+    heat = dashboard.Heat(settings.database, sensor)
 
     @asynccontextmanager
     async def lifespan(_app):
         set_threads("photoindex")
         accounts.announce(log)
+        threading.Thread(target=heat.loop, args=(stop,), name="heat", daemon=True).start()
         worker = None
         if schedule:
             worker = threading.Thread(target=scheduler, args=(settings, stop), name="runs", daemon=True)
@@ -159,9 +161,42 @@ def create_app(settings, schedule=True) -> FastAPI:
     def job():
         c = connection()
         try:
-            return dashboard.job(c, sensor)
+            return dashboard.job(c, sensor, heat)
         finally:
             c.close()
+
+    @api.get("/heat", tags=["System"])
+    def heat_history():
+        samples = heat.history()
+        return {"now": samples[-1][1] if samples else None, "pause_at": settings.pause_at, "resume_at": settings.resume_at,
+                "samples": [[at, degrees, paused] for at, degrees, paused, _phase in samples],
+                "paused_since": heat.paused_since()}
+
+    @api.get("/places/spots", tags=["Charts"])
+    def spots():
+        body = dashboard.dumps(snap().spots()).encode()
+        return Response(body, media_type="application/json")
+
+    @api.get("/files/{file_id}/thumb.jpg", tags=["Library"])
+    def thumb(file_id: int):
+        c = connection()
+        try:
+            data = faces.thumbnail(c, settings.library, settings.thumb_cache, file_id)
+        finally:
+            c.close()
+        if data is None:
+            raise HTTPException(404, "No such photo or video.")
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    @api.get("/map/{rest:path}", tags=["Charts"], include_in_schema=False)
+    def map_file(rest: str):
+        """The street map's own files (/config/maps): tiles (read in ranges), fonts and icons."""
+        found = _file_in(Path(settings.maps), rest)
+        if not found:
+            raise HTTPException(404, "The map isn't there: see the README, The map.")
+        kind = {".pmtiles": "application/octet-stream", ".pbf": "application/x-protobuf", ".json": "application/json",
+                ".png": "image/png"}.get(found.suffix)
+        return FileResponse(found, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
 
     @api.get("/faces", tags=["People"])
     def best_faces(limit: int = 36):

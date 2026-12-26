@@ -2,7 +2,6 @@
 @import "@fontsource-variable/geist-mono";
 
 :root {
-  color-scheme: light dark;
   --bg: light-dark(#f4f4f5, #0a0a0b);
   --card: light-dark(#ffffff, #141416);
   --line: light-dark(#e4e4e7, #26262b);
@@ -16,9 +15,16 @@
   --accsoft: light-dark(#eef0ff, #1d2140);
 }
 * { box-sizing: border-box; min-width: 0; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 "Geist Variable", system-ui, sans-serif; overflow-x: clip; }
+/* The colour scheme is the body's, not the root's: an extension's frame (Bitwarden's
+   "Save login") then keeps its own see-through background instead of a white box,
+   which browsers paint when a frame's scheme differs from the page's. */
+html { background: #f4f4f5; }
+@media (prefers-color-scheme: dark) { html { background: #0a0a0b; } }
+iframe { color-scheme: normal; }
+body { color-scheme: light dark; margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 "Geist Variable", system-ui, sans-serif; overflow-x: clip; }
 a { color: var(--acc); }
 html { scroll-padding-top: 84px; scroll-behavior: smooth; }
+[hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 .n { font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 .mono { font-family: "Geist Mono Variable", monospace; }
@@ -107,3 +113,48 @@ tbody tr:last-child td { border-bottom: 0; }
   .stack td { display: flow-root; border: 0; padding: 3px 0; padding-inline-start: 8em; text-align: start; }
   .stack td::before { content: attr(data-l); float: inline-start; width: 7.5em; margin-inline-start: -8em; color: var(--muted); }
 }
+
+.pop { position: absolute; right: 0; top: 50px; width: min(440px, calc(100vw - 24px)); background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28); z-index: 10; }
+.chip.btn-chip { cursor: pointer; }
+.chip.btn-chip:hover { background: var(--soft); }
+.picker { display: inline-flex; padding: 3px; gap: 2px; border-radius: 12px; background: var(--soft); }
+.picker button { border: 0; background: none; min-height: 36px; width: 40px; padding: 0; justify-content: center; border-radius: 9px; color: var(--muted); }
+.picker button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.job { padding: 12px 16px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); font-size: 14px; }
+.job > button { width: 100%; border: 0; background: none; padding: 0; min-height: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; text-align: start; }
+.job > button:hover { background: none; }
+.pulse { width: 9px; height: 9px; border-radius: 99px; background: var(--acc); box-shadow: 0 0 0 4px var(--accsoft); animation: pulse 1.6s ease-in-out infinite; flex: none; }
+.pulse.paused { background: var(--acc2); box-shadow: 0 0 0 4px color-mix(in srgb, var(--acc2) 25%, transparent); animation: none; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 7px transparent; } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 14px; }
+.step { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; background: var(--soft); font-size: 13px; line-height: 1.35; }
+.step[data-state="now"] { box-shadow: inset 0 0 0 1.5px var(--acc); }
+.step[data-state="next"] { color: var(--muted); }
+.facts { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 12px; color: var(--muted); }
+.facts b { color: var(--ink); font-weight: 600; }
+.spin { animation: spin 1.2s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+.fmt-list { display: flex; flex-direction: column; }
+.fmt-row { display: grid; grid-template-columns: 14px 64px 1fr auto auto; gap: 4px 12px; align-items: baseline; padding: 10px 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.fmt-row:last-child { border-bottom: 0; }
+.fmt-row i { width: 10px; height: 10px; border-radius: 3px; align-self: center; }
+.fmt-row .sub { font-size: 13px; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 99px; background: var(--soft); color: var(--muted); font-size: 12px; font-weight: 500; }
+.crumb { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
+.crumb button { min-height: 32px; padding: 0 10px; font-size: 14px; }
+.map-wrap { position: relative; flex: 999 1 600px; height: 580px; border-radius: 16px; overflow: hidden; background: var(--soft); }
+.side { flex: 1 1 280px; max-height: 580px; display: flex; flex-direction: column; gap: 10px; }
+.thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+.thumbs img { width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: var(--soft); display: block; }
+.maplibregl-popup-content { background: var(--card) !important; color: var(--ink); border-radius: 12px !important; border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25) !important; padding: 8px 12px !important; font: 14px/1.45 "Geist Variable", system-ui, sans-serif; }
+.maplibregl-popup-tip { display: none; }
+.maplibregl-ctrl-attrib { background: color-mix(in srgb, var(--card) 80%, transparent) !important; color: var(--muted); }
+.maplibregl-ctrl-attrib a { color: var(--muted) !important; }
+.maplibregl-ctrl-group { background: var(--card) !important; border: 1px solid var(--line); box-shadow: none !important; }
+.maplibregl-ctrl-group button { min-height: 0; border-radius: 0; }
+.maplibregl-ctrl-group button + button { border-top: 1px solid var(--line) !important; }
+@media (prefers-color-scheme: dark) { .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1); } }
+@media (max-width: 600px) { .map-wrap { height: 460px; } .fmt-row { grid-template-columns: 14px 56px 1fr auto; } .fmt-row .size { display: none; } }
