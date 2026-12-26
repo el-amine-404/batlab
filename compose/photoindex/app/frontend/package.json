@@ -13,17 +13,17 @@
     "@fontsource-variable/geist-mono": "5.3.1",
     "@protomaps/basemaps": "5.7.2",
     "echarts": "6.1.0",
-    "lucide-react": "1.77.0",
-    "maplibre-gl": "6.22.0",
+    "lucide-react": "1.96.0",
+    "maplibre-gl": "6.23.1",
     "pmtiles": "4.5.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.0",
-    "typescript": "7.0.2",
-    "vite": "8.3.8"
+    "@vitejs/plugin-react": "6.4.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
   }
 }
