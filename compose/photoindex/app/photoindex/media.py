@@ -1,9 +1,9 @@
 """Pictures out of photos and videos, turned as people see them.
 
 Photos are decoded once at up to 1280 px on the long side (JPEG decodes
-straight at that size); HEIC through pillow-heif. Videos give their
-keyframes only (no full decode), one every max(5 s, length / 60), at 480 px
-on the short side, already turned by ffmpeg."""
+straight at that size); HEIC through pillow-heif. Videos give one frame
+every max(5 s, length / 60), reached by seeking, at 480 px on the short side,
+already turned by ffmpeg."""
 
 import io
 import json
@@ -39,23 +39,29 @@ def duration(path):
         return None
 
 
-def keyframes(path, timeout=1800):
-    """[(seconds, Image)] of the video's keyframes, spread over its length."""
+def keyframes(path, timeout=120):
+    """[(seconds, Image)] spread over the video: one every max(5 s, length / 60).
+
+    Each frame is reached by seeking to the keyframe before that second, so
+    only a little of the file is read: the library disk is slow (USB 2)."""
     length = duration(path) or 0
     every = max(5.0, length / MAX_FRAMES) if length else 5.0
     scale = "scale='if(gt(iw,ih),-2,480)':'if(gt(iw,ih),480,-2)'"
-    select = f"select='isnan(prev_selected_t)+gte(t-prev_selected_t\\,{every:.3f})'"
-    process = subprocess.run(
-        ["ffmpeg", "-v", "info", "-nostats", "-threads", "2", "-skip_frame", "nokey", "-i", path,
-         "-vf", f"{select},{scale},showinfo", "-fps_mode", "vfr", "-frames:v", str(MAX_FRAMES),
-         "-f", "image2pipe", "-c:v", "png", "-"],
-        capture_output=True, timeout=timeout)
-    times = [float(t) for t in re.findall(rb"pts_time:([\d.]+)", process.stderr)]
-    images = _split_png(process.stdout)
-    if not images and process.returncode != 0:
-        tail = process.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or ["ffmpeg failed"]
-        raise RuntimeError(tail[0][:300])
-    return [(times[i] if i < len(times) else None, image) for i, image in enumerate(images)]
+    frames, errors = [], []
+    t = 0.0
+    while t < max(length, 0.001) and len(frames) < MAX_FRAMES:
+        process = subprocess.run(
+            ["ffmpeg", "-v", "error", "-threads", "2", "-ss", f"{t:.3f}", "-i", path, "-frames:v", "1",
+             "-vf", scale, "-f", "image2pipe", "-c:v", "png", "-"], capture_output=True, timeout=timeout)
+        images = _split_png(process.stdout)
+        if images:
+            frames.append((round(t, 3), images[0]))
+        elif process.returncode != 0:
+            errors.append(process.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or ["ffmpeg failed"])
+        t += every
+    if not frames and errors:
+        raise RuntimeError(errors[0][0][:300])
+    return frames
 
 
 def _split_png(data):
