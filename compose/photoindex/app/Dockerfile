@@ -26,9 +26,10 @@ RUN printf '#!/bin/sh\nexec env PYTHONPATH=/opt/photoindex:/opt/batlab-common /o
       > /usr/local/bin/photoindex && chmod 755 /usr/local/bin/photoindex
 USER 1000:1000
 EXPOSE 8080
-# Idle disk priority and a lower CPU priority: the library shares its disk with
-# Frigate's recordings, and the box with live services.
-ENTRYPOINT ["ionice", "-c3", "nice", "-n", "10", "/opt/photoindex/.venv/bin/python", "-m", "photoindex"]
+# The lowest normal disk priority (best effort, 7) and a lower CPU priority. Not
+# "idle": the library shares its disk with Frigate, which writes all the time,
+# so idle got the disk at 33 MB/s (2026-12-26).
+ENTRYPOINT ["ionice", "-c2", "-n7", "nice", "-n", "10", "/opt/photoindex/.venv/bin/python", "-m", "photoindex"]
 CMD ["serve"]
 
 # The tests, against the image as built. A failing test fails the build, so
