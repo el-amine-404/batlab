@@ -23,6 +23,7 @@ from . import db, thermal
 ROWS = """
 SELECT f.id, f.path, f.kind, f.ext, f.size, f.data_md5, f.hash_error, f.meta_error, f.hashed_at, f.verified_at,
        m.date_taken, m.date_offset, m.gps_lat, m.gps_lon, m.gps_error_m, m.make, m.model, m.duration_s,
+       m.width, m.height, p.width AS pic_width, p.height AS pic_height,
        s.date_taken AS side_date, s.gps_lat AS side_lat, s.gps_lon AS side_lon, s.gps_error_m AS side_error,
        p.data_md5 AS pic_md5, p.error AS pic_error, p.faces AS pic_faces
 FROM files f
@@ -66,7 +67,7 @@ def parse_date(text):
 class Item:
     __slots__ = ("id", "path", "folder", "theme", "kind", "ext", "size", "md5", "hash_error", "verified_at",
                  "lat", "lon", "error_m", "place_by_hand", "date", "zone", "date_by_hand", "camera", "duration",
-                 "vision", "faces")
+                 "vision", "faces", "maker", "pixels")
 
     def __init__(self, row):
         self.id, self.path, self.kind, self.size = row["id"], row["path"], row["kind"], row["size"] or 0
@@ -91,6 +92,10 @@ class Item:
         if model.lower().startswith(make.lower()) and make:
             model = model[len(make):].strip()
         self.camera = f"{make} {model}".strip() if make else model
+        self.maker = make
+        # Real pixels, as decoded by the fingerprint step, before what the tags say.
+        width, height = row["pic_width"] or row["width"], row["pic_height"] or row["height"]
+        self.pixels = (width, height) if width and height else None
         self.duration = row["duration_s"] or 0
         if row["pic_error"] and row["pic_md5"] == self.md5:
             self.vision = "failed"
@@ -411,30 +416,57 @@ class Snapshot:
         rows += [{"format": r["format"], "kind": r["kind"], "files": r["files"], "bytes": r["bytes"] or 0} for r in self.others]
         return sorted(rows, key=lambda r: -r["files"])
 
-    def folders(self):
-        themes = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
+    def folders(self, path=""):
+        """The folders right inside one folder of the library ("" for the themes), with what each holds."""
+        prefix = path.strip("/")
+        depth = len(prefix.split("/")) if prefix else 0
+        found = collections.defaultdict(lambda: {"files": 0, "bytes": 0, "deeper": False})
+        loose = {"files": 0, "bytes": 0}
         for i in self.items:
             parts = i.path.split("/")
-            theme = parts[0] if len(parts) > 1 else "(top)"
-            folder = parts[1] if len(parts) > 2 else "(in the theme itself)"
-            cell = themes[theme][folder]
-            cell[0] += 1
-            cell[1] += i.size
-        return [{"name": theme, "files": sum(c[0] for c in kids.values()), "bytes": sum(c[1] for c in kids.values()),
-                 "children": sorted(({"name": k, "files": c[0], "bytes": c[1]} for k, c in kids.items()),
-                                    key=lambda c: -c["bytes"])}
-                for theme, kids in sorted(themes.items())]
+            if prefix and parts[:depth] != prefix.split("/"):
+                continue
+            rest = parts[depth:]
+            if len(rest) == 1:
+                loose["files"] += 1
+                loose["bytes"] += i.size
+                continue
+            cell = found[rest[0]]
+            cell["files"] += 1
+            cell["bytes"] += i.size
+            cell["deeper"] = cell["deeper"] or len(rest) > 2
+        rows = [{"name": k, "path": f"{prefix}/{k}" if prefix else k, **v} for k, v in found.items()]
+        if loose["files"]:
+            rows.append({"name": "(files right here)", "path": None, "deeper": False, **loose})
+        rows.sort(key=lambda r: (-r["files"], r["name"]))
+        return {"path": prefix, "files": sum(r["files"] for r in rows), "bytes": sum(r["bytes"] for r in rows),
+                "folders": rows}
 
     def cameras(self, limit=10):
-        counts = collections.Counter(i.camera or "" for i in self.items)
-        unknown = counts.pop("", 0)
-        top = counts.most_common(limit)
-        other = sum(counts.values()) - sum(n for _, n in top)
-        rows = [{"camera": k, "files": n} for k, n in top]
-        if other:
-            rows.append({"camera": "Other cameras", "files": other})
+        """The cameras with the most files, and what the files say about each: years used, the biggest photo and
+        video it made (real pixels when the fingerprint step has decoded them)."""
+        by = collections.defaultdict(list)
+        for i in self.items:
+            by[i.camera or ""].append(i)
+        unknown = by.pop("", [])
+        ranked = sorted(by.items(), key=lambda kv: -len(kv[1]))
+        top, rest = ranked[:limit], ranked[limit:]
+
+        def biggest(items, kind):
+            sizes = [i.pixels for i in items if i.kind == kind and i.pixels]
+            return list(max(sizes, key=lambda wh: wh[0] * wh[1])) if sizes else None
+
+        rows = []
+        for name, items in top:
+            years = [i.date[0] for i in items if i.date]
+            rows.append({"camera": name, "maker": items[0].maker, "files": len(items),
+                         "photos": sum(1 for i in items if i.kind == "photo"), "videos": sum(1 for i in items if i.kind == "video"),
+                         "from": min(years) if years else None, "to": max(years) if years else None,
+                         "photo_px": biggest(items, "photo"), "video_px": biggest(items, "video")})
+        if rest:
+            rows.append({"camera": "Other cameras", "files": sum(len(v) for _, v in rest), "group": len(rest)})
         if unknown:
-            rows.append({"camera": "No camera in the tags", "files": unknown})
+            rows.append({"camera": "No camera in the tags", "files": len(unknown)})
         return rows
 
     def health(self):
@@ -466,9 +498,22 @@ class Cache:
 
 
 STEPS = [("scan", "Finding new and changed files"), ("tags", "Reading tags"), ("hash", "Hashing"),
-         ("vision", "Fingerprints and faces"), ("similar", "Listing duplicates"), ("thumbs", "Small pictures for the page"),
+         ("vision", "Fingerprints and faces"), ("similar", "Listing duplicates"), ("thumbs", "Thumbnails"),
          ("scrub", "Damage check"),
          ("backup", "Saving a copy of the index")]
+
+
+STEP_ABOUT = {
+    "scan": "Walks the whole library and notes the files that are new, changed, moved or gone.",
+    "tags": "Reads each new or changed file's tags with ExifTool: date, place, camera, people.",
+    "hash": "Reads every byte of each new file to make its own fingerprint (BLAKE3), to find exact copies and, later, damage.",
+    "vision": "Looks at each photo and video: a fingerprint of what it shows (for look-alike copies) and every face in it.",
+    "similar": "Compares the fingerprints and lists the copies and look-alikes for the Duplicates page. Takes seconds.",
+    "thumbs": "Makes the small preview of each photo and video (360 px) once, so the map and the Duplicates page "
+              "show them at once instead of reading the big file from the USB disk while you wait.",
+    "scrub": "Reads 15 GB of old files again and compares them with their fingerprint, to catch a disk that silently changed them.",
+    "backup": "Saves a clean copy of the index itself (not the photos) for the nightly backup.",
+}
 
 
 class Heat:
@@ -556,7 +601,7 @@ def job(connection, sensor, heat=None):
             timespec="minutes")
     keys = [k for k, _ in STEPS]
     at = keys.index(phase) if phase in keys else -1
-    steps = [{"key": k, "label": label, "state": "done" if i < at else "now" if i == at else "next"}
+    steps = [{"key": k, "label": label, "about": STEP_ABOUT.get(k, ""), "state": "done" if i < at else "now" if i == at else "next"}
              for i, (k, label) in enumerate(STEPS)]
     labels = dict(STEPS)
     if overall and overall["total"]:

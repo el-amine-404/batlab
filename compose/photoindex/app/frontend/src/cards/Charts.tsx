@@ -4,20 +4,20 @@ import { useMemo, useRef, useState } from "react";
 import { base, Chart } from "@/components/Chart";
 import { Problem, Skeleton } from "@/components/ui";
 import { Seg, ViewPicker } from "@/components/ViewPicker";
-import type { Calendar, Camera, Folder, Format, Timeline } from "@/lib/api";
+import type { Calendar, Camera, Folders, Format, Timeline } from "@/lib/api";
 import { FORMATS, KINDS } from "@/lib/formats";
 import { escapeHtml as esc, fmt, gb, size, useDismiss, usePersisted, useData, type Palette } from "@/lib/hooks";
 
-type Row = { name: string; value: number; colour: string; tip?: string };
-type Cat = "bars" | "donut" | "tiles";
+export type Row = { name: string; value: number; colour: string; tip?: string };
+export type Cat = "bars" | "donut" | "tiles";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** One list of named numbers as bars, a donut or tiles, labelled on the chart itself. */
-function categorical(p: Palette, rows: Row[], view: Cat, show: (v: number) => string, clickable = false) {
+export function categorical(p: Palette, rows: Row[], view: Cat, show: (v: number) => string, clickable = false) {
   const b = base(p);
   const total = rows.reduce((a, r) => a + r.value, 0) || 1;
-  const tip = (r: Row) => `<b>${esc(r.name)}</b><br>${show(r.value)} · ${fmt((100 * r.value) / total, 1)} %${r.tip ? `<br><span style="color:${p.muted}">${esc(r.tip)}</span>` : ""}${clickable ? `<br><span style="color:${p.muted}">Click to open</span>` : ""}`;
+  const tip = (r: Row) => `<b>${esc(r.name)}</b><br>${show(r.value)} · ${fmt((100 * r.value) / total, 1)} %${r.tip ? `<br><span style="color:${p.muted}">${esc(r.tip)}</span>` : ""}${clickable && !r.tip ? `<br><span style="color:${p.muted}">Click to open</span>` : ""}`;
   const cursor = clickable ? "pointer" : "default";
   const byName = (d: { name: string }) => tip(rows.find((r) => r.name === d.name) ?? rows[0]);
   if (view === "donut") {
@@ -63,10 +63,10 @@ function categorical(p: Palette, rows: Row[], view: Cat, show: (v: number) => st
 }
 
 const SMALL = 0.025;
-const catHeight = (view: Cat, rows: number) => (view === "bars" ? Math.max(160, rows * 46 + 24) : view === "donut" ? 260 : 340);
+export const catHeight = (view: Cat, rows: number) => (view === "bars" ? Math.max(160, rows * 46 + 24) : view === "donut" ? 260 : 340);
 
 /** The donut with its total in the middle and every name, count and share in a list beside it. */
-function DonutWith({ option, rows, show, label, unit, onPick }: {
+export function DonutWith({ option, rows, show, label, unit, onPick }: {
   option: Parameters<typeof Chart>[0]["option"]; rows: Row[]; show: (v: number) => string; label: string; unit: string; onPick?: (name: string) => void;
 }) {
   const total = rows.reduce((a, r) => a + r.value, 0) || 1;
@@ -315,62 +315,113 @@ export function FormatsCard({ p }: { p: Palette }) {
 }
 
 export function FoldersCard({ p }: { p: Palette }) {
-  const { data, error } = useData<Folder[]>("/folders", 300_000);
+  const [path, setPath] = useState("");
+  const { data, error } = useData<Folders>(`/folders?path=${encodeURIComponent(path)}`, 300_000);
   const [view, setView] = usePersisted("folders.view", "bars", ["bars", "donut", "tiles"] as const);
   const [measure, setMeasure] = usePersisted("folders.measure", "files", ["files", "bytes"] as const);
-  const [theme, setTheme] = useState<string | null>(null);
   const value = (x: { files: number; bytes: number }) => (measure === "files" ? x.files : x.bytes);
-  const show = (v: number) => (measure === "files" ? `${fmt(v)} files` : `${gb(v)} GB`);
-  const open = data?.find((t) => t.name === theme) ?? null;
-  const rows: Row[] = useMemo(() => {
-    if (!data) return [];
-    const colourOf = new Map(data.map((t, i) => [t.name, p.series[i % (p.series.length - 1)]]));
-    if (open) return [...open.children].sort((a, b) => value(b) - value(a)).map((c) => ({ name: c.name, value: value(c), colour: colourOf.get(open.name)!, tip: `${fmt(c.files)} files · ${gb(c.bytes)} GB` }));
-    return [...data].sort((a, b) => value(b) - value(a)).map((t) => ({ name: t.name, value: value(t), colour: colourOf.get(t.name)!, tip: `${t.children.length} folders · ${fmt(t.files)} files · ${gb(t.bytes)} GB` }));
+  const show = (v: number) => (measure === "files" ? `${fmt(v)} files` : size(v));
+  const rows: (Row & { path: string | null; deeper: boolean })[] = useMemo(() => (data?.folders ?? [])
+    .map((f, i) => ({ name: f.name, path: f.path, deeper: f.deeper, value: value(f), colour: f.path ? p.series[i % (p.series.length - 1)] : p.muted,
+      tip: `${fmt(f.files)} files · ${size(f.bytes)}${f.deeper ? " · click to see the folders inside" : " · only files inside"}` }))
+    .sort((a, b) => b.value - a.value),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, open, measure, p]);
-  const option = useMemo(() => (rows.length ? categorical(p, rows, view, show, !open) : null),
+  [data, measure, p]);
+  const option = useMemo(() => (rows.length ? categorical(p, rows, view, show, rows.some((r) => r.deeper)) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rows, view, p, open]);
-  const click = (name: string) => {
-    if (!open && data?.some((t) => t.name === name)) setTheme(name);
+    [rows, view, p]);
+  const open = (name: string) => {
+    const row = rows.find((r) => r.name === name);
+    // Only a folder with folders inside opens: one holding only files has nothing more to show.
+    if (row?.path && row.deeper) setPath(row.path);
   };
+  const parts = path ? path.split("/") : [];
   return (
     <section className="card" style={{ flex: "999 1 560px" }} aria-labelledby="foldh">
       <div className="head">
         <div><h2 id="foldh">Folders</h2>
-          <div className="sub">{open ? `The folders inside ${open.name}.` : "How the library splits into its themes, the numbered folders at the top. Click one to see the folders inside it."}</div></div>
+          <div className="sub">{path ? "Click a folder to go inside it, as deep as the folders go." : "How the library splits into its themes, the numbered folders at the top. Click one to go inside it, then further down."}</div></div>
         <div className="tools">
           <Seg label="Count" Icon={Ruler} value={measure} onChange={setMeasure} options={[["files", "Files"], ["bytes", "Size"]] as const} />
           <ViewPicker views={["bars", "donut", "tiles"] as const} value={view} onChange={setView} />
         </div>
       </div>
-      {open && (
-        <div className="crumb" style={{ marginBottom: 10 }}>
-          <button onClick={() => setTheme(null)}><ArrowLeft size={16} aria-hidden />All themes</button><span>/</span><b style={{ color: "var(--ink)" }}>{open.name}</b>
-          <span>· {fmt(open.files)} files · {gb(open.bytes)} GB</span>
-        </div>
-      )}
+      <nav className="trail" aria-label="Folder" style={{ marginBottom: 10 }}>
+        {parts.length ? <button onClick={() => setPath("")}><ArrowLeft size={14} aria-hidden /> All themes</button> : <b>All themes</b>}
+        {parts.map((part, i) => (
+          <span key={i} style={{ display: "contents" }}><span aria-hidden>/</span>
+            {i === parts.length - 1 ? <b>{part}</b> : <button onClick={() => setPath(parts.slice(0, i + 1).join("/"))}>{part}</button>}
+          </span>
+        ))}
+        {data && <span className="sub">· {fmt(data.files)} files · {size(data.bytes)}</span>}
+      </nav>
       {error ? <Problem text={error} /> : !option ? <Skeleton height={380} />
-        : view === "donut" ? <DonutWith option={option} rows={rows} show={show} label="Files by folder" unit={measure === "files" ? "files" : "GB"} onPick={open ? undefined : click} />
-        : <Chart option={option} height={catHeight(view, rows.length)} label="Files by folder" onClick={(d) => click(d.name)} />}
+        : view === "donut" ? <DonutWith option={option} rows={rows} show={show} label="Files by folder" unit={measure === "files" ? "files" : "GB"} onPick={open} />
+        : <Chart option={option} height={catHeight(view, rows.length)} label="Files by folder" onClick={(d) => open(d.name)} />}
     </section>
   );
 }
 
+// Each maker's own site: "Specs" searches only there, so the answer is the maker's page for the model.
+const MAKER_SITES: Record<string, string> = {
+  Apple: "support.apple.com", Samsung: "samsung.com", Nikon: "nikon.com", Canon: "canon.com", Sony: "sony.com", Huawei: "huawei.com",
+  Xiaomi: "mi.com", Infinix: "infinixmobility.com", OPPO: "oppo.com", LG: "lg.com", Motorola: "motorola.com", Google: "store.google.com",
+  OnePlus: "oneplus.com", Nokia: "nokia.com", TECNO: "tecno-mobile.com", realme: "realme.com", GoPro: "gopro.com", DJI: "dji.com",
+  Fujifilm: "fujifilm.com", Olympus: "olympus-imaging.com", Panasonic: "panasonic.com",
+};
+const px = (wh?: [number, number] | null) => (wh ? `${wh[0]} × ${wh[1]}` : "—");
+const mp = (wh?: [number, number] | null) => (wh ? `${fmt((wh[0] * wh[1]) / 1e6, 1)} MP` : "");
+const videoName = (wh?: [number, number] | null) => {
+  if (!wh) return "";
+  const short = Math.min(...wh);
+  return short >= 2160 ? "4K" : short >= 1440 ? "1440p" : short >= 1080 ? "Full HD" : short >= 720 ? "HD" : `${short}p`;
+};
+
+function specsLink(c: Camera) {
+  if (!c.maker) return null;
+  const model = c.camera.startsWith(c.maker) ? c.camera.slice(c.maker.length).trim() : c.camera;
+  const site = MAKER_SITES[c.maker];
+  const q = `${c.maker} ${model} specifications${site ? ` site:${site}` : ""}`;
+  return `https://duckduckgo.com/?q=${encodeURIComponent(q)}`;
+}
+
 export function CamerasCard({ p }: { p: Palette }) {
   const { data, error } = useData<Camera[]>("/cameras", 300_000);
-  const [view, setView] = usePersisted("cameras.view", "bars", ["bars", "donut"] as const);
+  const [view, setView] = usePersisted("cameras.view", "table", ["table", "bars", "donut"] as const);
   const rows: Row[] = useMemo(() => (data ?? []).map((c, i) => ({
     name: c.camera, value: c.files, colour: view === "bars" ? (c.camera.startsWith("Other") || c.camera.startsWith("No camera") ? p.muted : p.acc) : p.series[i % p.series.length],
   })), [data, view, p]);
-  const option = useMemo(() => (rows.length ? categorical(p, rows, view, (v) => `${fmt(v)} files`) : null), [rows, view, p]);
+  const option = useMemo(() => (rows.length && view !== "table" ? categorical(p, rows, view, (v) => `${fmt(v)} files`) : null), [rows, view, p]);
   return (
-    <section className="card" style={{ flex: "1 1 340px" }} aria-labelledby="camh">
-      <div className="head"><h2 id="camh">Cameras</h2><div className="tools"><ViewPicker views={["bars", "donut"] as const} value={view} onChange={setView} /></div></div>
-      {error ? <Problem text={error} /> : !option ? <Skeleton height={380} />
-        : view === "donut" ? <DonutWith option={option} rows={rows} show={(v) => `${fmt(v)}`} label="Files by camera" unit="files" />
-        : <Chart option={option} height={catHeight(view, rows.length)} label="Files by camera" />}
+    <section className="card" style={{ flex: "1 1 100%" }} aria-labelledby="camh">
+      <div className="head"><div><h2 id="camh">Cameras</h2>
+        <div className="sub">What made the photos and videos. Sizes are the biggest the library holds from each, measured from the pictures themselves. Specs opens the maker's own pages for the model (through DuckDuckGo, which then sees the model's name).</div></div>
+        <div className="tools"><ViewPicker views={["table", "bars", "donut"] as const} value={view} onChange={setView} /></div></div>
+      {error ? <Problem text={error} /> : !data ? <Skeleton height={380} />
+        : view === "table" ? (
+          <div className="scroll"><table className="stack cams">
+            <thead><tr><th scope="col">Camera</th><th scope="col">Used</th><th scope="col" className="num">Photos</th><th scope="col" className="num">Videos</th>
+              <th scope="col">Biggest photo</th><th scope="col">Biggest video</th><th scope="col"><span className="visually-hidden">Specs</span></th></tr></thead>
+            <tbody>
+              {data.map((c) => {
+                const link = specsLink(c);
+                const extra = c.photos === undefined;
+                return (
+                  <tr key={c.camera}>
+                    <td data-l="Camera" style={{ fontWeight: 600 }}>{c.camera}{c.group ? <span className="sub"> · {c.group} cameras</span> : null}</td>
+                    <td data-l="Used" className="sub">{c.from ? (c.from === c.to ? c.from : `${c.from}–${c.to}`) : extra ? "" : "—"}</td>
+                    <td data-l="Photos" className="num">{extra ? fmt(c.files) : fmt(c.photos ?? 0)}</td>
+                    <td data-l="Videos" className="num">{extra ? "" : fmt(c.videos ?? 0)}</td>
+                    <td data-l="Biggest photo">{extra ? "" : <>{px(c.photo_px)} <span className="sub">{mp(c.photo_px)}</span></>}</td>
+                    <td data-l="Biggest video">{extra ? "" : <>{px(c.video_px)} <span className="sub">{videoName(c.video_px)}</span></>}</td>
+                    <td data-l="Specs">{link && <a className="btn small" href={link} target="_blank" rel="noreferrer noopener" title={`The maker's pages for ${c.camera}`}><ExternalLink size={14} aria-hidden />Specs</a>}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table></div>
+        ) : view === "donut" ? <DonutWith option={option!} rows={rows} show={(v) => `${fmt(v)}`} label="Files by camera" unit="files" />
+        : <Chart option={option!} height={catHeight("bars", rows.length)} label="Files by camera" />}
     </section>
   );
 }

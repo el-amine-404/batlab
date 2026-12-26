@@ -128,12 +128,19 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(t["days"][-2:], [["2019-06-12", 2, 0], ["2019-06-13", 0, 1]])
         cal = self.s.calendar(2019)
         self.assertEqual(cal["days"], [("2019-06-12", 2), ("2019-06-13", 1)])
-        self.assertEqual(self.s.cameras()[0], {"camera": "Apple iPhone 12 Pro", "files": 2})
+        self.assertEqual((self.s.cameras()[0]["camera"], self.s.cameras()[0]["files"]), ("Apple iPhone 12 Pro", 2))
         add(self.c, "x/1.jpg", make="samsung", model="SM-G530H")
         add(self.c, "x/2.jpg", make="SAMSUNG", model="SAMSUNG SM-G530H")
-        self.assertIn({"camera": "Samsung SM-G530H", "files": 2}, dashboard.Snapshot(self.c).cameras())
+        self.assertIn(("Samsung SM-G530H", 2), [(c["camera"], c["files"]) for c in dashboard.Snapshot(self.c).cameras()])
         self.assertEqual(self.s.formats()[0]["format"], "JPG")
-        self.assertEqual([f["name"] for f in self.s.folders()], ["01 Family", "13 Old"])
+        top = self.s.folders()
+        self.assertEqual([f["name"] for f in top["folders"]], ["01 Family", "13 Old"])
+        self.assertTrue(next(f for f in top["folders"] if f["name"] == "01 Family")["deeper"])
+        inside = self.s.folders("01 Family")
+        self.assertEqual((inside["folders"][0]["name"], inside["folders"][0]["path"], inside["files"]), ("Eid", "01 Family/Eid", 3))
+        self.assertEqual(self.s.folders("01 Family/Eid")["folders"][0]["name"], "(files right here)")
+        cam = self.s.cameras()[0]
+        self.assertEqual((cam["camera"], cam["maker"], cam["from"], cam["to"]), ("Apple iPhone 12 Pro", "Apple", 2019, 2019))
 
 
 class WebTest(unittest.TestCase):

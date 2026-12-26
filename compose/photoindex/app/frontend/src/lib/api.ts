@@ -58,10 +58,12 @@ export type Places = { points: Point[]; top: { name: string; photos: number; vid
 export type Timeline = { months: string[]; photos: number[]; videos: number[]; days: [string, number, number][]; busiest?: number; busiest_count?: number; undated: number };
 export type Calendar = { years: number[]; year: number | null; days: [string, number][] };
 export type Format = { format: string; files: number; bytes: number; kind: string };
-export type Folder = { name: string; files: number; bytes: number; children: { name: string; files: number; bytes: number }[] };
-export type Camera = { camera: string; files: number };
+export type FolderRow = { name: string; path: string | null; files: number; bytes: number; deeper: boolean };
+export type Folders = { path: string; files: number; bytes: number; folders: FolderRow[] };
+export type Camera = { camera: string; files: number; maker?: string; photos?: number; videos?: number; from?: number | null; to?: number | null;
+  photo_px?: [number, number] | null; video_px?: [number, number] | null; group?: number };
 export type Health = { checked_30_days: number; rot: number; unstable: number; unreadable_tags: number; hash_errors: number; moved_week: number; gone_week: number };
-export type Step = { key: string; label: string; state: "done" | "now" | "next" };
+export type Step = { key: string; label: string; about?: string; state: "done" | "now" | "next" };
 export type Job = {
   running: boolean; temperature: number | null; phase?: string; label?: string; pct?: number; done?: number; total?: number;
   bytes_done?: number; bytes_total?: number; rate?: number | null; unit?: "bytes" | "files" | null; eta?: string | null;

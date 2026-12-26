@@ -6,7 +6,6 @@ import * as maplibregl from "maplibre-gl";
 import type { GeoJSONSource, LayerSpecification, MapLayerMouseEvent, StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import { Protocol } from "pmtiles";
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 
 import type { Spot } from "@/lib/api";
@@ -14,7 +13,6 @@ import { escapeHtml as esc, fmt, type Palette } from "@/lib/hooks";
 
 // MapLibre 6 runs its worker as a module of its own: Vite bundles it, MapLibre is told where it is.
 maplibregl.setWorkerUrl(workerUrl);
-maplibregl.addProtocol("pmtiles", new Protocol().tile);
 
 export type MapHandle = { flyTo: (lon: number, lat: number, zoom?: number) => void };
 export type Kind = "all" | "photos" | "videos";
@@ -67,9 +65,9 @@ function style(dark: boolean, p: Palette, data: Collection): StyleSpecification 
     glyphs: `${origin}/api/v1/map/assets/fonts/{fontstack}/{range}.pbf`,
     sprite: `${origin}/api/v1/map/assets/sprites/v4/${dark ? "dark" : "light"}`,
     sources: {
-      world: { type: "vector", url: `pmtiles://${origin}/api/v1/map/world.pmtiles`,
+      world: { type: "vector", url: `${origin}/api/v1/tiles/world.json`,
         attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a> · <a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a>' },
-      detail: { type: "vector", url: `pmtiles://${origin}/api/v1/map/detail.pmtiles` },
+      detail: { type: "vector", url: `${origin}/api/v1/tiles/detail.json` },
       spots: { type: "geojson", data, cluster: true, clusterRadius: 42, clusterMaxZoom: 16, clusterProperties: { n: ["+", ["get", "n"]] } },
     },
     layers: [...world, ...detail, ...spots],
@@ -87,16 +85,8 @@ export default function StreetMap({ spots, towns, kind, approx, dark, p, onSelec
   props.current = { spots, towns, kind, onSelect };
 
   useImperativeHandle(ref, () => ({
-    // A short ease for a place close by; a jump for one far away, which loads only the tiles where it lands
-    // (a long flight asks for every tile on the way, and the tiles come over Tailscale).
-    flyTo: (lon, lat, zoom = 13) => {
-      const m = map.current;
-      if (!m) return;
-      const here = m.getCenter();
-      const far = Math.hypot(here.lng - lon, here.lat - lat) > 0.5 || Math.abs(m.getZoom() - zoom) > 4;
-      if (far) m.jumpTo({ center: [lon, lat], zoom });
-      else m.easeTo({ center: [lon, lat], zoom, duration: 600 });
-    },
+    // The zoom out and in that shows where the place is; tiles are kept by the browser, so it stays light.
+    flyTo: (lon, lat, zoom = 13) => map.current?.flyTo({ center: [lon, lat], zoom, speed: 1.4, curve: 1.42, maxDuration: 2600, essential: true }),
   }), []);
 
   useEffect(() => {

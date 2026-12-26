@@ -19,7 +19,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import dashboard, db, dupes, faces, runner, thermal
+from . import dashboard, db, dupes, faces, runner, thermal, tiles
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -146,8 +146,8 @@ def create_app(settings, schedule=True) -> FastAPI:
         return snap().formats()
 
     @api.get("/folders", tags=["Charts"])
-    def folders():
-        return snap().folders()
+    def folders(path: str = ""):
+        return snap().folders(path)
 
     @api.get("/cameras", tags=["Charts"])
     def cameras():
@@ -198,6 +198,35 @@ def create_app(settings, schedule=True) -> FastAPI:
         if data is None:
             raise HTTPException(404, "No such photo or video.")
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    maps = tiles.Maps(settings.maps)
+
+    @api.get("/tiles/{name}.json", tags=["Charts"], include_in_schema=False)
+    def tile_json(name: str, request: Request):
+        found = maps.tilejson(name, str(request.base_url).rstrip("/") + "/api/v1/tiles")
+        if not found:
+            raise HTTPException(404, "The map isn't there: see the README, The map.")
+        world = maps.get("world")
+        if name == "detail" and world:
+            # The world map has every tile up to its own top zoom: the detail map is asked only past it.
+            found["minzoom"] = max(found["minzoom"], world.max_zoom + 1)
+        return JSONResponse(found, headers={"Cache-Control": "private, max-age=3600"})
+
+    @api.get("/tiles/{name}/{z}/{x}/{y}.mvt", tags=["Charts"], include_in_schema=False)
+    def tile(name: str, z: int, x: int, y: int):
+        archive = maps.get(name)
+        if archive is None:
+            raise HTTPException(404, "No such map.")
+        try:
+            data = archive.tile(z, x, y)
+        except tiles.Bad:
+            raise HTTPException(404, "No such tile.") from None
+        week = {"Cache-Control": "private, max-age=604800, immutable"}
+        if not data:
+            return Response(status_code=204, headers=week)
+        if archive.tile_compression:
+            week["Content-Encoding"] = archive.tile_compression
+        return Response(data, media_type="application/x-protobuf", headers=week)
 
     @api.get("/map/{rest:path}", tags=["Charts"], include_in_schema=False)
     def map_file(rest: str):

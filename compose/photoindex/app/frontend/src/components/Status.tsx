@@ -83,6 +83,7 @@ function speed(job: Job) {
 /** The running build: its step, how far, how fast, and why it waits. A click shows every step. */
 export function JobStrip({ job, heat }: { job: Job | null; heat: Heat | null }) {
   const [open, setOpen] = useState(false);
+  const [about, setAbout] = useState<string | null>(null);
   if (!job?.running) return null;
   const whole = job.overall;
   const counts = whole
@@ -117,7 +118,8 @@ export function JobStrip({ job, heat }: { job: Job | null; heat: Heat | null }) 
           </div>
           <ol className="steps" style={{ listStyle: "none", padding: 0 }}>
             {job.steps?.map((s, i) => (
-              <li key={s.key} className="step" data-state={s.state}>
+              <li key={s.key} className="step" data-state={s.state} title={s.about} tabIndex={0}
+                onMouseEnter={() => setAbout(s.key)} onFocus={() => setAbout(s.key)} onMouseLeave={() => setAbout(null)}>
                 {s.state === "done" ? <CircleCheck size={16} color="var(--good)" aria-hidden />
                   : s.state === "now" ? <LoaderCircle size={16} color="var(--acc)" className={job.paused ? "" : "spin"} aria-hidden />
                   : <Circle size={16} aria-hidden />}
@@ -125,6 +127,10 @@ export function JobStrip({ job, heat }: { job: Job | null; heat: Heat | null }) 
               </li>
             ))}
           </ol>
+          {(() => {
+            const shown = job.steps?.find((s) => s.key === about) ?? job.steps?.find((s) => s.state === "now");
+            return shown?.about ? <p className="note" style={{ margin: "8px 2px 0" }}><b>{shown.label}:</b> {shown.about}</p> : null;
+          })()}
         </>
       )}
     </section>

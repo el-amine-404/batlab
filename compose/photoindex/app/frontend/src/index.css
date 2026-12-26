@@ -155,7 +155,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .fmt-list { display: flex; flex-direction: column; }
 .fmt-row { display: grid; grid-template-columns: 14px 72px 1fr 64px 76px; gap: 4px 12px; align-items: start; line-height: 20px; padding: 10px 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
 .fmt-row:last-child { border-bottom: 0; }
-.fmt-row i { width: 10px; height: 10px; border-radius: 3px; align-self: center; }
+.fmt-row i { width: 10px; height: 10px; border-radius: 3px; align-self: start; }
 .fmt-row .sub { font-size: 13px; }
 .pill { display: inline-block; padding: 1px 8px; border-radius: 99px; background: var(--soft); color: var(--muted); font-size: 12px; font-weight: 500; }
 .crumb { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
@@ -269,3 +269,10 @@ button.primary:hover { background: var(--acc); filter: brightness(1.08); }
 .thumb .copy-on { position: absolute; right: 4px; top: 4px; opacity: 0; transition: opacity .15s; }
 .thumb:hover .copy-on, .thumb:focus-within .copy-on { opacity: 1; }
 .thumb .copy-on .icon-btn { background: rgba(0,0,0,.55); color: #fff; }
+
+.hints { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 14px; }
+.hints li { display: grid; grid-template-columns: 10px 1fr; gap: 2px 10px; align-items: start; }
+.hints i { width: 10px; height: 10px; border-radius: 3px; margin-top: 5px; }
+.hints .sub { grid-column: 2; font-size: 13px; }
+.cams td { vertical-align: middle; }
+.btn.small { min-height: 32px; padding: 0 10px; font-size: 13px; gap: 6px; }

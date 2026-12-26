@@ -19,7 +19,7 @@ class Busy(RuntimeError):
 
 STEP_LABELS = {"scan": "Finding new and changed files", "tags": "Reading tags", "hash": "Hashing",
                "vision": "Fingerprints and faces", "similar": "Listing duplicates", "scrub": "Damage check",
-               "thumbs": "Small pictures for the page", "backup": "Saving a copy of the index"}
+               "thumbs": "Thumbnails", "backup": "Saving a copy of the index"}
 
 
 class Progress:

@@ -1,14 +1,16 @@
 import { FileJson, FileSpreadsheet, Image as ImageIcon, LogOut, User } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { CalendarCard, CamerasCard, FoldersCard, FormatsCard, TimelineCard } from "@/cards/Charts";
+import { CalendarCard, CamerasCard, catHeight, categorical, FoldersCard, FormatsCard, TimelineCard } from "@/cards/Charts";
+import { Chart } from "@/components/Chart";
+import { ViewPicker } from "@/components/ViewPicker";
 import { Duplicates } from "@/cards/Duplicates";
 import { MapCard } from "@/cards/MapCard";
 import { CopyPath, DownloadMenu, useCopyRoot } from "@/components/Actions";
 import { HeatChip, JobStrip } from "@/components/Status";
 import { Count, Problem, Skeleton } from "@/components/ui";
 import { post, type Faces, type Fix, type Health, type Heat, type Job, type Me, type Overview, type Ring } from "@/lib/api";
-import { fmt, palette, reduceMotion, useData, useDark, type Palette } from "@/lib/hooks";
+import { fmt, palette, reduceMotion, useData, useDark, usePersisted, type Palette } from "@/lib/hooks";
 
 // ---- the top bar -------------------------------------------------------------------------------
 
@@ -172,6 +174,26 @@ function FixTable({ what }: { what: "gps" | "date" }) {
   );
 }
 
+/** One ring's parts as a chart to hover: bars by default, or a donut or tiles; each part says what it means. */
+function Breakdown({ parts, p, title }: { parts: { key: string; label: string; count: number; pct: number; hint: string; colour: string }[]; p: Palette; title: string }) {
+  const [view, setView] = usePersisted("coverage.view", "bars", ["bars", "donut", "tiles"] as const);
+  const rows = parts.map((x) => ({ name: x.label, value: x.count, colour: x.colour.startsWith("var(") ? p.muted : x.colour, tip: x.hint }));
+  const option = useMemo(() => categorical(p, rows, view, (v) => fmt(v)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [parts, view, p]);
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div className="row" style={{ justifyContent: "flex-end" }}><ViewPicker views={["bars", "donut", "tiles"] as const} value={view} onChange={setView} /></div>
+      <div className="row" style={{ alignItems: "center", gap: 24 }}>
+        <div style={{ flex: "2 1 420px" }}><Chart option={option} height={catHeight(view, rows.length)} label={title} /></div>
+        <ul className="hints" style={{ flex: "1 1 240px" }}>
+          {parts.map((x) => <li key={x.key}><i style={{ background: x.colour }} aria-hidden /><b>{x.label}</b> <span className="sub">{x.hint}</span></li>)}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 function Coverage({ rings, total, p }: { rings: Ring[] | null; total: number; p: Palette }) {
   const [selected, setSelected] = useState("gps");
   if (!rings) return <section className="card"><Skeleton height={180} /></section>;
@@ -189,17 +211,7 @@ function Coverage({ rings, total, p }: { rings: Ring[] | null; total: number; p:
       <div aria-live="polite" style={{ borderTop: "1px solid var(--line)", marginTop: 18, paddingTop: 18 }}>
         <div className="head" style={{ margin: 0 }}><h3>{r.title}</h3><span className="sub n">{fmt(total)} photos and videos</span></div>
         <p className="sub" style={{ margin: "4px 0 0", maxWidth: "70ch" }}>{r.note}</p>
-        <div className="stackbar" aria-hidden>
-          {parts.filter((x) => x.count).map((x) => <span key={x.key} title={`${x.label}: ${fmt(x.count)}`} style={{ width: `${x.pct}%`, background: x.colour }} />)}
-        </div>
-        <div className="legend">
-          {parts.map((x) => (
-            <div key={x.key}>
-              <i style={{ background: x.colour }} />
-              <span><b>{x.label}</b><br /><span className="n"><b>{fmt(x.count)}</b> <span className="sub">· {fmt(x.pct, 1)} %</span></span><small>{x.hint}</small></span>
-            </div>
-          ))}
-        </div>
+        <Breakdown parts={parts} p={p} title={r.title} />
         {r.fix && <FixTable key={r.key} what={r.key as "gps" | "date"} />}
       </div>
     </section>
@@ -292,7 +304,8 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
         <TimelineCard p={p} />
         <CalendarCard p={p} />
         <FormatsCard p={p} />
-        <div className="row"><FoldersCard p={p} /><CamerasCard p={p} /></div>
+        <FoldersCard p={p} />
+        <CamerasCard p={p} />
         <People />
         <HealthCard />
         <p className="note">Numbers are worked out from the index at most once a minute. Place names © GeoNames (CC BY 4.0); map © OpenStreetMap contributors, Protomaps.</p>
