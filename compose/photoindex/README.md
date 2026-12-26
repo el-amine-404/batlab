@@ -24,12 +24,17 @@ people (the plan: `photos/README.md`).
 4. **Scrub**: 15 GB of files not written since they were hashed are read again
    straight from the disk, the longest unchecked first (the whole library in
    about a month). See *Bit rot*.
-5. **Backup**: a consistent copy of the index in `backups/` (3 kept), which
+5. **Fingerprints and faces** of every photo and video whose picture data is
+   new (a tag edit or a move keeps them; see *Fingerprints and faces*).
+6. **Duplicates**: the candidate pairs, rebuilt from the hashes and
+   fingerprints in seconds. Nothing is ever deleted.
+7. **Backup**: a consistent copy of the index in `backups/` (3 kept), which
    restic saves with the other volumes.
 
 The first run starts as soon as the container starts and goes on until every
-file is hashed (about 1.5 to 3 hours of reading 450 GB); then a card says
-"Photo library index built". Runs stop between two files, so a restart only
+file is hashed and fingerprinted; then a card says "Photo library index
+built". The library disk is on a USB 2 port (about 35 MB/s), so the first
+hashing of 450 GB takes about 4 hours; on USB 3 it would be about 1. Runs stop between two files, so a restart only
 loses the file being read.
 
 ## Safety
@@ -44,6 +49,34 @@ loses the file being read.
 - lab2 stays cool: at most 6 CPU threads, the lowest normal disk priority, and work waits
   while lab2 is above 85 °C and goes on at 82 °C (the user's limit, 2026-12-25; the
   i5-8350U throttles itself near 100 °C).
+
+## Fingerprints and faces
+
+Chosen on 2026-12-26 by a benchmark of the library's own pictures (Dolphin's
+thumbnails, nothing copied off lab2), allowing no false match among 19,900
+pairs of different photos:
+
+| What | Chosen | Result | Others tried |
+|---|---|---|---|
+| Copies | SSCD (Meta's copy detection), 512 numbers | 99.4 % of edited copies found; crops, turns, re-encodes | PDQ 84.9 %, PDQ with its 8 turned forms 97.9 % (kept too, 1 ms), pHash 83.5 %, dHash 81.7 % |
+| Faces found | SCRFD-10G | 717 faces in 400 photos, the hard ones too | YuNet 681, more false ones |
+| Who it is | ArcFace R50 (InsightFace buffalo_l, as Immich) | 97.9 % right person among 5, sisters told apart 61 % at 1 % false | Glint R100 the same at 7x the time, SFace 95.9 % |
+
+- A **copy** needs two pieces of evidence: SSCD says it looks the same, and it
+  was taken at the same second (or one of them has no date, as WhatsApp
+  copies). Burst shots, 1 to 10 s apart, look the same to every method; they
+  are **similar shots**. The same view at another time is a **look-alike**.
+- **Videos**: one frame every max(5 s, length / 60), reached by seeking, at
+  480 px. Every frame gets a fingerprint, so a cut or a joined video is found
+  (**video-copy** when 60 % of the frames are in the other, **video-overlap**
+  from 20 %). Faces are looked for on 8 frames spread over each video.
+- Photos are decoded at 1280 px, turned as people see them; HEIC through
+  pillow-heif. Faces keep their box and 5 landmarks (0-1 of the picture), so
+  they can later be written as MWG regions.
+- The three networks are in `${VOLUMES_ROOT}/photoindex/models` and are checked
+  against their SHA-256 (in `docker-compose.yml`) before use. SSCD was turned
+  into ONNX from Meta's TorchScript file, giving the same numbers (cosine 1.0);
+  buffalo_l comes from Immich's copy on Hugging Face (`immich-app/buffalo_l`).
 
 ## Bit rot
 
@@ -69,3 +102,10 @@ dashboard, with sign-in and a Caddy site, is the next step.
 - `meta`: the main tags in columns, and every tag read in `tags` (JSON).
 - `events`: new, changed, moved, gone, data-changed, rot, unstable, unreadable.
 - `runs`: each run's phase, progress and counts.
+- `pictures`: per photo or video, the data_md5 its fingerprints and faces were
+  made from (or the error).
+- `fingerprints`: PDQ, its 8 forms and SSCD per picture (`t` = -1 for a photo,
+  the second in a video). Vectors are float16.
+- `faces`: box, landmarks, score, size and ArcFace vector; `person_id` later.
+- `similar`: candidate pairs: exact, same-picture, copy, similar-shot,
+  look-alike, video-copy, video-overlap.

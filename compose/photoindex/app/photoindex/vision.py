@@ -3,7 +3,7 @@ picture data changes (data_md5): tag edits, renames and moves keep them.
 
 A photo gives one picture (t = -1); a video gives its keyframes (t = their
 second). Each picture gets PDQ (256 bits, and its 8 turned and mirrored
-forms) and SSCD (512 numbers), and its faces (box, landmarks, ArcFace
+forms) and SSCD (512 numbers); a photo and 8 frames of each video get faces (box, landmarks, ArcFace
 vector). Vectors are stored as float16."""
 
 import concurrent.futures
@@ -22,6 +22,17 @@ def pending(connection):
         "WHERE f.present = 1 AND f.kind IN ('photo', 'video') AND f.data_md5 IS NOT NULL "
         "AND (p.file_id IS NULL OR p.data_md5 IS NOT f.data_md5) "
         "ORDER BY CASE f.kind WHEN 'video' THEN 1 ELSE 0 END, f.size").fetchall()
+
+
+VIDEO_FACE_FRAMES = 8
+
+
+def face_frames(count):
+    """Which pictures get faces looked for: all of a photo's (one), and at
+    most 8 of a video's, spread over it (faces cost 5x a fingerprint)."""
+    if count <= VIDEO_FACE_FRAMES:
+        return set(range(count))
+    return {round(i * (count - 1) / (VIDEO_FACE_FRAMES - 1)) for i in range(VIDEO_FACE_FRAMES)}
 
 
 def pdq_of(image):
@@ -70,8 +81,10 @@ def process(connection, copies, faces, root, gate=None, progress=None, should_st
             done += 1
             try:
                 pictures = future.result()
-                results = [(t, image.size, pdq_of(image), copies.describe(image), faces.find(image))
-                           for t, image in pictures]
+                looked = face_frames(len(pictures))
+                results = [(t, image.size, pdq_of(image), copies.describe(image),
+                            faces.find(image) if i in looked else [])
+                           for i, (t, image) in enumerate(pictures)]
             except Exception as error:
                 with db.transaction(connection):
                     connection.execute("INSERT OR REPLACE INTO pictures (file_id, data_md5, at, error) "

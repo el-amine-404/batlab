@@ -407,6 +407,16 @@ class VisionTest(Library):
                                                      (row["id"],)).fetchone()["error"])
 
 
+class FaceFramesTest(unittest.TestCase):
+    def test_faces_on_every_photo_and_on_eight_frames_spread_over_a_video(self):
+        from photoindex import vision
+        self.assertEqual(vision.face_frames(1), {0})
+        self.assertEqual(vision.face_frames(5), {0, 1, 2, 3, 4})
+        frames = vision.face_frames(60)
+        self.assertEqual(len(frames), 8)
+        self.assertEqual((min(frames), max(frames)), (0, 59))
+
+
 class SimilarTest(Library):
     def add(self, path, vector, taken=None, t=-1.0, kind="photo"):
         import numpy as np
