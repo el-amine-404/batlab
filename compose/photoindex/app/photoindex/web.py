@@ -1,0 +1,227 @@
+"""The dashboard (photos.homelab.lan): the page and its API (/api/v1), on
+FastAPI, and the nightly runs in a thread beside it.
+
+Everyone who uses it is known (accounts.py): a person signed in on the page,
+or an app with its API key. /api/v1/health is the only open route. The API
+only reads the index; face crops read the photo they come from, read-only.
+Errors answer {"detail": "<sentence>"}."""
+
+import csv
+import io
+import logging
+import threading
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from batlab_common.web import BodyLimit, Gate, RequestLog, api_not_found, set_threads
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from . import dashboard, db, faces, runner, thermal
+from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
+
+log = logging.getLogger("photoindex")
+
+gate = Gate("photoindex", PERMISSIONS, user_default=[], key_default=KEY_DEFAULT, key_for="Homepage, a script")
+
+# The page loads only its own files; the face crops are its own too.
+PAGE_POLICY = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+               "script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+               "form-action 'self'; object-src 'none'")
+
+FIX_NAMES = {"gps": "photos-without-an-exact-place", "date": "photos-without-a-date"}
+
+
+def _file_in(folder: Path, rel: str) -> Path | None:
+    folder = folder.resolve()
+    candidate = (folder / rel.strip("/")).resolve()
+    return candidate if folder in candidate.parents and candidate.is_file() else None
+
+
+def scheduler(settings, stop):
+    """A run each night, and at start until the first build is complete (__main__.built)."""
+    from .__main__ import loop
+    loop(settings, stop)
+
+
+def create_app(settings, schedule=True) -> FastAPI:
+    accounts, accounts_db = open_accounts(settings.accounts)
+    cache = dashboard.Cache(settings.database)
+    sensor = settings.temperature_file or thermal.find_sensor()
+    stop = threading.Event()
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        set_threads("photoindex")
+        accounts.announce(log)
+        worker = None
+        if schedule:
+            worker = threading.Thread(target=scheduler, args=(settings, stop), name="runs", daemon=True)
+            worker.start()
+        yield
+        stop.set()
+        if worker:
+            # A run stops between two files (compose gives 2 minutes).
+            await run_in_threadpool(worker.join, 110)
+        accounts_db.close()
+
+    app = FastAPI(title="photoindex", docs_url="/docs", redoc_url=None, openapi_url="/api/v1/openapi.json",
+                  lifespan=lifespan)
+    gate.install(app, accounts)
+    app.add_middleware(BodyLimit)
+    app.add_middleware(RequestLog, name="photoindex")
+
+    def snap():
+        return cache.get()
+
+    def connection():
+        return db.connect(settings.database)
+
+    open_api = APIRouter(prefix="/api/v1")
+
+    @open_api.get("/health", tags=["System"])
+    def health():
+        return {"ok": True}
+
+    open_api.include_router(gate.public)
+    app.include_router(open_api)
+
+    api = APIRouter(prefix="/api/v1", dependencies=[Depends(gate.principal)])
+    api.include_router(gate.router)
+
+    @api.get("/overview", tags=["Library"])
+    def overview():
+        return snap().overview()
+
+    @api.get("/coverage", tags=["Library"])
+    def coverage():
+        return snap().coverage()
+
+    @api.get("/fix/{what}", tags=["Library"])
+    def fix_folders(what: str):
+        if what not in FIX_NAMES:
+            raise HTTPException(404, "Only gps and date have lists to fix.")
+        return snap().fix_folders(what)
+
+    @api.get("/fix/{what}/export.json", tags=["Library"])
+    def fix_json(what: str):
+        if what not in FIX_NAMES:
+            raise HTTPException(404, "Only gps and date have lists to fix.")
+        body = dashboard.dumps(snap().fix_export(what)).encode()
+        return Response(body, media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{FIX_NAMES[what]}.json"'})
+
+    @api.get("/fix/{what}/export.csv", tags=["Library"])
+    def fix_csv(what: str):
+        if what not in FIX_NAMES:
+            raise HTTPException(404, "Only gps and date have lists to fix.")
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["folder", "file", "kind", "date", "place", "latitude", "longitude", "error_m"])
+        for group in snap().fix_export(what)["folders"]:
+            for f in group["files"]:
+                writer.writerow([group["folder"], f["path"].rsplit("/", 1)[-1], f["kind"], f.get("date", ""),
+                                 f.get("precision", ""), f.get("lat", ""), f.get("lon", ""), f.get("error_m") or ""])
+        return Response("\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{FIX_NAMES[what]}.csv"'})
+
+    @api.get("/places", tags=["Charts"])
+    def places():
+        return snap().places()
+
+    @api.get("/timeline", tags=["Charts"])
+    def timeline():
+        return snap().timeline()
+
+    @api.get("/calendar", tags=["Charts"])
+    def calendar(year: int | None = None):
+        return snap().calendar(year)
+
+    @api.get("/formats", tags=["Charts"])
+    def formats():
+        return snap().formats()
+
+    @api.get("/folders", tags=["Charts"])
+    def folders():
+        return snap().folders()
+
+    @api.get("/cameras", tags=["Charts"])
+    def cameras():
+        return snap().cameras()
+
+    @api.get("/health-report", tags=["Library"])
+    def health_report():
+        return snap().health()
+
+    @api.get("/job", tags=["System"])
+    def job():
+        c = connection()
+        try:
+            return dashboard.job(c, sensor)
+        finally:
+            c.close()
+
+    @api.get("/faces", tags=["People"])
+    def best_faces(limit: int = 36):
+        c = connection()
+        try:
+            return {"faces": faces.best(c, min(max(limit, 1), 120)), "total": snap().faces_total}
+        finally:
+            c.close()
+
+    @api.get("/faces/{face_id}.jpg", tags=["People"])
+    def face(face_id: int):
+        c = connection()
+        try:
+            data = faces.crop(c, settings.library, settings.face_cache, face_id)
+        finally:
+            c.close()
+        if data is None:
+            raise HTTPException(404, "No such face in a photo.")
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    app.include_router(api)
+
+    @app.exception_handler(HTTPException)
+    async def http_error(_request: Request, exc: HTTPException):
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+
+    @app.middleware("http")
+    async def headers(request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if path.startswith("/assets/") and response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        else:
+            response.headers.setdefault("Cache-Control", "no-cache")
+        if path != "/docs":
+            response.headers["Content-Security-Policy"] = PAGE_POLICY
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
+
+    api_not_found(app, docs="/docs")
+    static = Path(settings.static)
+    if (static / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=static / "assets"), name="assets")
+
+    @app.get("/{rest:path}", include_in_schema=False)
+    def page(rest: str):
+        found = _file_in(static, rest) if rest else None
+        if found and found.name != "index.html":
+            return FileResponse(found)
+        index = static / "index.html"
+        if not index.is_file():
+            return JSONResponse({"detail": "The page isn't built."}, status_code=503)
+        return FileResponse(index, media_type="text/html")
+
+    app.state.stop = stop
+    return app
+
+
+__all__ = ["create_app", "runner"]

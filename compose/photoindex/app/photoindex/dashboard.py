@@ -1,0 +1,441 @@
+"""The dashboard's numbers (web.py), from the index alone: it never reads the
+library, except face crops (faces.py).
+
+One pass loads what is known of every present photo and video (about 25,000
+rows) and works everything out in Python; the result is kept for a minute.
+A photo's place and date are its sidecar's when it has one (as Immich and
+the photo tools read them). A place's precision is GPSHPositioningError (or
+Apple's LocationAccuracyHorizontal), as the photo tools write it: from 1 km
+it counts as approximate."""
+
+import collections
+import datetime
+import gzip
+import json
+import math
+import os
+import re
+import threading
+import time
+
+from . import db, thermal
+
+ROWS = """
+SELECT f.id, f.path, f.kind, f.ext, f.size, f.data_md5, f.hash_error, f.meta_error, f.verified_at,
+       m.date_taken, m.date_offset, m.gps_lat, m.gps_lon, m.gps_error_m, m.make, m.model, m.duration_s,
+       s.date_taken AS side_date, s.gps_lat AS side_lat, s.gps_lon AS side_lon, s.gps_error_m AS side_error,
+       p.data_md5 AS pic_md5, p.error AS pic_error, p.faces AS pic_faces
+FROM files f
+LEFT JOIN meta m ON m.file_id = f.id
+LEFT JOIN (SELECT sidecar_of, MAX(id) AS id FROM files
+           WHERE present = 1 AND lower(ext) = 'xmp' AND sidecar_of IS NOT NULL GROUP BY sidecar_of) x
+       ON x.sidecar_of = f.id
+LEFT JOIN meta s ON s.file_id = x.id
+LEFT JOIN pictures p ON p.file_id = f.id
+WHERE f.present = 1 AND f.kind IN ('photo', 'video')"""
+
+APPROXIMATE_M = 1000
+ZONE = re.compile(r"([+-]\d\d:?\d\d|Z)$")
+
+
+def precision(error_m):
+    if error_m is None or error_m < 1000:
+        return "exact"
+    if error_m < 5000:
+        return "1km"
+    if error_m < 50000:
+        return "5km"
+    return "50km"
+
+
+def parse_date(text):
+    match = re.match(r"(\d{4})\D(\d{2})\D(\d{2})(?:\D(\d{2}))?", text or "")
+    if not match:
+        return None
+    year, month, day = int(match[1]), int(match[2]), int(match[3])
+    if not (1900 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31):
+        return None
+    return year, month, day
+
+
+class Item:
+    __slots__ = ("id", "path", "folder", "theme", "kind", "ext", "size", "md5", "hash_error", "verified_at",
+                 "lat", "lon", "error_m", "place_by_hand", "date", "zone", "date_by_hand", "camera", "duration",
+                 "vision", "faces")
+
+    def __init__(self, row):
+        self.id, self.path, self.kind, self.size = row["id"], row["path"], row["kind"], row["size"] or 0
+        self.ext = (row["ext"] or "").lower()
+        self.folder = os.path.dirname(row["path"])
+        self.theme = row["path"].split("/", 1)[0] if "/" in row["path"] else ""
+        self.md5, self.hash_error, self.verified_at = row["data_md5"], row["hash_error"], row["verified_at"]
+        if row["side_lat"] is not None:
+            self.lat, self.lon, self.error_m, self.place_by_hand = row["side_lat"], row["side_lon"], row["side_error"], True
+        else:
+            self.lat, self.lon, self.error_m, self.place_by_hand = row["gps_lat"], row["gps_lon"], row["gps_error_m"], False
+        text = row["side_date"] or row["date_taken"]
+        self.date = parse_date(text)
+        self.date_by_hand = bool(row["side_date"] and self.date)
+        self.zone = bool(row["date_offset"] or (text and ZONE.search(str(text).strip())))
+        make, model = (row["make"] or "").strip(), (row["model"] or "").strip()
+        self.camera = model if model.lower().startswith(make.lower()) or not make else f"{make} {model}".strip()
+        self.duration = row["duration_s"] or 0
+        if row["pic_error"] and row["pic_md5"] == self.md5:
+            self.vision = "failed"
+        elif row["pic_md5"] and row["pic_md5"] == self.md5:
+            self.vision = "done"
+        else:
+            self.vision = "waiting"
+        self.faces = row["pic_faces"] or 0
+
+
+class Towns:
+    """The nearest town of 15,000 people or more (GeoNames, CC BY 4.0), in a 1° grid."""
+
+    def __init__(self, path=os.path.join(os.path.dirname(__file__), "data", "cities.tsv.gz")):
+        self.grid = collections.defaultdict(list)
+        with gzip.open(path, "rt", encoding="utf-8") as file:
+            for line in file:
+                name, country, lat, lon, population = line.rstrip("\n").split("\t")
+                lat, lon = float(lat), float(lon)
+                # Population in thousands.
+                self.grid[(math.floor(lat), math.floor(lon))].append((lat, lon, name, country, int(population) * 1000))
+
+    def near(self, lat, lon, within_km=40):
+        best, best_km = None, within_km
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                for town in self.grid.get((math.floor(lat) + dy, math.floor(lon) + dx), ()):
+                    km = distance_km(lat, lon, town[0], town[1])
+                    # A big city wins over a suburb a little nearer.
+                    score = km / (1 + math.log10(max(town[4], 15000) / 15000))
+                    if score < best_km:
+                        best, best_km = town, score
+        return (best[2], best[3]) if best else None
+
+
+def distance_km(lat1, lon1, lat2, lon2):
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    return 12742 * math.asin(min(1, math.sqrt(a)))
+
+
+_towns = None
+_towns_lock = threading.Lock()
+
+
+def towns():
+    global _towns
+    with _towns_lock:
+        if _towns is None:
+            _towns = Towns()
+        return _towns
+
+
+def _part(key, label, count, hint, total):
+    return {"key": key, "label": label, "count": count, "pct": round(100 * count / total, 1) if total else 0.0,
+            "hint": hint}
+
+
+class Snapshot:
+    """Everything the page shows, worked out once from the index."""
+
+    def __init__(self, connection, today=None):
+        self.items = [Item(row) for row in connection.execute(ROWS)]
+        self.today = today or datetime.date.today()
+        one = lambda sql, *a: connection.execute(sql, a).fetchone()[0]  # noqa: E731
+        self.rot = one("SELECT COUNT(*) FROM events WHERE kind = 'rot'")
+        self.unstable = one("SELECT COUNT(*) FROM events WHERE kind = 'unstable'")
+        self.moved_week = one("SELECT COUNT(*) FROM events WHERE kind = 'moved' AND at >= ?", self._ago(7))
+        self.gone_week = one("SELECT COUNT(*) FROM events WHERE kind = 'gone' AND at >= ?", self._ago(7))
+        self.unreadable = one("SELECT COUNT(*) FROM files WHERE present = 1 AND kind IN ('photo', 'video') "
+                              "AND meta_error IS NOT NULL")
+        self.faces_total = one("SELECT COUNT(*) FROM faces")
+        self.similar = dict(connection.execute("SELECT kind, COUNT(*) FROM similar GROUP BY kind").fetchall())
+
+    def _ago(self, days):
+        moment = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
+        return moment.isoformat(timespec="seconds")
+
+    # ---- the top of the page --------------------------------------------------------------------
+
+    def overview(self):
+        photos = [i for i in self.items if i.kind == "photo"]
+        videos = [i for i in self.items if i.kind == "video"]
+        years = [i.date[0] for i in self.items if i.date]
+        return {
+            "files": len(self.items), "photos": len(photos), "videos": len(videos),
+            "bytes": sum(i.size for i in self.items), "photo_bytes": sum(i.size for i in photos),
+            "video_bytes": sum(i.size for i in videos), "video_hours": round(sum(i.duration for i in videos) / 3600, 1),
+            "first_year": min(years) if years else None, "last_year": max(years) if years else None,
+            "faces": self.faces_total, "duplicates": self.similar,
+        }
+
+    def coverage(self):
+        items, total = self.items, len(self.items)
+        hashed = [i for i in items if i.md5]
+        checked_since = self._ago(30)
+        checked = sum(1 for i in items if i.verified_at and i.verified_at >= checked_since)
+        dated = [i for i in items if i.date]
+        placed = [i for i in items if i.lat is not None]
+        level = collections.Counter(precision(i.error_m) for i in placed)
+        done = [i for i in items if i.vision == "done"]
+        failed = sum(1 for i in items if i.vision == "failed")
+        by_hand = sum(1 for i in placed if i.place_by_hand)
+        part = lambda *a: _part(*a, total)  # noqa: E731
+        return [
+            {"key": "hash", "label": "Hashed", "hint": "the file's own fingerprint", "count": len(hashed),
+             "title": "Every file hashed" if len(hashed) == total else f"{total - len(hashed):,} not hashed yet",
+             "note": "Two hashes per file: the whole file (exact copies, damage), and the picture alone, which "
+                     "stays the same when tags are edited.",
+             "parts": [part("checked", "Hashed and checked again", sum(1 for i in hashed if i.verified_at),
+                            "Read again from the disk later; it still matched"),
+                       part("once", "Hashed once", sum(1 for i in hashed if not i.verified_at),
+                            "Checked again in the coming nights"),
+                       part("failed", "Could not be read", sum(1 for i in items if not i.md5 and i.hash_error),
+                            "The disk refused it: see Health"),
+                       part("waiting", "Waiting", sum(1 for i in items if not i.md5 and not i.hash_error),
+                            "In the next run")]},
+            {"key": "date", "label": "Date", "hint": "when it was taken", "count": len(dated), "fix": True,
+             "title": f"{total - len(dated):,} have no date taken" if total - len(dated) else "Every file has a date",
+             "note": "The time zone tells whether 14:00 was 14:00 where you were. A file with no date sorts at the "
+                     "wrong place in every app.",
+             "parts": [part("zone", "Date and time zone", sum(1 for i in dated if i.zone and not i.date_by_hand),
+                            "The exact moment, anywhere"),
+                       part("nozone", "Date, no time zone", sum(1 for i in dated if not i.zone and not i.date_by_hand),
+                            "The right day and hour; the zone is unknown"),
+                       part("hand", "Set by hand", sum(1 for i in dated if i.date_by_hand),
+                            "In a sidecar: the photo tools or Immich"),
+                       part("none", "No date", total - len(dated), "Can be set offline")]},
+            {"key": "gps", "label": "GPS", "hint": "where it was taken", "count": len(placed), "fix": True,
+             "title": f"{total - len(placed):,} have no place" if total - len(placed) else "Every file has a place",
+             "note": "Precision comes from the GPSHPositioningError tag (LocationAccuracyHorizontal in Apple "
+                     "videos), as the photo tools write it. "
+                     + (f"{by_hand:,} place was set by hand." if by_hand == 1 else f"{by_hand:,} places were set by hand."),
+             "parts": [part("exact", "Exact", level["exact"], "From the phone, or set on the spot"),
+                       part("1km", "About 1 km", level["1km"], "A neighbourhood"),
+                       part("5km", "About 5 km", level["5km"], "A city or town"),
+                       part("50km", "About 50 km", level["50km"], "A region"),
+                       part("none", "No place", total - len(placed), "Can be set offline")]},
+            {"key": "fp", "label": "Fingerprint", "hint": "what it looks like", "count": len(done),
+             "title": "Every picture fingerprinted" if len(done) == total else "Fingerprints are being made",
+             "note": "What each picture looks like (SSCD and PDQ), to find edited copies, burst shots and "
+                     "look-alikes. Videos: a frame every 5 s or more.",
+             "parts": [part("done", "Done", len(done), "Photos, and frames of videos"),
+                       part("failed", "Could not be read", failed, "A broken or unusual file"),
+                       part("waiting", "Waiting", total - len(done) - failed, "In the next run")]},
+            {"key": "faces", "label": "Faces", "hint": "looked for", "count": len(done),
+             "title": f"{self.faces_total:,} faces found",
+             "note": "Faces are found here (SCRFD) and described (ArcFace); grouping them by person, and naming "
+                     "each group once, comes next.",
+             "parts": [part("with", "With faces", sum(1 for i in done if i.faces), "At least one face"),
+                       part("without", "No face", sum(1 for i in done if not i.faces), "Places, objects, screenshots"),
+                       part("waiting", "Not looked at yet", total - len(done), "In the next run")]},
+            {"key": "check", "label": "Damage check", "hint": "in the last 30 days", "count": checked,
+             "title": "Nothing damaged" if not self.rot else f"{self.rot} damaged files",
+             "note": "Disks can silently change a few bytes of an old file. Each night 15 GB is read again and "
+                     "compared with its hash: the whole library about once a month.",
+             "parts": [part("recent", "Checked in the last 30 days", checked, "Matched its hash"),
+                       part("older", "Checked before", sum(1 for i in items if i.verified_at) - checked,
+                            "Due again soon"),
+                       part("never", "Not checked again yet", sum(1 for i in items if not i.verified_at),
+                            "Comes in the next nights"),
+                       part("rot", "Damaged", self.rot, "Two reads agree, and not with the hash")]},
+        ]
+
+    # ---- what to fix -----------------------------------------------------------------------------
+
+    def missing(self, what):
+        if what == "date":
+            return [i for i in self.items if not i.date]
+        if what == "gps":
+            return [i for i in self.items if i.lat is None or precision(i.error_m) != "exact"]
+        raise KeyError(what)
+
+    def fix_folders(self, what, limit=300):
+        rows = collections.defaultdict(lambda: {"files": 0, "missing": 0, "approximate": 0})
+        for i in self.items:
+            row = rows[i.folder]
+            row["files"] += 1
+            if what == "date" and not i.date:
+                row["missing"] += 1
+            elif what == "gps":
+                if i.lat is None:
+                    row["missing"] += 1
+                elif precision(i.error_m) != "exact":
+                    row["approximate"] += 1
+        found = [{"folder": folder, **row} for folder, row in rows.items() if row["missing"] or row["approximate"]]
+        found.sort(key=lambda r: (-r["missing"], -r["approximate"], r["folder"]))
+        return {"folders": len(found), "rows": found[:limit]}
+
+    def fix_export(self, what):
+        """The files to fix, grouped by folder: for the offline app (JSON) or a spreadsheet (CSV)."""
+        groups = collections.defaultdict(list)
+        for i in sorted(self.missing(what), key=lambda i: i.path):
+            entry = {"path": i.path, "kind": i.kind, "data_md5": i.md5}
+            if what == "gps":
+                entry["precision"] = "none" if i.lat is None else precision(i.error_m)
+                if i.lat is not None:
+                    entry.update(lat=round(i.lat, 6), lon=round(i.lon, 6), error_m=i.error_m)
+            if i.date:
+                entry["date"] = "%04d-%02d-%02d" % i.date
+            groups[i.folder].append(entry)
+        return {"kind": "missing-place" if what == "gps" else "missing-date", "made": db.now(),
+                "files": sum(len(v) for v in groups.values()),
+                "folders": [{"folder": folder, "files": files} for folder, files in sorted(groups.items())]}
+
+    # ---- charts ------------------------------------------------------------------------------------
+
+    def places(self):
+        """Spots about 1 km wide, with their counts, and the top places by town."""
+        spots = collections.defaultdict(lambda: [0, 0, 0, None, None])
+        for i in self.items:
+            if i.lat is None:
+                continue
+            key = (round(i.lat, 2), round(i.lon, 2), precision(i.error_m))
+            spot = spots[key]
+            spot[0 if i.kind == "photo" else 1] += 1
+            spot[2] = max(spot[2], i.error_m or 0)
+            if i.date:
+                spot[3] = min(spot[3] or 9999, i.date[0])
+                spot[4] = max(spot[4] or 0, i.date[0])
+        points = [{"lat": k[0], "lon": k[1], "photos": v[0], "videos": v[1], "precision": k[2],
+                   "error_m": v[2] or None, "from": v[3], "to": v[4]} for k, v in spots.items()]
+        named = collections.defaultdict(lambda: {"photos": 0, "videos": 0, "lat": 0.0, "lon": 0.0, "n": 0})
+        finder = towns()
+        for p in points:
+            town = finder.near(p["lat"], p["lon"])
+            name = f"{town[0]}, {town[1]}" if town else f"{p['lat']:.2f}, {p['lon']:.2f}"
+            p["town"] = name
+            place = named[name]
+            count = p["photos"] + p["videos"]
+            place["photos"] += p["photos"]
+            place["videos"] += p["videos"]
+            place["lat"] += p["lat"] * count
+            place["lon"] += p["lon"] * count
+            place["n"] += count
+        top = sorted(({"name": k, "photos": v["photos"], "videos": v["videos"], "lat": v["lat"] / v["n"],
+                       "lon": v["lon"] / v["n"]} for k, v in named.items()), key=lambda t: -(t["photos"] + t["videos"]))
+        return {"points": points, "top": top[:40], "places": len(top),
+                "with_place": sum(p["photos"] + p["videos"] for p in points)}
+
+    def timeline(self):
+        months = collections.Counter((i.date[0], i.date[1], i.kind) for i in self.items if i.date)
+        if not months:
+            return {"months": [], "photos": [], "videos": [], "undated": len(self.items)}
+        first, last = min(k[:2] for k in months), max(k[:2] for k in months)
+        labels, photos, videos = [], [], []
+        year, month = first
+        while (year, month) <= last:
+            labels.append(f"{year}-{month:02d}")
+            photos.append(months[(year, month, "photo")])
+            videos.append(months[(year, month, "video")])
+            year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+        yearly = collections.Counter(i.date[0] for i in self.items if i.date)
+        busiest = max(yearly, key=yearly.get)
+        return {"months": labels, "photos": photos, "videos": videos, "busiest": busiest,
+                "busiest_count": yearly[busiest], "undated": sum(1 for i in self.items if not i.date)}
+
+    def calendar(self, year=None):
+        years = sorted({i.date[0] for i in self.items if i.date}, reverse=True)
+        if not years:
+            return {"years": [], "year": None, "days": []}
+        year = year if year in years else years[0]
+        days = collections.Counter("%04d-%02d-%02d" % i.date for i in self.items if i.date and i.date[0] == year)
+        return {"years": years, "year": year, "days": sorted(days.items())}
+
+    def formats(self):
+        found = collections.defaultdict(lambda: {"files": 0, "bytes": 0, "kind": ""})
+        for i in self.items:
+            row = found[i.ext.upper() or "?"]
+            row["files"] += 1
+            row["bytes"] += i.size
+            row["kind"] = i.kind
+        return sorted(({"format": k, **v} for k, v in found.items()), key=lambda r: -r["files"])
+
+    def folders(self):
+        themes = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
+        for i in self.items:
+            parts = i.path.split("/")
+            theme = parts[0] if len(parts) > 1 else "(top)"
+            folder = parts[1] if len(parts) > 2 else "(in the theme itself)"
+            cell = themes[theme][folder]
+            cell[0] += 1
+            cell[1] += i.size
+        return [{"name": theme, "files": sum(c[0] for c in kids.values()), "bytes": sum(c[1] for c in kids.values()),
+                 "children": sorted(({"name": k, "files": c[0], "bytes": c[1]} for k, c in kids.items()),
+                                    key=lambda c: -c["bytes"])}
+                for theme, kids in sorted(themes.items())]
+
+    def cameras(self, limit=10):
+        counts = collections.Counter(i.camera or "" for i in self.items)
+        unknown = counts.pop("", 0)
+        top = counts.most_common(limit)
+        other = sum(counts.values()) - sum(n for _, n in top)
+        rows = [{"camera": k, "files": n} for k, n in top]
+        if other:
+            rows.append({"camera": "Other cameras", "files": other})
+        if unknown:
+            rows.append({"camera": "No camera in the tags", "files": unknown})
+        return rows
+
+    def health(self):
+        checked_since = self._ago(30)
+        return {"checked_30_days": sum(1 for i in self.items if i.verified_at and i.verified_at >= checked_since),
+                "rot": self.rot, "unstable": self.unstable, "unreadable_tags": self.unreadable,
+                "hash_errors": sum(1 for i in self.items if i.hash_error and not i.md5),
+                "moved_week": self.moved_week, "gone_week": self.gone_week}
+
+
+class Cache:
+    """One Snapshot a minute at most, made by one thread at a time."""
+
+    def __init__(self, database, seconds=60):
+        self.database, self.seconds = database, seconds
+        self.lock = threading.Lock()
+        self.made, self.value = 0.0, None
+
+    def get(self):
+        with self.lock:
+            if self.value is None or time.monotonic() - self.made > self.seconds:
+                connection = db.connect(self.database)
+                try:
+                    self.value = Snapshot(connection)
+                finally:
+                    connection.close()
+                self.made = time.monotonic()
+            return self.value
+
+
+def job(connection, sensor):
+    """The running build, for the strip at the top: its step, how far, when it should end."""
+    run = connection.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    temperature = thermal.read(sensor) if sensor else None
+    if not run or run["status"] != "running":
+        return {"running": False, "temperature": temperature}
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=15)).isoformat(timespec="seconds")
+    phase, left, per_second = run["phase"], None, None
+    if phase == "hash":
+        done = connection.execute("SELECT COALESCE(SUM(size), 0) FROM files WHERE hashed_at >= ?", (since,)).fetchone()[0]
+        per_second = done / 900
+        left = max(run["bytes_total"] - run["bytes_done"], 0)
+        pct = 100 * run["bytes_done"] / run["bytes_total"] if run["bytes_total"] else 0
+    else:
+        if phase == "vision":
+            per_second = connection.execute("SELECT COUNT(*) FROM pictures WHERE at >= ?", (since,)).fetchone()[0] / 900
+        left = max(run["total"] - run["done"], 0)
+        pct = 100 * run["done"] / run["total"] if run["total"] else 0
+    steps = {"scan": "Looking for new and changed files", "tags": "Reading tags", "hash": "Hashing",
+             "vision": "Fingerprints and faces", "similar": "Listing duplicates", "scrub": "Damage check",
+             "backup": "Saving a copy of the index"}
+    eta = None
+    if per_second:
+        eta = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=left / per_second)).isoformat(
+            timespec="minutes")
+    return {"running": True, "phase": phase, "label": steps.get(phase, phase), "pct": round(pct, 1),
+            "done": run["done"], "total": run["total"], "eta": eta, "paused": run["paused"],
+            "started": run["started"], "temperature": temperature}
+
+
+def dumps(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))

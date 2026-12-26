@@ -1,7 +1,8 @@
 """photoindex: the photo library's index (compose/photoindex/README.md).
 
-    photoindex serve     the scheduler (a run each night at PHOTOINDEX_RUN_AT, and at
-                         start until the first build is complete) and /api/status
+    photoindex serve     the dashboard (web.py) and the scheduler beside it: a run each
+                         night at PHOTOINDEX_RUN_AT, and at start until the first build
+                         is complete
     photoindex run       one run now
     photoindex status    the numbers, as JSON
 """
@@ -10,11 +11,9 @@ import argparse
 import datetime
 import json
 import logging
-import signal
 import sys
-import threading
 
-from . import config, db, runner, server, stats
+from . import config, db, runner, stats
 
 log = logging.getLogger("photoindex")
 
@@ -34,11 +33,8 @@ def built(settings):
         connection.close()
 
 
-def serve(settings):
-    stop = threading.Event()
-    for name in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(name, lambda *_: stop.set())
-    threading.Thread(target=server.serve, args=(settings, stop), daemon=True).start()
+def loop(settings, stop):
+    """Runs until stop is set: now while the first build isn't complete, then each night."""
     while not stop.is_set():
         if built(settings):
             moment = next_run(settings.run_at)
@@ -49,11 +45,21 @@ def serve(settings):
             runner.run(settings, should_stop=stop.is_set)
         except runner.Busy:
             log.info("a run is already going on")
+            if stop.wait(60):
+                break
         except Exception:
             log.exception("the run failed; the next one is in an hour")
             if stop.wait(3600):
                 break
-    log.info("stopped")
+    log.info("runs stopped")
+
+
+def serve(settings):
+    import uvicorn
+
+    from .web import create_app
+    uvicorn.run(create_app(settings), host="0.0.0.0", port=settings.port, log_level="warning",
+                proxy_headers=True, forwarded_allow_ips="*", timeout_graceful_shutdown=115)
 
 
 def main(argv=None):

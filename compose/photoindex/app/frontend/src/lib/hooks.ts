@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { ApiError, request } from "./api";
+
+export const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** GET path now, and again every `every` ms while the page is visible. */
+export function useData<T>(path: string | null, every = 60_000) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    if (!path) return;
+    try {
+      setData(await request<T>(path));
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : "Something went wrong.");
+    }
+  }, [path]);
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(() => document.visibilityState === "visible" && load(), every);
+    return () => window.clearInterval(timer);
+  }, [load, every]);
+  return { data, error, reload: load };
+}
+
+/** The value, counting up from 0 the first time it arrives (not with Reduce Motion). */
+export function useCountUp(value: number | undefined, ms = 1400) {
+  const [shown, setShown] = useState(0);
+  const started = useRef(false);
+  useEffect(() => {
+    if (value === undefined) return;
+    if (started.current || reduceMotion()) {
+      setShown(value);
+      return;
+    }
+    started.current = true;
+    const t0 = performance.now();
+    let frame = 0;
+    const step = (now: number) => {
+      const x = Math.min(1, (now - t0) / ms);
+      setShown(value * (1 - (1 - x) ** 4));
+      if (x < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [value, ms]);
+  return shown;
+}
+
+export function useDark() {
+  const query = "(prefers-color-scheme: dark)";
+  const [dark, setDark] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const media = matchMedia(query);
+    const changed = () => setDark(media.matches);
+    media.addEventListener("change", changed);
+    return () => media.removeEventListener("change", changed);
+  }, []);
+  return dark;
+}
+
+export type Palette = ReturnType<typeof palette>;
+
+export function palette(dark: boolean) {
+  return dark
+    ? { ink: "#F4F4F5", muted: "#A1A1AA", line: "#26262B", soft: "#202024", card: "#141416", acc: "#8EA2FF", acc2: "#F5B54A",
+        light: "#C9D2FF", none: "#3A3A42", land: "#232327", landb: "#0A0A0B", good: "#4ADE80",
+        onColour: "#141416",
+        heat: ["#202024", "#3B4580", "#5E6CD0", "#8EA2FF", "#C9D2FF"],
+        series: ["#8EA2FF", "#F5B54A", "#7FE6D8", "#F8A8D2", "#C9A7FF", "#8EEDB0", "#FF9F7A", "#A1A1AA"] }
+    : { ink: "#18181B", muted: "#5F5F69", line: "#E4E4E7", soft: "#F1F1F3", card: "#FFFFFF", acc: "#4F5BD5", acc2: "#C26F06",
+        light: "#A9B0F2", none: "#E4E4E7", land: "#E4E4E7", landb: "#FFFFFF", good: "#15803D",
+        onColour: "#FFFFFF",
+        heat: ["#F1F1F3", "#C9CDF6", "#949CEB", "#6470DD", "#3B45B0"],
+        series: ["#4F5BD5", "#C26F06", "#0F766E", "#B4235E", "#6D28D9", "#15803D", "#B45309", "#52525B"] };
+}
+
+export const fmt = (value: number, digits = 0) =>
+  value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+
+export const gb = (bytes: number) => fmt(bytes / 1e9, bytes >= 1e11 ? 0 : 1);
+
+export const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);

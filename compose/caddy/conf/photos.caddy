@@ -1,0 +1,4 @@
+http://photos.homelab.lan {
+  import localSubnets
+	reverse_proxy @localSubnets http://photoindex:8080
+}

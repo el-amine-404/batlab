@@ -1,0 +1,65 @@
+/** The photoindex API (/api/v1): reads only, behind the sign-in (photoindex/web.py). */
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+/** Fired when the server says nobody is signed in: the sign-in screen comes back. */
+export const SIGNED_OUT = "photoindex:signed-out";
+
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      ...init,
+      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        // The page's own changes say so: what another site's page can't (batlab_common/web.py).
+        "X-Photoindex-Page": "1",
+        ...(typeof init.body === "string" ? { "Content-Type": "application/json" } : {}),
+      },
+    });
+  } catch {
+    throw new ApiError("Can't reach lab2. Check that you're on the home network or on Tailscale.", 0);
+  }
+  if (!response.ok) {
+    let detail: string | undefined;
+    try {
+      detail = (await response.json()).detail;
+    } catch {
+      // not JSON: a proxy's error page
+    }
+    if (response.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event(SIGNED_OUT));
+    throw new ApiError(detail ?? `The server answered ${response.status}.`, response.status);
+  }
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+export const post = <T,>(path: string, body: unknown) => request<T>(path, { method: "POST", body: JSON.stringify(body) });
+
+export type Me = { kind: "user" | "key"; id: string; name: string; permissions: string[] };
+export type AuthState = { setup: boolean; me: Me | null };
+
+export type Overview = {
+  files: number; photos: number; videos: number; bytes: number; photo_bytes: number; video_bytes: number;
+  video_hours: number; first_year: number | null; last_year: number | null; faces: number;
+  duplicates: Record<string, number>;
+};
+export type Part = { key: string; label: string; count: number; pct: number; hint: string };
+export type Ring = { key: string; label: string; hint: string; count: number; title: string; note: string; fix?: boolean; parts: Part[] };
+export type FixRow = { folder: string; files: number; missing: number; approximate: number };
+export type Fix = { folders: number; rows: FixRow[] };
+export type Point = { lat: number; lon: number; photos: number; videos: number; precision: string; error_m: number | null; from: number | null; to: number | null; town: string };
+export type Places = { points: Point[]; top: { name: string; photos: number; videos: number; lat: number; lon: number }[]; places: number; with_place: number };
+export type Timeline = { months: string[]; photos: number[]; videos: number[]; busiest?: number; busiest_count?: number; undated: number };
+export type Calendar = { years: number[]; year: number | null; days: [string, number][] };
+export type Format = { format: string; files: number; bytes: number; kind: string };
+export type Folder = { name: string; files: number; bytes: number; children: { name: string; files: number; bytes: number }[] };
+export type Camera = { camera: string; files: number };
+export type Health = { checked_30_days: number; rot: number; unstable: number; unreadable_tags: number; hash_errors: number; moved_week: number; gone_week: number };
+export type Job = { running: boolean; temperature: number | null; phase?: string; label?: string; pct?: number; done?: number; total?: number; eta?: string | null; paused?: string | null };
+export type Faces = { faces: { id: number; folder: string; score: number }[]; total: number };

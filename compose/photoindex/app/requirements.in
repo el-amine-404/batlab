@@ -10,3 +10,7 @@ numpy==2.5.5
 opencv-python-headless==5.1.0.95
 pillow-heif==1.8.1
 pdqhash==0.2.11
+# The dashboard (web.py), at subfeed's versions; httpx for its tests.
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+httpx==0.28.1

@@ -1,0 +1,165 @@
+import os
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from photoindex import config, dashboard, db
+
+
+def add(connection, path, kind="photo", size=1000, md5="m", taken=None, offset=None, lat=None, lon=None, error=None,
+        make=None, model=None, side_date=None, side_lat=None, side_lon=None, verified=None, vision=None, faces=0):
+    ext = path.rsplit(".", 1)[-1]
+    cursor = connection.execute(
+        "INSERT INTO files (path, kind, ext, size, mtime_ns, ctime_ns, inode, dev, first_seen, last_seen, data_md5, "
+        "verified_at, meta_stamp) VALUES (?, ?, ?, ?, 1, 1, ?, 1, 'x', 'x', ?, ?, 's')",
+        (path, kind, ext, size, abs(hash(path)) % 10**9, md5 and f"{md5}-{path}", verified))
+    fid = cursor.lastrowid
+    connection.execute("INSERT INTO meta (file_id, date_taken, date_offset, gps_lat, gps_lon, gps_error_m, make, model) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (fid, taken, offset, lat, lon, error, make, model))
+    if side_date or side_lat is not None:
+        side = connection.execute(
+            "INSERT INTO files (path, kind, ext, size, mtime_ns, ctime_ns, inode, dev, first_seen, last_seen, sidecar_of) "
+            "VALUES (?, 'sidecar', 'xmp', 10, 1, 1, ?, 1, 'x', 'x', ?)", (path + ".xmp", abs(hash(path + "x")) % 10**9, fid))
+        connection.execute("INSERT INTO meta (file_id, date_taken, gps_lat, gps_lon) VALUES (?, ?, ?, ?)",
+                           (side.lastrowid, side_date, side_lat, side_lon))
+    if vision:
+        connection.execute("INSERT INTO pictures (file_id, data_md5, faces, at) VALUES (?, ?, ?, 'x')",
+                           (fid, f"{md5}-{path}", faces))
+    return fid
+
+
+class SnapshotTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.c = db.connect(os.path.join(self.tmp, "index.db"))
+        add(self.c, "01 Family/Eid/a.jpg", taken="2019:06:12 14:00:00", offset="+01:00", lat=34.02, lon=-6.84,
+            make="Apple", model="iPhone 12 Pro", vision=True, faces=2, verified=db.now())
+        add(self.c, "01 Family/Eid/b.heic", taken="2019:06:12 14:00:05", lat=34.021, lon=-6.841, error=5000,
+            make="Apple", model="iPhone 12 Pro", vision=True)
+        add(self.c, "01 Family/Eid/c.mov", kind="video", size=9000, taken="2019:06:13 10:00:00+01:00")
+        add(self.c, "13 Old/scan.jpg", taken="0000:00:00 00:00:00", side_lat=48.86, side_lon=2.35)
+        add(self.c, "13 Old/scan2.jpg", side_date="1995:07:01 00:00:00")
+        add(self.c, "13 Old/scan3.jpg", md5=None)
+        self.s = dashboard.Snapshot(self.c)
+
+    def tearDown(self):
+        self.c.close()
+        shutil.rmtree(self.tmp)
+
+    def ring(self, key):
+        return next(r for r in self.s.coverage() if r["key"] == key)
+
+    def parts(self, key):
+        return {p["key"]: p["count"] for p in self.ring(key)["parts"]}
+
+    def test_overview(self):
+        o = self.s.overview()
+        self.assertEqual((o["files"], o["photos"], o["videos"], o["bytes"]), (6, 5, 1, 14000))
+        self.assertEqual((o["first_year"], o["last_year"]), (1995, 2019))
+
+    def test_gps_precision_comes_from_the_error_tag_and_the_sidecar_wins(self):
+        self.assertEqual(self.parts("gps"), {"exact": 2, "1km": 0, "5km": 1, "50km": 0, "none": 3})
+        self.assertIn("1 place was set by hand.", self.ring("gps")["note"])
+
+    def test_dates_zones_and_sidecars(self):
+        self.assertEqual(self.parts("date"), {"zone": 2, "nozone": 1, "hand": 1, "none": 2})
+
+    def test_hash_vision_and_faces(self):
+        self.assertEqual(self.parts("hash"), {"checked": 1, "once": 4, "failed": 0, "waiting": 1})
+        self.assertEqual(self.parts("fp")["done"], 2)
+        self.assertEqual(self.parts("faces"), {"with": 1, "without": 1, "waiting": 4})
+
+    def test_fix_lists_group_by_folder_and_export_every_file(self):
+        gps = self.s.fix_folders("gps")["rows"]
+        self.assertEqual([(r["folder"], r["missing"], r["approximate"]) for r in gps],
+                         [("13 Old", 2, 0), ("01 Family/Eid", 1, 1)])
+        export = self.s.fix_export("date")
+        self.assertEqual(export["kind"], "missing-date")
+        self.assertEqual(export["files"], 2)
+        self.assertEqual([f["path"] for g in export["folders"] for f in g["files"]],
+                         ["13 Old/scan.jpg", "13 Old/scan3.jpg"])
+
+    def test_places_are_named_after_the_nearest_town(self):
+        places = self.s.places()
+        self.assertEqual(places["with_place"], 3)
+        self.assertEqual(places["top"][0]["name"], "Rabat, Morocco")
+        self.assertIn("Paris", " ".join(t["name"] for t in places["top"]))
+
+    def test_charts(self):
+        t = self.s.timeline()
+        self.assertEqual((t["months"][0], t["months"][-1], t["busiest"]), ("1995-07", "2019-06", 2019))
+        self.assertEqual(sum(t["photos"]) + sum(t["videos"]), 4)
+        cal = self.s.calendar(2019)
+        self.assertEqual(cal["days"], [("2019-06-12", 2), ("2019-06-13", 1)])
+        self.assertEqual(self.s.cameras()[0], {"camera": "Apple iPhone 12 Pro", "files": 2})
+        self.assertEqual(self.s.formats()[0]["format"], "JPG")
+        self.assertEqual([f["name"] for f in self.s.folders()], ["01 Family", "13 Old"])
+
+
+class WebTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "static", "assets"))
+        with open(os.path.join(self.tmp, "static", "index.html"), "w") as f:
+            f.write("<!doctype html><title>page</title>")
+        env = {"PHOTOINDEX_CONFIG_DIR": os.path.join(self.tmp, "config"), "PHOTOINDEX_LIBRARY": os.path.join(self.tmp, "lib"),
+               "PHOTOINDEX_STATIC": os.path.join(self.tmp, "static"), "PHOTOINDEX_TEMPERATURE": ""}
+        with mock.patch.dict(os.environ, env):
+            self.settings = config.load()
+        c = db.connect(self.settings.database)
+        os.makedirs(os.path.join(self.tmp, "lib", "a"))
+        Image.new("RGB", (400, 300), (120, 90, 60)).save(os.path.join(self.tmp, "lib", "a", "p.jpg"))
+        fid = add(c, "a/p.jpg", taken="2020:01:01 10:00:00", vision=True, faces=1)
+        c.execute("INSERT INTO faces (file_id, t, x1, y1, x2, y2, landmarks, score, size_px, vector) "
+                  "VALUES (?, -1, .3, .3, .6, .7, '[]', .95, 120, x'00')", (fid,))
+        c.close()
+        from photoindex.web import create_app
+        self.client = TestClient(create_app(self.settings, schedule=False))
+        self.client.__enter__()
+
+    def tearDown(self):
+        self.client.__exit__(None, None, None)
+        shutil.rmtree(self.tmp)
+
+    def sign_in(self):
+        from photoindex.accounts import open_accounts
+        accounts, database = open_accounts(self.settings.accounts)
+        code = accounts.setup_code()
+        database.close()
+        r = self.client.post("/api/v1/auth/setup", json={"code": code, "username": "me", "name": "Me",
+                                                         "password": "a long password"},
+                             headers={"X-Photoindex-Page": "1"})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def test_everything_but_health_needs_someone(self):
+        self.assertEqual(self.client.get("/api/v1/health").json(), {"ok": True})
+        self.assertEqual(self.client.get("/api/v1/overview").status_code, 401)
+        self.assertTrue(self.client.get("/api/v1/auth/state").json()["setup"])
+
+    def test_signed_in_reads_the_numbers_exports_and_faces(self):
+        self.sign_in()
+        self.assertEqual(self.client.get("/api/v1/overview").json()["photos"], 1)
+        r = self.client.get("/api/v1/fix/gps/export.csv")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("attachment", r.headers["content-disposition"])
+        self.assertIn("p.jpg", r.text)
+        self.assertEqual(self.client.get("/api/v1/fix/nope").status_code, 404)
+        faces = self.client.get("/api/v1/faces").json()
+        self.assertEqual(faces["total"], 1)
+        image = self.client.get(f"/api/v1/faces/{faces['faces'][0]['id']}.jpg")
+        self.assertEqual(image.headers["content-type"], "image/jpeg")
+        self.assertTrue(os.path.isfile(os.path.join(self.settings.face_cache, f"{faces['faces'][0]['id']}.jpg")))
+        self.assertEqual(self.client.get("/api/v1/job").json()["running"], False)
+
+    def test_the_page_is_served_for_its_own_routes(self):
+        r = self.client.get("/map")
+        self.assertIn("<title>page</title>", r.text)
+        self.assertIn("default-src 'self'", r.headers["content-security-policy"])
+
+
+if __name__ == "__main__":
+    unittest.main()

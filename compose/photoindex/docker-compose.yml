@@ -1,5 +1,6 @@
 name: ${PHOTOINDEX_PROJECT_NAME:-photoindex}
-# photoindex: the photo library's index (README.md). Each night it finds new,
+# photoindex: the photo library's index (README.md), and its dashboard at
+# photos.homelab.lan. Each night it finds new,
 # changed, moved and deleted files, reads their tags, hashes what changed and
 # re-reads 15 GB from the disk to catch bit rot. It only reads the library.
 services:
@@ -13,6 +14,7 @@ services:
       network: host
       args:
         BASE_IMAGE: ${IMAGE_PHOTOINDEX_BASE}:${TAG_PHOTOINDEX_BASE}
+        NODE_IMAGE: ${IMAGE_PHOTOINDEX_NODE}:${TAG_PHOTOINDEX_NODE}
     pull_policy: build
     container_name: photoindex
     user: "${PUID}:${PGID}"
@@ -50,7 +52,7 @@ services:
     mem_limit: 6g
     pids_limit: 128
     healthcheck:
-      test: ["CMD", "/opt/photoindex/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5)"]
+      test: ["CMD", "/opt/photoindex/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health', timeout=5)"]
       interval: 60s
       timeout: 10s
       retries: 3

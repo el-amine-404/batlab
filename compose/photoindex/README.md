@@ -2,9 +2,9 @@
 
 The photo library's index: every file under `/mnt/storage/data/photos/library`
 with its hashes, its main tags and its history, in one SQLite file
-(`${VOLUMES_ROOT}/photoindex/index.db`). It only reads the library. Later
-steps build on it: the dashboard, the offline tagging journal, duplicates and
-people (the plan: `photos/README.md`).
+(`${VOLUMES_ROOT}/photoindex/index.db`). It only reads the library. Its
+dashboard is at photos.homelab.lan. Later steps build on it: the offline
+tagging journal and people (the plan: `photos/README.md`).
 
 ## Each night (03:00)
 
@@ -93,8 +93,41 @@ unstable reads. Both go to `#alerts` with the files and what to check.
     docker exec photoindex photoindex run       # one run now (waits for none: refused while one runs)
     docker logs photoindex
 
-From the home_server network: `http://photoindex:8080/api/status`. The
-dashboard, with sign-in and a Caddy site, is the next step.
+## The dashboard
+
+`http://photos.homelab.lan` (Caddy: home network and Tailscale only). The
+library's totals, how complete the index is (hash, date, GPS, fingerprint,
+faces, damage check) with what to fix by folder, a map, a timeline, a
+calendar, formats, folders, cameras, the clearest faces and the damage
+check. A strip at the top shows the build while one runs.
+
+- **Sign-in**: batlab's accounts (`batlab_common/accounts.py`), in their own
+  file, `/config/accounts.db`. The first account, an admin, is made on the
+  page with the setup code in the log, or:
+
+      docker exec photoindex admin setup-code
+      docker exec photoindex admin users
+      docker exec -it photoindex admin reset-password <user name>
+      docker exec photoindex admin add-key homepage
+
+- **Numbers** (`dashboard.py`) come from the index alone, worked out at most
+  once a minute. A place's precision is GPSHPositioningError (Apple:
+  LocationAccuracyHorizontal), as the photo tools write it: from 1 km it is
+  approximate. A sidecar's date and place win over the file's.
+- **To fix**: the files with no date, or no exact place, by folder, as CSV
+  or JSON (`/api/v1/fix/{date,gps}/export.json`) for the offline app.
+- **Place names**: the nearest town of 15,000 people or more, from
+  GeoNames' `cities15000` (CC BY 4.0, in `photoindex/data`), worked out
+  here: no outside service sees a place. The map is ECharts on a world
+  outline served by the page itself.
+- **Faces**: each crop is cut from its photo the first time it is shown, and
+  kept in `/config/cache/faces`.
+- **API**: `/api/v1/…`, its reference at `/docs`; only `/api/v1/health` is
+  open.
+
+The page (`app/frontend`): React, Vite and ECharts, built in the image.
+`npm run dev` in `app/frontend` against a running photoindex
+(`PHOTOINDEX_API=http://host:8080`).
 
 ## Tables
 

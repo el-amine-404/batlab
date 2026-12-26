@@ -25,6 +25,9 @@ class Settings:
     notify_base: str
     models: str
     threads: int
+    accounts: str
+    face_cache: str
+    static: str
 
 
 def load():
@@ -45,4 +48,7 @@ def load():
         notify_base=os.environ.get("BATLAB_NOTIFY_BASE", ""),
         models=os.path.join(config, "models"),
         threads=int(os.environ.get("PHOTOINDEX_THREADS", 4)),
+        accounts=os.path.join(config, "accounts.db"),
+        face_cache=os.path.join(config, "cache", "faces"),
+        static=os.environ.get("PHOTOINDEX_STATIC", "/opt/photoindex/static"),
     )
