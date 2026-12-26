@@ -2,17 +2,32 @@
 @import "@fontsource-variable/geist-mono";
 
 :root {
-  --bg: light-dark(#f4f4f5, #0a0a0b);
-  --card: light-dark(#ffffff, #141416);
-  --line: light-dark(#e4e4e7, #26262b);
-  --soft: light-dark(#f1f1f3, #202024);
-  --ink: light-dark(#18181b, #f4f4f5);
-  --muted: light-dark(#5f5f69, #a1a1aa);
-  --acc: light-dark(#4f5bd5, #8ea2ff);
-  --acc2: light-dark(#c26f06, #f5b54a);
-  --good: light-dark(#15803d, #4ade80);
-  --bad: light-dark(#b91c1c, #f87171);
-  --accsoft: light-dark(#eef0ff, #1d2140);
+  --bg: #f4f4f5;
+  --card: #ffffff;
+  --line: #e4e4e7;
+  --soft: #f1f1f3;
+  --ink: #18181b;
+  --muted: #5f5f69;
+  --acc: #4f5bd5;
+  --acc2: #c26f06;
+  --good: #15803d;
+  --bad: #b91c1c;
+  --accsoft: #eef0ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0a0b;
+    --card: #141416;
+    --line: #26262b;
+    --soft: #202024;
+    --ink: #f4f4f5;
+    --muted: #a1a1aa;
+    --acc: #8ea2ff;
+    --acc2: #f5b54a;
+    --good: #4ade80;
+    --bad: #f87171;
+    --accsoft: #1d2140;
+  }
 }
 * { box-sizing: border-box; min-width: 0; }
 /* The colour scheme is the body's, not the root's: an extension's frame (Bitwarden's

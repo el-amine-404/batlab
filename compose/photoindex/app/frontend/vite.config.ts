@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   // `npm run dev` against a running photoindex (PHOTOINDEX_API=http://host:8080).
   server: { proxy: { "/api": process.env.PHOTOINDEX_API ?? "http://localhost:8080" } },
+  worker: { format: "es" },
   build: {
     outDir: "dist",
     sourcemap: false,

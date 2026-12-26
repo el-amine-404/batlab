@@ -90,11 +90,11 @@ export function TimelineCard({ p }: { p: Palette }) {
     const month = (v: string) => MONTHS[Number(v.slice(5, 7)) - 1];
     const type = view === "columns" ? "bar" : "line";
     const area = view === "area";
-    const common = { type, stack: view === "line" ? undefined : "a", smooth: true, showSymbol: close && type === "line", cursor: grain === "years" ? "pointer" : "default", emphasis: { focus: "none" } };
+    const common = { type, stack: view === "line" ? undefined : "a", smooth: true, showSymbol: close && type === "line", cursor: grain === "years" ? "pointer" : "default", emphasis: { disabled: true } };
     return {
       ...base(p), grid: { left: 48, right: 16, top: 34, bottom: 72 },
       legend: { top: 0, right: 0, textStyle: { color: p.muted }, icon: "roundRect", itemWidth: 10, itemHeight: 10 },
-      tooltip: { ...base(p).tooltip, trigger: "axis", axisPointer: { type: type === "bar" ? "shadow" : "line", shadowStyle: { color: p.soft }, lineStyle: { color: p.muted } },
+      tooltip: { ...base(p).tooltip, trigger: "axis", axisPointer: { type: type === "bar" ? "shadow" : "line", shadowStyle: { color: "rgba(128, 128, 128, 0.14)" }, lineStyle: { color: p.muted } },
         formatter: (d: { axisValue: string; dataIndex: number; seriesName: string; value: number; marker: string }[]) => {
           const label = grain === "months" ? `${month(d[0].axisValue)} ${d[0].axisValue.slice(0, 4)}` : d[0].axisValue;
           return `<b>${label}</b>: ${fmt(totals[d[0].dataIndex])}<br>` + d.map((x) => `${x.marker}${x.seriesName}: <b>${fmt(x.value)}</b>`).join("<br>") +

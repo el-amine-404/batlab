@@ -5,12 +5,15 @@ import { layers, namedFlavor } from "@protomaps/basemaps";
 import * as maplibregl from "maplibre-gl";
 import type { GeoJSONSource, LayerSpecification, MapLayerMouseEvent, StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { Protocol } from "pmtiles";
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 
 import type { Spot } from "@/lib/api";
 import { escapeHtml as esc, fmt, type Palette } from "@/lib/hooks";
 
+// MapLibre 6 runs its worker as a module of its own: Vite bundles it, MapLibre is told where it is.
+maplibregl.setWorkerUrl(workerUrl);
 maplibregl.addProtocol("pmtiles", new Protocol().tile);
 
 export type MapHandle = { flyTo: (lon: number, lat: number, zoom?: number) => void };
