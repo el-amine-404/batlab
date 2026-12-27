@@ -288,21 +288,24 @@ button.primary:hover { background: var(--acc); filter: brightness(1.08); }
 .ppl-text a { color: inherit; text-decoration: none; }
 .ppl-text a:hover b { text-decoration: underline; }
 .ppl-text .sub { font-size: 13px; }
-.ppl-pick { position: absolute; top: 12px; right: 12px; background: #fff; border-radius: 8px; padding: 5px; line-height: 0; box-shadow: 0 1px 6px rgba(0,0,0,.45); cursor: pointer; }
-.ppl-pick input { width: 20px; height: 20px; margin: 0; accent-color: var(--acc); cursor: pointer; }
-.join-hint { margin: 4px 0 14px; font-size: 14px; color: var(--muted, inherit); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.join-hint .tick { display: inline-block; width: 16px; height: 16px; border-radius: 4px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.4); }
-.join { position: sticky; top: 12px; z-index: 5; display: grid; gap: 12px; margin: 4px 0 18px; padding: 14px 16px; border-radius: 18px;
-  background: color-mix(in srgb, var(--acc) 16%, var(--card)); border: 2px solid var(--acc); box-shadow: 0 10px 30px rgba(0,0,0,.35); }
-.join-top { display: flex; justify-content: space-between; align-items: center; font-size: 16px; }
-.join-list { display: flex; flex-wrap: wrap; gap: 8px; }
-.join-item { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 4px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
-.join-item img { border-radius: 10px; object-fit: cover; }
-.join-item > span { display: grid; font-size: 14px; line-height: 1.2; padding-right: 2px; }
-.join-item .sub { font-size: 12px; }
-.join-names { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 14px; }
-.join-names label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
-.join .btn.primary { justify-self: start; }
+.ppl-pick { position: absolute; top: 14px; right: 14px; width: 24px; height: 24px; cursor: pointer; line-height: 0; }
+.ppl-pick input { appearance: none; -webkit-appearance: none; margin: 0; width: 24px; height: 24px; border-radius: 99px; cursor: pointer;
+  border: 1.5px solid rgba(255,255,255,.9); background: rgba(0,0,0,.28); box-shadow: 0 1px 3px rgba(0,0,0,.35); transition: background .12s, opacity .12s; opacity: .75; }
+.ppl-card:hover .ppl-pick input, .ppl-pick input:focus-visible { opacity: 1; }
+.ppl-pick input:checked { opacity: 1; background: var(--acc) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 14px no-repeat; border-color: #fff; }
+.ppl-pick input:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.join-hint { margin: 2px 0 12px; font-size: 13px; opacity: .8; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.join-hint .tick { display: inline-block; width: 14px; height: 14px; border-radius: 99px; border: 1.5px solid currentColor; }
+.join { position: sticky; top: calc(var(--header-h, 69px) + 8px); z-index: 4; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 2px 0 14px; padding: 8px 10px 8px 14px;
+  border-radius: 14px; background: var(--card); border: 1px solid color-mix(in srgb, var(--acc) 55%, var(--line)); box-shadow: 0 6px 20px rgba(0,0,0,.3); }
+.join-title { font-size: 14px; font-weight: 600; }
+.join-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.join-item { display: flex; align-items: center; gap: 6px; padding: 2px 2px 2px 2px; border-radius: 99px; background: var(--soft); font-size: 13px; }
+.join-item img { border-radius: 99px; object-fit: cover; }
+.join-item .icon-btn { width: 24px; height: 24px; }
+.join-names { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px; }
+.join-names label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
+.join-end { margin-left: auto; display: flex; gap: 6px; align-items: center; }
 .name-pick { position: relative; }
 .name-list { position: absolute; z-index: 10; top: 100%; left: 0; margin: 4px 0 0; padding: 6px; list-style: none; min-width: 300px; max-height: 340px; overflow: auto;
   background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 32px rgba(0,0,0,.4); }

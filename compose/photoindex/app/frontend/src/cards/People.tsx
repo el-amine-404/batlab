@@ -96,34 +96,30 @@ function JoinPanel({ picked, busy, onJoin, onClear, onDrop }: { picked: Card[]; 
   const target = picked.find((c) => c.key === into);
   return (
     <div className="join" role="region" aria-label="Join groups">
-      <div className="join-top">
-        <b>Join {picked.length} {picked.length === 1 ? "group" : "groups"} into one person</b>
-        <button className="icon-btn" aria-label="Pick none" onClick={onClear}><X size={16} /></button>
-      </div>
+      <span className="join-title">{picked.length < 2 ? "Join" : `Join ${picked.length}`}</span>
       <div className="join-list">
         {picked.map((c) => (
-          <span key={c.key} className="join-item">
-            {c.faces[0] !== undefined && <img src={`/api/v1/faces/${c.faces[0]}.jpg`} alt="" width={36} height={36} />}
-            <span><b>{c.name || "Not named"}</b><span className="sub">{fmt(c.named + c.suggested)} faces</span></span>
-            <button className="icon-btn" aria-label={`Leave out ${c.name || "this group"}`} onClick={() => onDrop(c.key)}><X size={14} /></button>
+          <span key={c.key} className="join-item" title={`${fmt(c.named + c.suggested)} faces`}>
+            {c.faces[0] !== undefined && <img src={`/api/v1/faces/${c.faces[0]}.jpg`} alt="" width={26} height={26} />}
+            {c.name || "Not named"}
+            <button className="icon-btn" aria-label={`Leave out ${c.name || "this group"}`} onClick={() => onDrop(c.key)}><X size={13} /></button>
           </span>
         ))}
       </div>
-      {picked.length < 2 ? <p className="sub" style={{ margin: 0 }}>Tick one more card: the group to join it with.</p> : (
-        <>
-          {names.length > 1 && (
-            <div className="join-names" role="radiogroup" aria-label="The name to keep">
-              <span className="sub">They have different names. Keep:</span>
-              {names.map((c) => (
-                <label key={c.key}><input type="radio" name="keep" checked={into === c.key} onChange={() => setChoice(c.key)} />{c.name}</label>
-              ))}
-            </div>
-          )}
-          <button className="btn primary" onClick={() => into && onJoin(into)} disabled={busy}>
-            <Combine size={16} aria-hidden />Join as {target?.name || "one person"} · {fmt(total)} faces
-          </button>
-        </>
+      {picked.length < 2 ? <span className="sub" style={{ fontSize: 13 }}>with… tick another card</span> : names.length > 1 && (
+        <div className="join-names" role="radiogroup" aria-label="The name to keep">
+          <span className="sub">Keep the name</span>
+          {names.map((c) => (
+            <label key={c.key}><input type="radio" name="keep" checked={into === c.key} onChange={() => setChoice(c.key)} />{c.name}</label>
+          ))}
+        </div>
       )}
+      <span className="join-end">
+        {picked.length >= 2 && <button className="btn primary small" onClick={() => into && onJoin(into)} disabled={busy}>
+          <Combine size={15} aria-hidden />Join as {target?.name || "one person"} · {fmt(total)} faces
+        </button>}
+        <button className="icon-btn" aria-label="Pick none" onClick={onClear}><X size={16} /></button>
+      </span>
     </div>
   );
 }
