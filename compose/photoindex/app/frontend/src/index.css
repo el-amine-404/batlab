@@ -348,3 +348,12 @@ button.primary:hover { background: var(--acc); filter: brightness(1.08); }
 .pager-gap { padding: 0 4px; opacity: .6; }
 .pager-size { margin-left: 10px; display: flex; align-items: center; gap: 6px; font-size: 13px; opacity: .85; }
 .pager-size select { height: 32px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: inherit; font: inherit; cursor: pointer; }
+.add-to { position: relative; padding: 4px 2px 2px; }
+.ppl-card .add-to .btn { width: 100%; justify-content: center; }
+.btn.ghost { background: transparent; border-color: var(--line); }
+.add-to-pop { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; width: 280px; padding: 8px; border-radius: 14px; background: var(--card);
+  border: 1px solid var(--line); box-shadow: 0 12px 32px rgba(0,0,0,.45); display: grid; gap: 6px; }
+.join .add-to-pop { left: auto; right: 0; }
+.add-to-pop input { height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: inherit; font: inherit; }
+.name-list.in-pop { position: static; box-shadow: none; border: 0; padding: 0; min-width: 0; max-height: 280px; margin: 0; }
+.done-note { display: flex; align-items: center; gap: 8px; color: var(--good); }
