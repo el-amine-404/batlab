@@ -9,17 +9,19 @@ Errors answer {"detail": "<sentence>"}."""
 import csv
 import io
 import logging
+import os
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from batlab_common.web import BodyLimit, Gate, RequestLog, api_not_found, set_threads
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import GZipMiddleware
 
-from . import dashboard, db, dupes, faces, runner, thermal, tiles
+from . import borders, dashboard, db, dupes, faces, runner, thermal, tiles
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -72,6 +74,11 @@ def create_app(settings, schedule=True) -> FastAPI:
     app = FastAPI(title="photoindex", docs_url="/docs", redoc_url=None, openapi_url="/api/v1/openapi.json",
                   lifespan=lifespan)
     gate.install(app, accounts)
+    # Code, styles, data and fonts go out compressed (2.7 MB → about 0.8 MB on a first visit). Pictures and
+    # videos are compressed already: squeezing them again costs lab2 work for nothing. Tiles arrive compressed.
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6,
+                       exclude_content_types=("text/event-stream", "image/jpeg", "image/png", "image/webp", "video/mp4",
+                                              "application/vnd.mapbox-vector-tile"))
     app.add_middleware(BodyLimit)
     app.add_middleware(RequestLog, name="photoindex")
 
@@ -200,6 +207,12 @@ def create_app(settings, schedule=True) -> FastAPI:
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
     maps = tiles.Maps(settings.maps)
+    outlines = borders.Borders(os.path.join(settings.maps, "borders.sqlite"))
+
+    @api.get("/borders", tags=["Charts"])
+    def border_at(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180)):
+        """The town and the region around a point, as GeoJSON features (none where no border file covers it)."""
+        return outlines.at(round(lat, 4), round(lon, 4))
 
     @api.get("/tiles/{name}.json", tags=["Charts"], include_in_schema=False)
     def tile_json(name: str, request: Request):
@@ -325,6 +338,11 @@ def create_app(settings, schedule=True) -> FastAPI:
     static = Path(settings.static)
     if (static / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=static / "assets"), name="assets")
+
+    @app.get("/robots.txt", include_in_schema=False)
+    def robots():
+        # A private page: no search engine should list it.
+        return PlainTextResponse("User-agent: *\nDisallow: /\n")
 
     @app.get("/{rest:path}", include_in_schema=False)
     def page(rest: str):

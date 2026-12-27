@@ -8,6 +8,8 @@
     photoindex dupes     the duplicate choices saved on the page and not carried out yet,
                          as JSON for the photo tools (core.py): what to keep, what to
                          delete, which tags to copy first. Changes nothing.
+    photoindex borders   puts the town and region border files of <maps>/borders in
+                         <maps>/borders.sqlite, for the map (borders.py)
 """
 
 import argparse
@@ -68,7 +70,7 @@ def serve(settings):
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     parser = argparse.ArgumentParser(prog="photoindex")
-    parser.add_argument("command", choices=["serve", "run", "status", "dupes"], nargs="?", default="serve")
+    parser.add_argument("command", choices=["serve", "run", "status", "dupes", "borders"], nargs="?", default="serve")
     args = parser.parse_args(argv)
     settings = config.load()
     if args.command == "serve":
@@ -76,6 +78,12 @@ def main(argv=None):
     elif args.command == "dupes":
         from . import dupes
         print(json.dumps(dupes.plan(db.connect(settings.database)), indent=2, ensure_ascii=False))
+    elif args.command == "borders":
+        import os
+
+        from . import borders
+        print(json.dumps(borders.build(os.path.join(settings.maps, "borders"), os.path.join(settings.maps, "borders.sqlite")),
+                         indent=2))
     elif args.command == "run":
         print(json.dumps(runner.run(settings), indent=2, default=str))
     else:

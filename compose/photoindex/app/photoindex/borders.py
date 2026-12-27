@@ -1,0 +1,125 @@
+"""Town and region borders for the map, looked up by point.
+
+The shapes are GeoJSON files in <maps>/borders, named <country>-city.geojson (communes, municipalities)
+and <country>-region.geojson (regions). Where they come from is in the README. `photoindex borders`
+puts them in <maps>/borders.sqlite: one row per area with its bounding box in an R-tree, so a lookup reads
+only the few areas whose box holds the point and tests those exactly. Nothing is kept in memory.
+"""
+
+import functools
+import json
+import os
+import sqlite3
+from pathlib import Path
+
+LEVELS = ("city", "region")
+
+
+def _rings(geometry):
+    """Every polygon as (outer ring, holes)."""
+    if geometry["type"] == "Polygon":
+        return [geometry["coordinates"]]
+    if geometry["type"] == "MultiPolygon":
+        return geometry["coordinates"]
+    return []
+
+
+def _box(geometry):
+    xs, ys = [], []
+    for polygon in _rings(geometry):
+        for x, y, *_ in polygon[0]:
+            xs.append(x)
+            ys.append(y)
+    return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+
+
+def _inside(ring, x, y):
+    """Ray casting: does the ring hold the point."""
+    hit = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        xi, yi = ring[i][0], ring[i][1]
+        xj, yj = ring[j][0], ring[j][1]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+            hit = not hit
+        j = i
+    return hit
+
+
+def contains(geometry, lon, lat):
+    for polygon in _rings(geometry):
+        if _inside(polygon[0], lon, lat) and not any(_inside(hole, lon, lat) for hole in polygon[1:]):
+            return True
+    return False
+
+
+def build(folder, database):
+    """Puts every border file of the folder in one SQLite file, replacing it whole."""
+    folder = Path(folder)
+    part = f"{database}.part"
+    if os.path.exists(part):
+        os.remove(part)
+    connection = sqlite3.connect(part)
+    connection.executescript("""
+        CREATE TABLE area (id INTEGER PRIMARY KEY, level TEXT NOT NULL, country TEXT NOT NULL, name TEXT NOT NULL,
+                           shape TEXT NOT NULL);
+        CREATE VIRTUAL TABLE box USING rtree(id, min_x, max_x, min_y, max_y);
+    """)
+    counts = {}
+    for path in sorted(folder.glob("*-*.geojson")):
+        country, level = path.stem.split("-", 1)
+        if level not in LEVELS:
+            continue
+        with open(path, encoding="utf-8") as f:
+            features = json.load(f)["features"]
+        for feature in features:
+            geometry = feature.get("geometry")
+            box = geometry and _box(geometry)
+            if not box:
+                continue
+            name = (feature.get("properties") or {}).get("shapeName") or ""
+            row = connection.execute("INSERT INTO area (level, country, name, shape) VALUES (?, ?, ?, ?)",
+                                     (level, country, name, json.dumps(geometry, separators=(",", ":"))))
+            connection.execute("INSERT INTO box VALUES (?, ?, ?, ?, ?)", (row.lastrowid, box[0], box[2], box[1], box[3]))
+        counts[path.stem] = len(features)
+        del features
+    connection.commit()
+    connection.close()
+    os.replace(part, database)
+    return counts
+
+
+class Borders:
+    def __init__(self, database):
+        self.database = database
+
+    @functools.lru_cache(maxsize=256)
+    def at(self, lat, lon):
+        """The town and region around the point: {"city": feature|None, "region": feature|None}.
+
+        The largest area of each level that holds it: in Morocco a city's districts are at the same level as the
+        city (Marrakech holds Mechouar Kasbah), and the city is what the map shows. Paris is no commune in
+        the French files, only its arrondissements, so there it is the arrondissement."""
+        found = {level: None for level in LEVELS}
+        if not os.path.exists(self.database):
+            return found
+        connection = sqlite3.connect(f"file:{self.database}?mode=ro", uri=True)
+        try:
+            rows = connection.execute(
+                "SELECT area.level, area.name, area.shape, box.min_x, box.min_y, box.max_x, box.max_y FROM box "
+                "JOIN area ON area.id = box.id WHERE box.min_x <= ? AND box.max_x >= ? AND box.min_y <= ? AND box.max_y >= ? "
+                "ORDER BY (box.max_x - box.min_x) * (box.max_y - box.min_y) DESC", (lon, lon, lat, lat)).fetchall()
+        finally:
+            connection.close()
+        for level, name, shape, *box in rows:
+            if found[level] is not None:
+                continue
+            geometry = json.loads(shape)
+            if contains(geometry, lon, lat):
+                found[level] = {"type": "Feature", "properties": {"name": name, "level": level}, "bbox": box,
+                                "geometry": geometry}
+        return found
+
+    @property
+    def ready(self):
+        return os.path.exists(self.database)

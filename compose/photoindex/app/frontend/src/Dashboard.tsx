@@ -196,7 +196,7 @@ function Breakdown({ parts, p, title }: { parts: { key: string; label: string; c
 
 function Coverage({ rings, total, p }: { rings: Ring[] | null; total: number; p: Palette }) {
   const [selected, setSelected] = useState("gps");
-  if (!rings) return <section className="card"><Skeleton height={180} /></section>;
+  if (!rings) return <section id="coverage" className="card"><Skeleton height={1240} /></section>;
   const r = rings.find((x) => x.key === selected) ?? rings[0];
   const cols = [p.acc, p.light, p.acc2, p.muted, p.none];
   const parts = r.parts.map((x, i) => ({

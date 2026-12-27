@@ -64,6 +64,15 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
   const [approx, setApprox] = useState(true);
   const [selected, setSelected] = useState<number | null>(null);
   const map = useRef<MapHandle>(null);
+  // The map's code (1 MB) and its drawing start only when the card comes near the screen, or when the page opens on it.
+  const box = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(() => location.hash === "#map");
+  useEffect(() => {
+    if (near || !box.current) return;
+    const watch = new IntersectionObserver((seen) => { if (seen.some((e) => e.isIntersecting)) setNear(true); }, { rootMargin: "800px 0px" });
+    watch.observe(box.current);
+    return () => watch.disconnect();
+  }, [near]);
   const value = (x: { photos: number; videos: number }) => (kind === "photos" ? x.photos : kind === "videos" ? x.videos : x.photos + x.videos);
   const top = useMemo(() => (places.data?.top ?? []).filter((t) => value(t) > 0).sort((a, b) => value(b) - value(a)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -83,8 +92,8 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
       </div>
       {error ? <Problem text={error} /> : (
         <div className="row">
-          <div className="map-wrap">
-            {spots.data ? (
+          <div className="map-wrap" ref={box}>
+            {spots.data && near ? (
               <Suspense fallback={<Skeleton height={580} />}>
                 <StreetMap ref={map} spots={spots.data.spots} towns={spots.data.towns} kind={kind} approx={approx} dark={dark} p={p} onSelect={setSelected} />
               </Suspense>
@@ -108,7 +117,7 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
                 <b>Top places</b>
                 <div className="list" style={{ maxHeight: "none", flex: 1 }}>
                   {top.map((t) => (
-                    <button key={t.name} onClick={() => map.current?.flyTo(t.lon, t.lat, 13)} title="Show it on the map">
+                    <button key={t.name} onClick={() => { if (!map.current?.showPlace(t.name)) map.current?.flyTo(t.lon, t.lat, 13); }} title="Show it on the map">
                       <span>{t.name}</span><b className="n">{fmt(value(t))}</b>
                     </button>
                   ))}

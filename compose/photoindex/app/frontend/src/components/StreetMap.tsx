@@ -8,13 +8,21 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 
-import type { Spot } from "@/lib/api";
+import { request, type Spot } from "@/lib/api";
 import { escapeHtml as esc, fmt, type Palette } from "@/lib/hooks";
 
 // MapLibre 6 runs its worker as a module of its own: Vite bundles it, MapLibre is told where it is.
 maplibregl.setWorkerUrl(workerUrl);
 
-export type MapHandle = { flyTo: (lon: number, lat: number, zoom?: number) => void };
+type Outline = { type: "FeatureCollection"; features: Border[] };
+type Border = { type: "Feature"; properties: { name: string; level: "city" | "region" }; bbox: [number, number, number, number]; geometry: unknown };
+const NO_OUTLINE: Outline = { type: "FeatureCollection", features: [] };
+
+export type MapHandle = {
+  flyTo: (lon: number, lat: number, zoom?: number) => void;
+  /** Flies to where a place's photos are: every spot of that town in view, not the town's own centre point. */
+  showPlace: (town: string) => boolean;
+};
 export type Kind = "all" | "photos" | "videos";
 
 type Point = { type: "Point"; coordinates: [number, number] };
@@ -38,11 +46,20 @@ function collection(spots: Spot[], kind: Kind, approx: boolean): Collection {
 // Metres to pixels: 512-pixel tiles, at about 34° north (cos ≈ 0.83).
 const PX_PER_M_Z0 = 1 / (78271.5 * 0.83);
 
-function style(dark: boolean, p: Palette, data: Collection): StyleSpecification {
+function style(dark: boolean, p: Palette, data: Collection, outline: Outline): StyleSpecification {
   const origin = window.location.origin;
   const flavor = namedFlavor(dark ? "dark" : "light");
   const world = layers("world", flavor, { lang: "en" });
   const detail = layers("detail", flavor, { lang: "en" }).filter((l) => l.type !== "background").map((l) => ({ ...l, id: `detail-${l.id}` }));
+  // The town's border dashed, like a map site shows it, and its region's faint behind it.
+  const borders: LayerSpecification[] = [
+    { id: "region-line", type: "line", source: "outline", filter: ["==", ["get", "level"], "region"],
+      paint: { "line-color": p.muted, "line-width": 1.5, "line-opacity": 0.7, "line-dasharray": [3, 2] } },
+    { id: "city-fill", type: "fill", source: "outline", filter: ["==", ["get", "level"], "city"],
+      paint: { "fill-color": p.acc, "fill-opacity": 0.06 } },
+    { id: "city-line", type: "line", source: "outline", filter: ["==", ["get", "level"], "city"],
+      layout: { "line-join": "round" }, paint: { "line-color": p.acc, "line-width": 2.5, "line-dasharray": [2, 1.5] } },
+  ];
   const spots: LayerSpecification[] = [
     { id: "spot-area", type: "circle", source: "spots", filter: ["all", ["!", ["has", "point_count"]], ["==", ["get", "exact"], 0]],
       paint: { "circle-color": p.acc2, "circle-opacity": 0.12, "circle-stroke-color": p.acc2, "circle-stroke-width": 1.5, "circle-stroke-opacity": 0.7, "circle-pitch-alignment": "map",
@@ -68,9 +85,11 @@ function style(dark: boolean, p: Palette, data: Collection): StyleSpecification 
       world: { type: "vector", url: `${origin}/api/v1/tiles/world.json`,
         attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a> · <a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a>' },
       detail: { type: "vector", url: `${origin}/api/v1/tiles/detail.json` },
+      outline: { type: "geojson", data: outline as never,
+        attribution: 'Borders: <a href="https://www.geoboundaries.org" target="_blank" rel="noreferrer">geoBoundaries</a>' },
       spots: { type: "geojson", data, cluster: true, clusterRadius: 42, clusterMaxZoom: 16, clusterProperties: { n: ["+", ["get", "n"]] } },
     },
-    layers: [...world, ...detail, ...spots],
+    layers: [...world, ...detail, ...borders, ...spots],
   };
 }
 
@@ -81,20 +100,47 @@ export default function StreetMap({ spots, towns, kind, approx, dark, p, onSelec
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const data = useRef<Collection>(collection(spots, kind, approx));
+  const outline = useRef<Outline>(NO_OUTLINE);
   const props = useRef({ spots, towns, kind, onSelect });
   props.current = { spots, towns, kind, onSelect };
 
   useImperativeHandle(ref, () => ({
     // The zoom out and in that shows where the place is; tiles are kept by the browser, so it stays light.
-    flyTo: (lon, lat, zoom = 13) => map.current?.flyTo({ center: [lon, lat], zoom, speed: 1.4, curve: 1.42, maxDuration: 2600, essential: true }),
-  }), []);
+    // No maxDuration: MapLibre jumps without any animation when a flight would last longer than it.
+    flyTo: (lon, lat, zoom = 13) => map.current?.flyTo({ center: [lon, lat], zoom, speed: 1.6, curve: 1.42, essential: true }),
+    showPlace: (town) => {
+      const m = map.current;
+      const index = towns.indexOf(town);
+      const here = spots.filter((s) => s[9] === index);
+      if (!m || !here.length) return false;
+      // The places that hold most of its photos: a stray photo far out doesn't widen the view to the whole region.
+      const sorted = [...here].sort((a, b) => b[2] + b[3] - (a[2] + a[3]));
+      const total = sorted.reduce((n, s) => n + s[2] + s[3], 0);
+      const kept: Spot[] = [];
+      let seen = 0;
+      for (const s of sorted) { kept.push(s); seen += s[2] + s[3]; if (seen >= total * 0.95 && kept.length >= 3) break; }
+      const lons = kept.map((s) => s[0]), lats = kept.map((s) => s[1]);
+      const fly = (box: [number, number, number, number]) => m.fitBounds([[box[0], box[1]], [box[2], box[3]]],
+        { padding: 50, maxZoom: 16, speed: 1.6, curve: 1.42, essential: true });
+      const own: [number, number, number, number] = [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
+      // The border of the town around the place with the most photos; without one, the photos' own extent.
+      request<{ city: Border | null; region: Border | null }>(`/borders?lat=${sorted[0][1]}&lon=${sorted[0][0]}`)
+        .then((b) => {
+          outline.current = { type: "FeatureCollection", features: [b.region, b.city].filter((x): x is Border => !!x) };
+          (m.getSource("outline") as GeoJSONSource | undefined)?.setData(outline.current as never);
+          fly(b.city?.bbox ?? own);
+        })
+        .catch(() => fly(own));
+      return true;
+    },
+  }), [spots, towns]);
 
   useEffect(() => {
     if (!box.current) return;
     const exact = spots.filter((s) => s[4] === "exact");
     const all = exact.length ? exact : spots;
     const made = new maplibregl.Map({
-      container: box.current, style: style(dark, p, data.current), attributionControl: { compact: true },
+      container: box.current, style: style(dark, p, data.current, outline.current), attributionControl: { compact: true },
       center: [0, 30], zoom: 1.5, maxZoom: 19, dragRotate: false, pitchWithRotate: false,
       // No cross-fade of labels: during a zoom the old and new counts were drawn on top of each other.
       fadeDuration: 0, maxTileCacheSize: 600, refreshExpiredTiles: false,
@@ -148,7 +194,7 @@ export default function StreetMap({ spots, towns, kind, approx, dark, p, onSelec
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
-    map.current?.setStyle(style(dark, p, data.current));
+    map.current?.setStyle(style(dark, p, data.current, outline.current));
   }, [dark, p]);
 
   return <div ref={box} style={{ position: "absolute", inset: 0 }} role="region" aria-label="Street map of where the photos and videos were taken" />;

@@ -93,6 +93,7 @@ unstable reads. Both go to `#alerts` with the files and what to check.
 
     docker exec photoindex photoindex status    # the numbers, as JSON
     docker exec photoindex photoindex run       # one run now (waits for none: refused while one runs)
+    docker exec photoindex photoindex borders   # after changing the border files
     docker logs photoindex
 
 ## The dashboard
@@ -130,7 +131,19 @@ check. A strip at the top shows the build while one runs.
   place is an orange circle as big as its precision. A click shows the
   newest photos taken there (thumbnails cut once, kept in
   `/config/cache/thumbs`). To add a country, add its box to `maps.sh` and
-  run it again.
+  run it again. lab2 serves each tile at its own address, which the browser
+  keeps for a week.
+- **Borders**: clicking a top place draws its town's border, dashed, and
+  its region's, faint, and flies to fit the town. The shapes are in
+  `/config/maps/borders` as `<country>-city.geojson` and
+  `<country>-region.geojson`; `photoindex borders` puts them in
+  `borders.sqlite`, where a click looks up one area. France (communes, and
+  Paris's arrondissements), Spain, Belgium and Algeria come from
+  [geoBoundaries](https://www.geoboundaries.org) (simplified files, levels
+  ADM5, ADM3, ADM4, ADM3 and ADM1). Morocco's communes aren't there, so
+  they come from Geofabrik's OpenStreetMap extract: administrative areas
+  of level 8 (communes) and 4 (regions), cut out with pyosmium and
+  simplified to about 30 m. Only whole countries are downloaded.
 - **Heat**: the chip in the top bar shows lab2's temperature over the last
   12 hours (read every 30 s, kept in memory) and where work waited.
 - **Charts**: each one can be drawn another way (bars, donut, tiles, line,

@@ -175,7 +175,8 @@ tbody tr:last-child td { border-bottom: 0; }
 @media (max-width: 600px) { .map-wrap { height: 460px; } .fmt-row { grid-template-columns: 14px 56px 1fr auto; } .fmt-row .size { display: none; } }
 .badge { display: inline-flex; align-items: center; gap: 8px; padding: 3px 10px 3px 8px; border-radius: 99px; font-size: 13px; font-weight: 600; }
 .badge.working { background: var(--accsoft); color: var(--acc); }
-.badge.cooling, .badge.starting { background: color-mix(in srgb, var(--acc2) 18%, transparent); color: var(--acc2); }
+.badge.cooling, .badge.starting { background: color-mix(in srgb, var(--acc2) 18%, transparent); color: color-mix(in srgb, var(--acc2) 62%, #000); }
+@media (prefers-color-scheme: dark) { .badge.cooling, .badge.starting { color: var(--acc2); } }
 .badge .pulse { width: 7px; height: 7px; box-shadow: none; }
 
 .ctl { display: inline-flex; flex-direction: column; gap: 4px; }
