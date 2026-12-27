@@ -168,6 +168,22 @@ class WebTest(unittest.TestCase):
         self.client.__exit__(None, None, None)
         shutil.rmtree(self.tmp)
 
+    def test_only_a_key_that_reports_edits_may_send_them(self):
+        from photoindex.accounts import open_accounts
+        accounts, database = open_accounts(self.settings.accounts)
+        self.sign_in()
+        tools, _ = accounts.create_key("photo-tools", ["changes"], None)
+        reader, _ = accounts.create_key("Homepage", [], None)
+        database.close()
+        self.client.cookies.clear()
+        body = {"paths": ["a/p.jpg"]}
+        self.assertEqual(self.client.post("/api/v1/changes", json=body, headers={"X-Api-Key": reader}).status_code, 403)
+        r = self.client.post("/api/v1/changes", json=body, headers={"X-Api-Key": tools})
+        self.assertEqual(r.json(), {"queued": 1, "refused": []})
+        self.assertEqual(self.client.post("/api/v1/changes", json={"paths": "a/p.jpg"},
+                                          headers={"X-Api-Key": tools}).status_code, 422)
+        self.assertEqual(self.client.get("/api/v1/changes", headers={"X-Api-Key": tools}).json()["waiting"], 1)
+
     def sign_in(self):
         from photoindex.accounts import open_accounts
         accounts, database = open_accounts(self.settings.accounts)

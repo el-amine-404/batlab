@@ -11,6 +11,7 @@ from batlab_common.accounts import Accounts, Database
 
 PERMISSIONS: dict[str, tuple[str, str]] = {
     "admin": ("Admin", "Everything, and the people and API keys."),
+    "changes": ("Report edits", "Say which files were just edited, so they are read again (the photo tools)."),
 }
 KEY_DEFAULT: list[str] = []
 

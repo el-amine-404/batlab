@@ -52,6 +52,25 @@ loses the file being read.
   itself before that; lab2 has no battery). When work keeps stopping for heat (5 pauses
   in 10 minutes, half of that time waiting) a Discord card says so, at most every 2 hours.
 
+## Edits from Dolphin
+
+The photo tools (`photos/photo-tools`) say which files they just edited: `POST /api/v1/changes` with
+`{"paths": [...]}` (relative to the library), with an API key that has only **Report edits**
+(`docker exec photoindex admin add-key photo-tools --can changes`). photoindex reads those files again within
+about a minute, as a night's run would: their rows, tags and data hashes, and their sidecars' (`changes.py`).
+
+- One request per action (an action on a whole folder too); the queue waits for 10 s without a new request,
+  at most 2 minutes, then reads everything queued at once, under the run's lock (never beside a run; a run
+  empties the queue of what it read itself).
+- A file edited again before it was read is read once, as it is then; a file edited while it is being read is
+  read again afterwards.
+- A turned photo (orientation or rotation changed): its faces are turned with it, so names and groups stay;
+  its thumbnails and face pictures are made again; its fingerprint is made again at the next run. A date or a
+  place changes no picture, so nothing else is redone. A file whose picture itself changed has its faces found
+  again at the next run, the named ones kept.
+- Paths the index doesn't know (new, moved, deleted) wait for the night's scan, which sees the whole library.
+- `GET /api/v1/changes`: how many are waiting, and the last reading's counts.
+
 ## Fingerprints and faces
 
 Chosen on 2026-12-26 by a benchmark of the library's own pictures (Dolphin's

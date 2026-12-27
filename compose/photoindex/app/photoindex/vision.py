@@ -13,14 +13,18 @@ import os
 import numpy as np
 import pdqhash
 
-from . import db, media
+from . import changes, db, media
 
 
 def pending(connection):
+    """Files whose picture changed (or was never looked at), and files turned since (changes.py: only their
+    fingerprint is made again, their faces were turned with them)."""
+    changes.ensure(connection)
     return connection.execute(
-        "SELECT f.* FROM files f LEFT JOIN pictures p ON p.file_id = f.id "
+        "SELECT f.*, (p.file_id IS NOT NULL AND p.data_md5 IS f.data_md5) AS turned_only FROM files f "
+        "LEFT JOIN pictures p ON p.file_id = f.id "
         "WHERE f.present = 1 AND f.kind IN ('photo', 'video') AND f.data_md5 IS NOT NULL "
-        "AND (p.file_id IS NULL OR p.data_md5 IS NOT f.data_md5) "
+        "AND (p.file_id IS NULL OR p.data_md5 IS NOT f.data_md5 OR f.id IN (SELECT file_id FROM refingerprint)) "
         "ORDER BY CASE f.kind WHEN 'video' THEN 1 ELSE 0 END, f.size").fetchall()
 
 
@@ -81,7 +85,7 @@ def process(connection, copies, faces, root, gate=None, progress=None, should_st
             done += 1
             try:
                 pictures = future.result()
-                looked = face_frames(len(pictures))
+                looked = set() if row["turned_only"] else face_frames(len(pictures))
                 results = [(t, image.size, pdq_of(image), copies.describe(image),
                             faces.find(image) if i in looked else [])
                            for i, (t, image) in enumerate(pictures)]
@@ -92,7 +96,10 @@ def process(connection, copies, faces, root, gate=None, progress=None, should_st
                                                                f"{type(error).__name__}: {error}"[:500]))
                 counts["failed"] += 1
                 continue
-            _store(connection, row, results)
+            if row["turned_only"]:
+                _store_fingerprints(connection, row, results)
+            else:
+                _store(connection, row, results)
             counts["pictures"] += 1
             counts["frames"] += len(results)
             counts["faces"] += sum(len(found) for *_, found in results)
@@ -101,9 +108,20 @@ def process(connection, copies, faces, root, gate=None, progress=None, should_st
     return counts
 
 
+def _store_fingerprints(connection, row, results):
+    with db.transaction(connection):
+        connection.execute("DELETE FROM fingerprints WHERE file_id = ?", (row["id"],))
+        for t, _, (pdq, quality, pdq8), vector, _found in results:
+            connection.execute("INSERT INTO fingerprints (file_id, t, pdq, pdq_quality, pdq8, sscd) "
+                               "VALUES (?, ?, ?, ?, ?, ?)", (row["id"], t, pdq, quality, pdq8, f16(vector)))
+        connection.execute("DELETE FROM refingerprint WHERE file_id = ?", (row["id"],))
+
+
 def _store(connection, row, results):
     size = results[0][1] if results else (None, None)
     with db.transaction(connection):
+        changes.stale(connection, row["id"])  # the picture changed: its thumbnails and face pictures too
+        connection.execute("DELETE FROM refingerprint WHERE file_id = ?", (row["id"],))
         connection.execute("DELETE FROM fingerprints WHERE file_id = ?", (row["id"],))
         connection.execute("DELETE FROM faces WHERE file_id = ? AND person_id IS NULL", (row["id"],))
         for t, _, (pdq, quality, pdq8), vector, found in results:

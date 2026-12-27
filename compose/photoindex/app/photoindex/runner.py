@@ -8,7 +8,7 @@ import logging
 import os
 import time
 
-from . import db, exif, faces, hashing, metadata, models, notices, people, scan, scrub, similar, thermal, vision
+from . import changes, db, exif, faces, hashing, metadata, models, notices, people, scan, scrub, similar, thermal, vision
 
 log = logging.getLogger("photoindex")
 
@@ -71,6 +71,7 @@ def run(settings, should_stop=None, notify=notices.send):
         raise Busy("another run is going on") from error
     connection = db.connect(settings.database)
     started = time.monotonic()
+    started_at = time.time()
     # This run holds the lock, so any other run still marked running was killed (a restart) and is stopped.
     connection.execute("UPDATE runs SET status = 'stopped', phase = NULL, finished = COALESCE(finished, ?) "
                        "WHERE status = 'running'", (db.now(),))
@@ -109,8 +110,10 @@ def run(settings, should_stop=None, notify=notices.send):
             waiting = hashing.pending(connection)
             progress.phase("hash", len(waiting), sum(row["size"] for row in waiting))
             detail["hash"] = hashing.hash_files(connection, tool, settings.library, gate, progress, should_stop)
+        detail["pictures"] = changes.clear_stale(connection, settings.thumb_cache, settings.face_cache)
         if not (should_stop and should_stop()):
             detail["vision"] = _vision(connection, settings, gate, progress, should_stop)
+            changes.clear_stale(connection, settings.thumb_cache, settings.face_cache)
         if not (should_stop and should_stop()):
             progress.phase("similar")
             detail["similar"] = dict(similar.rebuild(connection))
@@ -137,6 +140,8 @@ def run(settings, should_stop=None, notify=notices.send):
         if complete and first_build and not stopped:
             connection.execute("INSERT OR REPLACE INTO settings VALUES ('built', ?)", (db.now(),))
             notices.built(connection, time.monotonic() - started, gate.paused_seconds, notify)
+        if not stopped:
+            changes.seen_by_run(connection, started_at)
         progress.phase("backup")
         detail["backup"] = db.backup(connection, settings.backups)
         status = "done" if complete and not stopped else "stopped"

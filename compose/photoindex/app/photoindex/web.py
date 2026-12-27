@@ -21,7 +21,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import borders, dashboard, db, dupes, faces, people, runner, thermal, tiles
+from . import borders, changes, dashboard, db, dupes, faces, people, runner, thermal, tiles
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -66,6 +66,11 @@ def create_app(settings, schedule=True) -> FastAPI:
         if schedule:
             worker = threading.Thread(target=scheduler, args=(settings, stop), name="runs", daemon=True)
             worker.start()
+
+            def fresh():
+                cache.made = 0.0  # the next page shows the edits
+
+            changes.start(settings, stop, fresh)
             # Names every place once by its commune (about 10 s on lab2), so the first page doesn't wait for it.
             threading.Thread(target=lambda: cache.get().places(), name="names", daemon=True).start()
         yield
@@ -321,6 +326,25 @@ def create_app(settings, schedule=True) -> FastAPI:
     def person_faces(key: str, offset: int = 0, limit: int = 96):
         key = person_key(key)
         return people_call(lambda c: people.faces_of(c, key, max(offset, 0), min(max(limit, 1), 3000)))
+
+    @api.post("/changes", summary="Files just edited, to read again (the photo tools)")
+    def edited(body: dict, who=gate.need("changes")):
+        """The photo tools: these files (paths in the library) were just edited."""
+        connection = db.connect(settings.database)
+        try:
+            return changes.ask(connection, body.get("paths"), who.name)
+        except changes.Refused as error:
+            raise HTTPException(422, str(error)) from error
+        finally:
+            connection.close()
+
+    @api.get("/changes", summary="Edited files waiting to be read again, and the last time some were")
+    def edited_waiting():
+        connection = db.connect(settings.database)
+        try:
+            return changes.waiting(connection)
+        finally:
+            connection.close()
 
     @api.put("/people/{key}", tags=["People"])
     def person_name(key: str, body: dict, who=Depends(gate.principal)):

@@ -142,6 +142,8 @@ def read(connection, exiftool, root, progress=None, should_stop=None, gate=None)
                                        (str(error)[:500], db.row_stamp(row), at, row["id"]))
                     continue
                 values = normalise(row["kind"], tags)
+                if row["kind"] in ("photo", "video"):
+                    _turned(connection, row, values)
                 stored = {key: value for key, value in tags.items() if key != "SourceFile"}
                 connection.execute(
                     f"INSERT OR REPLACE INTO meta (file_id, {', '.join(COLUMNS)}, tags) "
@@ -153,6 +155,18 @@ def read(connection, exiftool, root, progress=None, should_stop=None, gate=None)
         if progress:
             progress(done, len(rows))
     return done
+
+
+def _turned(connection, row, values):
+    """A file shown turned another way since its tags were last read: its faces are turned with it (changes.py)."""
+    from . import changes
+    old = connection.execute("SELECT orientation, rotation FROM meta WHERE file_id = ?", (row["id"],)).fetchone()
+    if old is None:
+        return
+    before = changes.turn_of(row["kind"], old["orientation"], old["rotation"])
+    after = changes.turn_of(row["kind"], values.get("orientation"), values.get("rotation"))
+    if before != after:
+        changes.reorient(connection, row["id"], before, after)
 
 
 def exif_results(exiftool, root, paths):
