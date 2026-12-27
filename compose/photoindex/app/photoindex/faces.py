@@ -101,8 +101,11 @@ def prepare_thumbnails(connection, library, cache, gate=None, progress=None, sho
     rows = [r["id"] for r in connection.execute("SELECT id FROM files WHERE present = 1 AND kind IN ('photo', 'video') ORDER BY id")]
     waiting = [i for i in rows if not os.path.isfile(os.path.join(cache, f"{i}.jpg"))]
     made = failed = 0
+    had = len(rows) - len(waiting)
+    # Counted over every file, those already made included, so the page doesn't seem to start again from 0.
     if progress:
-        progress.phase("thumbs", len(waiting))
+        progress.phase("thumbs", len(rows))
+        progress(had, len(rows), force=True)
     for done, file_id in enumerate(waiting, 1):
         if should_stop and should_stop():
             break
@@ -116,5 +119,5 @@ def prepare_thumbnails(connection, library, cache, gate=None, progress=None, sho
             if log:
                 log.warning("no small picture for file %s: %s", file_id, error)
         if progress:
-            progress(done, len(waiting))
-    return {"made": made, "failed": failed, "had": len(rows) - len(waiting)}
+            progress(had + done, len(rows))
+    return {"made": made, "failed": failed, "had": had}

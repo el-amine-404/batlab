@@ -583,6 +583,24 @@ class Heat:
         return round(sum(self.every for at, _d, paused, _p in self.history() if paused and at >= since_iso) / 60)
 
 
+_seen = collections.defaultdict(lambda: collections.deque(maxlen=400))
+
+
+def _speed(run, window=900):
+    """Files a second for a step that keeps no times of its own (thumbnails, the damage check): from how its
+    count moved while the page was looking, over the last 15 minutes. None until a minute of it was seen."""
+    key = (run["id"], run["phase"])
+    seen = _seen[key]
+    now = time.monotonic()
+    seen.append((now, run["done"] or 0))
+    while seen and now - seen[0][0] > window:
+        seen.popleft()
+    first_at, first = seen[0]
+    if now - first_at < 60 or run["done"] <= first:
+        return None
+    return (run["done"] - first) / (now - first_at)
+
+
 def job(connection, sensor, heat=None):
     """The running build, for the strip at the top: its steps, how far, how fast, when it should end."""
     run = connection.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
@@ -613,7 +631,9 @@ def job(connection, sensor, heat=None):
     else:
         if phase == "vision":
             rate = connection.execute("SELECT COUNT(*) FROM pictures WHERE at >= ?", (since,)).fetchone()[0] / window
-            unit = "files"
+        else:
+            rate = _speed(run)
+        unit = "files"
         left = max(run["total"] - run["done"], 0)
         pct = 100 * run["done"] / run["total"] if run["total"] else 0
     eta = None
