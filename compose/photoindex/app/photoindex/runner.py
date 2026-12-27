@@ -113,7 +113,7 @@ def run(settings, should_stop=None, notify=notices.send):
             detail["similar"] = dict(similar.rebuild(connection))
         if not (should_stop and should_stop()):
             progress.phase("people")
-            detail["people"] = people.cluster(connection, gate, should_stop, log)
+            detail["people"] = people.cluster(connection, gate, should_stop, log, force=False)
         if not (should_stop and should_stop()):
             detail["thumbs"] = faces.prepare_thumbnails(connection, settings.library, settings.thumb_cache, gate, progress,
                                                         should_stop, log)

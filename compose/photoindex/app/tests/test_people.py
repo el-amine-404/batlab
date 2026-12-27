@@ -107,6 +107,19 @@ class PeopleTest(unittest.TestCase):
         self.assertEqual(view["people"][0]["named"], 17)
         self.assertEqual(view["people"][0]["gramps_id"], "I0007")
 
+    def test_faces_carry_their_photo_path(self):
+        key = f"g{self.group_of(self.faces['C'][0])}"
+        page = people.faces_of(self.c, key)
+        self.assertTrue(all(f["path"].startswith("01 Family/") for f in page["faces"]))
+        card = next(g for g in people.overview(self.c)["groups"] if g["key"] == key)
+        self.assertEqual(len(card["paths"]), 4)
+
+    def test_the_nightly_grouping_skips_when_no_face_changed(self):
+        self.assertEqual(people.cluster(self.c, force=False), {"unchanged": 1})
+        self._face(add(self.c, "01 Family/late.jpg", vision=True), np.ones(512) / 22.6)
+        self.assertEqual(people.cluster(self.c, force=False)["faces"], 27)
+        self.assertEqual(people.cluster(self.c)["faces"], 27)  # the page's button always groups
+
     def test_a_gone_group_is_refused(self):
         with self.assertRaises(people.Refused):
             people.name(self.c, "g999", "x", "", "tester")

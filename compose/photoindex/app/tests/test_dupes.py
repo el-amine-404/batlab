@@ -27,6 +27,15 @@ class DupesTest(unittest.TestCase):
         self.c.close()
         shutil.rmtree(self.tmp)
 
+    def test_the_lists_are_made_again_only_when_their_input_changed(self):
+        from photoindex import similar
+        first = similar.rebuild(self.c)
+        self.assertNotIn("unchanged", first)
+        self.assertEqual(similar.rebuild(self.c), {"unchanged": 1})
+        add(self.c, "01 Family/new.jpg", vision=True)
+        self.assertNotIn("unchanged", similar.rebuild(self.c))
+        self.assertNotIn("unchanged", similar.rebuild(self.c, force=True))
+
     def test_a_group_shows_every_copy_with_the_best_first_choice(self):
         page = dupes.page(self.c, self.items, "copies")
         self.assertEqual(page["total"], 1)

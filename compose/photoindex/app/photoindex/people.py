@@ -116,9 +116,19 @@ def whispers(count, edges, rounds=ROUNDS, seed=7):
     return label
 
 
-def cluster(connection, gate=None, should_stop=None, log=None):
-    """Groups every usable face again and replaces face_groups. Returns counts, or None when stopped."""
+def signature(connection):
+    faces = connection.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM faces").fetchone()
+    marks = connection.execute("SELECT COUNT(*) FROM face_marks WHERE person_id = 0").fetchone()
+    return f"{faces[0]}:{faces[1]}:{marks[0]}"
+
+
+def cluster(connection, gate=None, should_stop=None, log=None, force=True):
+    """Groups every usable face again and replaces face_groups. Returns counts, or None when stopped. In the
+    nightly build (force=False) nothing is done when no face came or went since the last grouping."""
     ensure(connection)
+    sign = signature(connection)
+    if not force and db.same_input(connection, "people", sign):
+        return {"unchanged": 1}
     started = time.monotonic()
     # A description that isn't 512 half floats (a broken write) is left out rather than stopping the grouping.
     rows = [r for r in _usable(connection) if len(r["vector"]) == 1024]
@@ -142,6 +152,7 @@ def cluster(connection, gate=None, should_stop=None, log=None):
         connection.execute("DELETE FROM face_groups")
         connection.executemany("INSERT INTO face_groups (face_id, grp) VALUES (?, ?)",
                                [(face, rank[x]) for face, x in zip(ids, label)])
+        db.remember_input(connection, "people", sign)
     result = {"faces": len(ids), "groups": sum(1 for n in sizes.values() if n >= 2),
               "alone": sum(1 for n in sizes.values() if n == 1), "links": len(edges),
               "seconds": round(time.monotonic() - started, 1)}
@@ -205,6 +216,9 @@ def overview(connection):
                         "suggested": len(extra), "faces": (mine + extra)[:8]})
     persons.sort(key=lambda p: (p["name"] == "", -(p["named"] + p["suggested"])))
     unnamed.sort(key=lambda g: -g["suggested"])
+    paths = _paths(connection, [f for card in persons + unnamed for f in card["faces"][:4]])
+    for card in persons + unnamed:
+        card["paths"] = [paths.get(f, (None, ""))[1] for f in card["faces"][:4]]
     alone = sum(1 for members in groups.values() if len(members) == 1 and members[0][1] is None)
     return {"people": persons, "groups": unnamed, "alone": alone,
             "faces": sum(len(m) for m in groups.values()), "named": sum(len(v) for v in named.values())}
@@ -225,11 +239,20 @@ def faces_of(connection, key, offset=0, limit=96):
         rows = [(f, False) for f, p in members if p is None and f not in not_face]
         person = {"name": "", "gramps_id": ""}
     page = rows[offset:offset + limit]
-    files = {r["id"]: r["file_id"] for r in connection.execute(
-        f"SELECT id, file_id FROM faces WHERE id IN ({','.join('?' * len(page))})", [f for f, _ in page])} if page else {}
+    files = _paths(connection, [f for f, _ in page])
     return {"key": key, "name": person["name"], "gramps_id": person["gramps_id"], "total": len(rows), "offset": offset,
             "named": sum(1 for _, n in rows if n),
-            "faces": [{"id": f, "file_id": files.get(f), "named": n} for f, n in page]}
+            "faces": [{"id": f, "file_id": files.get(f, (None, None))[0], "path": files.get(f, (None, None))[1], "named": n}
+                      for f, n in page]}
+
+
+def _paths(connection, face_ids):
+    """face id: (file id, path in the library)."""
+    if not face_ids:
+        return {}
+    return {r["id"]: (r["file_id"], r["path"]) for r in connection.execute(
+        f"SELECT fa.id, fa.file_id, f.path FROM faces fa JOIN files f ON f.id = fa.file_id "
+        f"WHERE fa.id IN ({','.join('?' * len(face_ids))})", face_ids)}
 
 
 # ---- what people decide ------------------------------------------------------------------------------------

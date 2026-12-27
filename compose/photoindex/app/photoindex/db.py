@@ -163,6 +163,16 @@ def connect(path):
     return connection
 
 
+def same_input(connection, key, signature):
+    """Whether a step already ran on exactly this input (its signature saved by remember_input)."""
+    row = connection.execute("SELECT value FROM settings WHERE key = ?", (f"input:{key}",)).fetchone()
+    return row is not None and row[0] == signature
+
+
+def remember_input(connection, key, signature):
+    connection.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (f"input:{key}", signature))
+
+
 @contextlib.contextmanager
 def transaction(connection):
     connection.execute("BEGIN IMMEDIATE")

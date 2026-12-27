@@ -116,7 +116,21 @@ def hash_pairs(connection):
     return pairs
 
 
-def rebuild(connection):
+def signature(connection):
+    """What the lists are made from: the files there (and their times), their fingerprints and their tags."""
+    files = connection.execute("SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(mtime_ns % 1000003), 0) "
+                               "FROM files WHERE present = 1").fetchone()
+    prints = connection.execute("SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM fingerprints").fetchone()
+    tags = connection.execute("SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM meta").fetchone()
+    return ":".join(str(x) for x in (*files, *prints, *tags))
+
+
+def rebuild(connection, force=False):
+    """Every pair of copies again (about 10 minutes for the whole library), unless nothing it reads changed
+    since the last time: then {"unchanged": 1}."""
+    sign = signature(connection)
+    if not force and db.same_input(connection, "similar", sign):
+        return collections.Counter({"unchanged": 1})
     found = {}
     for a, b, kind, score, detail in hash_pairs(connection) + photo_pairs(connection) + video_pairs(connection):
         key = (min(a, b), max(a, b))
@@ -127,4 +141,5 @@ def rebuild(connection):
         connection.execute("DELETE FROM similar")
         connection.executemany("INSERT INTO similar (a, b, kind, score, detail, at) VALUES (?, ?, ?, ?, ?, ?)",
                                [(a, b, kind, score, detail, at) for (a, b), (kind, score, detail) in found.items()])
+        db.remember_input(connection, "similar", sign)
     return collections.Counter(kind for kind, _, _ in found.values())

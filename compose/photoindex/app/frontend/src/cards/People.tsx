@@ -1,13 +1,14 @@
 import { ArrowLeft, Check, Combine, ExternalLink, ImageOff, RefreshCw, Save, UserX, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { CopyPath, useCopyRoot } from "@/components/Actions";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 import { fmt, useData } from "@/lib/hooks";
 
-type Card = { key: string; name: string; gramps_id: string; named: number; suggested: number; faces: number[] };
+type Card = { key: string; name: string; gramps_id: string; named: number; suggested: number; faces: number[]; paths: string[] };
 type Overview = { people: Card[]; groups: Card[]; alone: number; faces: number; named: number };
-type Face = { id: number; file_id: number; named: boolean };
+type Face = { id: number; file_id: number; path: string | null; named: boolean };
 type Detail = { key: string; name: string; gramps_id: string; total: number; offset: number; named: number; faces: Face[] };
 
 // The family tree (Gramps Web) shows a person at /person/<their id>.
@@ -91,7 +92,7 @@ function PersonCard({ c, picked, onPick }: { c: Card; picked: boolean; onPick: (
   return (
     <div className={`ppl-card${picked ? " picked" : ""}`}>
       <a href={`#/people/${c.key}`} className="ppl-faces" aria-label={`${c.name || "Unnamed group"}, ${total} faces`}>
-        {c.faces.slice(0, 4).map((f) => <img key={f} src={`/api/v1/faces/${f}.jpg`} alt="" loading="lazy" width={96} height={96} />)}
+        {c.faces.slice(0, 4).map((f, i) => <img key={f} src={`/api/v1/faces/${f}.jpg`} alt="" title={c.paths?.[i] ?? ""} loading="lazy" width={96} height={96} />)}
       </a>
       <div className="ppl-text">
         <a href={`#/people/${c.key}`}><b>{c.name || "Who is this?"}</b></a>
@@ -104,6 +105,7 @@ function PersonCard({ c, picked, onPick }: { c: Card; picked: boolean; onPick: (
 
 function Person({ id }: { id: string }) {
   const [limit, setLimit] = useState(96);
+  const root = useCopyRoot();
   const { data, error, reload } = useData<Detail>(`/people/${id}?limit=${limit}`, 300_000);
   const [name, setName] = useState("");
   const [tree, setTree] = useState("");
@@ -162,10 +164,13 @@ function Person({ id }: { id: string }) {
           </div>
           <div className="faces big">
             {data.faces.map((f) => (
-              <button key={f.id} className={`face${picked.includes(f.id) ? " picked" : ""}${f.named ? "" : " guess"}`} onClick={() => toggle(f.id)}
-                aria-pressed={picked.includes(f.id)} title={f.named ? "Named" : "Suggested: looks alike"}>
-                <img src={`/api/v1/faces/${f.id}.jpg`} alt={f.named ? "Named face" : "Suggested face"} loading="lazy" width={192} height={192} />
-              </button>
+              <figure key={f.id} className="face-cell">
+                <button className={`face${picked.includes(f.id) ? " picked" : ""}${f.named ? "" : " guess"}`} onClick={() => toggle(f.id)}
+                  aria-pressed={picked.includes(f.id)} title={`${root && f.path ? `${root}/` : ""}${f.path ?? ""}\n${f.named ? "Named" : "Suggested: looks alike"} · click to pick`}>
+                  <img src={`/api/v1/faces/${f.id}.jpg`} alt={f.named ? "Named face" : "Suggested face"} loading="lazy" width={192} height={192} />
+                </button>
+                {f.path && <figcaption><span title={root ? `${root}/${f.path}` : f.path}>{f.path.split("/").pop()}</span><CopyPath path={f.path} root={root} /></figcaption>}
+              </figure>
             ))}
           </div>
           {data.total > data.faces.length && <button className="btn" style={{ marginTop: 14 }} onClick={() => setLimit((n) => Math.min(n + 96, 3000))}>
