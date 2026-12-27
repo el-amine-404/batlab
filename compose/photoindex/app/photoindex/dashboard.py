@@ -141,6 +141,26 @@ _towns = None
 _towns_lock = threading.Lock()
 
 
+_borders = None
+
+
+def use_borders(found):
+    """Names places by the commune they are in (borders.py) where border files cover them."""
+    global _borders
+    _borders = found
+
+
+def town_name(lat, lon):
+    """The commune the point is in where the border files reach; elsewhere the nearest big town (GeoNames),
+    which put a village 60 km out under the city's name."""
+    if _borders is not None:
+        name = _borders.town(lat, lon)
+        if name:
+            return name
+    town = towns().near(lat, lon)
+    return f"{town[0]}, {town[1]}" if town else None
+
+
 def towns():
     global _towns
     with _towns_lock:
@@ -321,19 +341,17 @@ class Snapshot:
                 spot[4] = max(spot[4] or 0, i.date[0])
         points = [{"lat": k[0], "lon": k[1], "photos": v[0], "videos": v[1], "precision": k[2],
                    "error_m": v[2] or None, "from": v[3], "to": v[4]} for k, v in spots.items()]
+        # Each photo is counted under the town of its own ~10 m spot, the same name the map's spots carry.
         named = collections.defaultdict(lambda: {"photos": 0, "videos": 0, "lat": 0.0, "lon": 0.0, "n": 0})
-        finder = towns()
-        for p in points:
-            town = finder.near(p["lat"], p["lon"])
-            name = f"{town[0]}, {town[1]}" if town else f"{p['lat']:.2f}, {p['lon']:.2f}"
-            p["town"] = name
-            place = named[name]
-            count = p["photos"] + p["videos"]
-            place["photos"] += p["photos"]
-            place["videos"] += p["videos"]
-            place["lat"] += p["lat"] * count
-            place["lon"] += p["lon"] * count
-            place["n"] += count
+        for i in self.items:
+            if i.lat is None:
+                continue
+            lat, lon = round(i.lat, 4), round(i.lon, 4)
+            place = named[town_name(lat, lon) or f"{lat:.2f}, {lon:.2f}"]
+            place["photos" if i.kind == "photo" else "videos"] += 1
+            place["lat"] += lat
+            place["lon"] += lon
+            place["n"] += 1
         top = sorted(({"name": k, "photos": v["photos"], "videos": v["videos"], "lat": v["lat"] / v["n"],
                        "lon": v["lon"] / v["n"]} for k, v in named.items()), key=lambda t: -(t["photos"] + t["videos"]))
         return {"points": points, "top": top[:40], "places": len(top),
@@ -357,10 +375,9 @@ class Snapshot:
                 spot["to"] = max(spot["to"] or 0, i.date[0])
             if len(spot["ids"]) < 8:
                 spot["ids"].append(i.id)
-        names, index, finder, out = [], {}, towns(), []
+        names, index, out = [], {}, []
         for k, v in found.items():
-            town = finder.near(k[0], k[1])
-            name = f"{town[0]}, {town[1]}" if town else ""
+            name = town_name(k[0], k[1]) or ""
             if name not in index:
                 index[name] = len(names)
                 names.append(name)

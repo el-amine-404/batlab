@@ -141,9 +141,13 @@ check. A strip at the top shows the build while one runs.
   Paris's arrondissements), Spain, Belgium and Algeria come from
   [geoBoundaries](https://www.geoboundaries.org) (simplified files, levels
   ADM5, ADM3, ADM4, ADM3 and ADM1). Morocco's communes aren't there, so
-  they come from Geofabrik's OpenStreetMap extract: administrative areas
-  of level 8 (communes) and 4 (regions), cut out with pyosmium and
-  simplified to about 30 m. Only whole countries are downloaded.
+  they come from Geofabrik's OpenStreetMap extract through
+  `tools/osm_areas.py`: levels 8 (communes) and 4 (regions), simplified to
+  about 30 m, with the royal palace quarters (Touarga, Méchouar-Kasba…) made
+  part of their city. Only whole countries are downloaded. Places are
+  named by the commune they are in; outside these countries, by the
+  nearest town of 15,000 people (GeoNames), which can put a village under
+  a city 60 km away.
 - **Heat**: the chip in the top bar shows lab2's temperature over the last
   12 hours (read every 30 s, kept in memory) and where work waited.
 - **Charts**: each one can be drawn another way (bars, donut, tiles, line,

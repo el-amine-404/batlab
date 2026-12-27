@@ -57,6 +57,11 @@ class BordersTest(unittest.TestCase):
         found = borders.Borders(self.database).at(8.0, 13.0)
         self.assertEqual(found["city"]["bbox"], [10, 0, 20, 10])
 
+    def test_town_name_has_the_country(self):
+        b = borders.Borders(self.database)
+        self.assertEqual(b.town(8.0, 13.0), "Lakeside, XX")
+        self.assertIsNone(b.town(50, 50))
+
     def test_no_file_no_border(self):
         self.assertEqual(borders.Borders(str(Path(self.dir.name, "none.sqlite"))).at(1, 1), {"city": None, "region": None})
 

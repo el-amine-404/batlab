@@ -13,6 +13,7 @@ import sqlite3
 from pathlib import Path
 
 LEVELS = ("city", "region")
+COUNTRIES = {"MAR": "Morocco", "FRA": "France", "BEL": "Belgium", "ESP": "Spain", "DZA": "Algeria"}
 
 
 def _rings(geometry):
@@ -92,6 +93,7 @@ def build(folder, database):
 class Borders:
     def __init__(self, database):
         self.database = database
+        self._names = {}
 
     @functools.lru_cache(maxsize=256)
     def at(self, lat, lon):
@@ -106,19 +108,31 @@ class Borders:
         connection = sqlite3.connect(f"file:{self.database}?mode=ro", uri=True)
         try:
             rows = connection.execute(
-                "SELECT area.level, area.name, area.shape, box.min_x, box.min_y, box.max_x, box.max_y FROM box "
+                "SELECT area.level, area.name, area.country, area.shape, box.min_x, box.min_y, box.max_x, box.max_y FROM box "
                 "JOIN area ON area.id = box.id WHERE box.min_x <= ? AND box.max_x >= ? AND box.min_y <= ? AND box.max_y >= ? "
                 "ORDER BY (box.max_x - box.min_x) * (box.max_y - box.min_y) DESC", (lon, lon, lat, lat)).fetchall()
         finally:
             connection.close()
-        for level, name, shape, *box in rows:
+        for level, name, country, shape, *box in rows:
             if found[level] is not None:
                 continue
             geometry = json.loads(shape)
             if contains(geometry, lon, lat):
-                found[level] = {"type": "Feature", "properties": {"name": name, "level": level}, "bbox": box,
+                found[level] = {"type": "Feature", "properties": {"name": name, "level": level, "country": country},
+                                "bbox": box,
                                 "geometry": geometry}
         return found
+
+    def town(self, lat, lon):
+        """The name of the town (commune) the point is in, as "Témara, Morocco", or None outside the files."""
+        key = (round(lat, 4), round(lon, 4))
+        if key not in self._names:
+            if len(self._names) > 200_000:
+                self._names.clear()
+            city = self.at(*key)["city"] if self.ready else None
+            props = city and city["properties"]
+            self._names[key] = f"{props['name']}, {COUNTRIES.get(props['country'], props['country'])}" if city else None
+        return self._names[key]
 
     @property
     def ready(self):

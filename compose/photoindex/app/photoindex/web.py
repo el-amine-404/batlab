@@ -50,6 +50,8 @@ def scheduler(settings, stop):
 
 def create_app(settings, schedule=True) -> FastAPI:
     accounts, accounts_db = open_accounts(settings.accounts)
+    outlines = borders.Borders(os.path.join(settings.maps, "borders.sqlite"))
+    dashboard.use_borders(outlines)
     cache = dashboard.Cache(settings.database)
     sensor = settings.temperature_file or thermal.find_sensor()
     stop = threading.Event()
@@ -64,6 +66,8 @@ def create_app(settings, schedule=True) -> FastAPI:
         if schedule:
             worker = threading.Thread(target=scheduler, args=(settings, stop), name="runs", daemon=True)
             worker.start()
+            # Names every place once by its commune (about 10 s on lab2), so the first page doesn't wait for it.
+            threading.Thread(target=lambda: cache.get().places(), name="names", daemon=True).start()
         yield
         stop.set()
         if worker:
@@ -207,7 +211,6 @@ def create_app(settings, schedule=True) -> FastAPI:
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
     maps = tiles.Maps(settings.maps)
-    outlines = borders.Borders(os.path.join(settings.maps, "borders.sqlite"))
 
     @api.get("/borders", tags=["Charts"])
     def border_at(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180)):
