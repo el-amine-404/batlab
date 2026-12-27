@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { CopyPath, useCopyRoot } from "@/components/Actions";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
-import { fmt, useData } from "@/lib/hooks";
+import { Pager } from "@/components/Pager";
+import { fmt, useData, useTabState } from "@/lib/hooks";
 
 type Card = { key: string; name: string; gramps_id: string; named: number; suggested: number; faces: number[]; paths: string[] };
 type Overview = { people: Card[]; groups: Card[]; alone: number; faces: number; named: number; found: number; in_videos: number; too_small: number };
@@ -14,6 +15,9 @@ type Detail = { key: string; name: string; gramps_id: string; total: number; off
 // The family tree (Gramps Web) shows a person at /person/<their id>.
 const TREE = "https://family.homelab.lan";
 const GRAMPS_ID = /^I\d+$/;
+
+const GROUPS_PAGE = 48;
+const FACES_PAGE = 96;
 
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
 const go = (hash: string) => { location.hash = hash; };
@@ -26,12 +30,18 @@ export function PeoplePage({ path }: { path: string }) {
 
 function Everyone() {
   const { data, error, reload } = useData<Overview>("/people", 120_000);
-  const [picked, setPicked] = useState<string[]>([]);
-  const [shown, setShown] = useState(48);
+  // Kept for the tab: open a group, come back, and the page and the ticks are as they were.
+  const [picked, setPicked] = useTabState<string[]>("people:picked", []);
+  const [page, setPage] = useTabState<number>("people:page", 0);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const toggle = (k: string) => setPicked((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
   const all = data ? [...data.people, ...data.groups] : [];
+  const pages = data ? Math.max(1, Math.ceil(data.groups.length / GROUPS_PAGE)) : 1;
+  const shownPage = Math.min(page, pages - 1);
+  const turn = (n: number) => { setPage(n); document.getElementById("not-named")?.scrollIntoView({ block: "start", behavior: "smooth" }); };
+  // A ticked group that is gone (joined, grouped again) is dropped.
+  useEffect(() => { if (data) setPicked((p) => p.filter((k) => all.some((c) => c.key === k))); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
   const regroup = async () => {
     setBusy("Grouping the faces again, about a minute…");
     setProblem(null);
@@ -72,9 +82,10 @@ function Everyone() {
         <>
           {data.people.length > 0 && <h2 className="ppl-h">Named <span className="sub">· {fmt(data.people.length)}</span></h2>}
           <div className="ppl">{data.people.map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
-          <h2 className="ppl-h">Not named yet <span className="sub">· {fmt(data.groups.length)} groups, biggest first{data.alone ? ` · ${fmt(data.alone)} faces alike no other` : ""}</span></h2>
-          <div className="ppl">{data.groups.slice(0, shown).map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
-          {data.groups.length > shown && <button className="btn" style={{ marginTop: 14 }} onClick={() => setShown((n) => n + 48)}>Show {fmt(Math.min(48, data.groups.length - shown))} more</button>}
+          <h2 className="ppl-h" id="not-named">Not named yet <span className="sub">· {fmt(data.groups.length)} groups, biggest first{data.alone ? ` · ${fmt(data.alone)} faces alike no other` : ""}</span></h2>
+          <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" />
+          <div className="ppl">{data.groups.slice(shownPage * GROUPS_PAGE, (shownPage + 1) * GROUPS_PAGE).map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
+          <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" />
         </>
       )}
     </section>
@@ -141,9 +152,10 @@ function PersonCard({ c, picked, onPick }: { c: Card; picked: boolean; onPick: (
 }
 
 function Person({ id }: { id: string }) {
-  const [limit, setLimit] = useState(96);
+  const [page, setPage] = useTabState<number>(`people:${id}:page`, 0);
   const root = useCopyRoot();
-  const { data, error, reload } = useData<Detail>(`/people/${id}?limit=${limit}`, 300_000);
+  const { data, error, reload } = useData<Detail>(`/people/${id}?offset=${page * FACES_PAGE}&limit=${FACES_PAGE}`, 300_000);
+  const turn = (n: number) => { setPage(n); document.getElementById("faces-top")?.scrollIntoView({ block: "start", behavior: "smooth" }); };
   const everyone = useData<Overview>("/people", 120_000);
   const [listOpen, setListOpen] = useState(false);
   const [name, setName] = useState("");
@@ -229,6 +241,8 @@ function Person({ id }: { id: string }) {
               </>
             )}
           </div>
+          <div id="faces-top" />
+          <Pager page={page} size={FACES_PAGE} total={data.total} onPage={turn} label="Pages of faces" />
           <div className="faces big">
             {data.faces.map((f) => (
               <figure key={f.id} className="face-cell">
@@ -240,9 +254,7 @@ function Person({ id }: { id: string }) {
               </figure>
             ))}
           </div>
-          {data.total > data.faces.length && <button className="btn" style={{ marginTop: 14 }} onClick={() => setLimit((n) => Math.min(n + 96, 3000))}>
-            Show {fmt(Math.min(96, data.total - data.faces.length))} more of {fmt(data.total - data.faces.length)}
-          </button>}
+          <Pager page={page} size={FACES_PAGE} total={data.total} onPage={turn} label="Pages of faces" />
         </>
       )}
     </section>

@@ -127,3 +127,19 @@ export function ago(iso: string) {
   const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
+
+/** State kept for this browser tab (sessionStorage), so it survives opening something and coming back. */
+export function useTabState<T>(key: string, initial: T): [T, (next: T | ((old: T) => T)) => void] {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const saved = sessionStorage.getItem(`photos:${key}`);
+      return saved === null ? initial : (JSON.parse(saved) as T);
+    } catch { return initial; }
+  });
+  const set = (next: T | ((old: T) => T)) => setValue((old) => {
+    const made = typeof next === "function" ? (next as (old: T) => T)(old) : next;
+    try { sessionStorage.setItem(`photos:${key}`, JSON.stringify(made)); } catch { /* full or blocked: kept in memory only */ }
+    return made;
+  });
+  return [value, set];
+}
