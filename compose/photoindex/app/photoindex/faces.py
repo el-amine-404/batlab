@@ -3,6 +3,7 @@ one's crop, cut from its photo the first time it is asked for and kept in
 /config/cache/faces (a few KB each). Photos only: a video's face would need
 its frame decoded again."""
 
+import concurrent.futures
 import io
 import os
 
@@ -41,7 +42,11 @@ def crop(connection, library, cache, face_id):
                              (int(face_id),)).fetchone()
     if not row:
         return None
-    image = media.photo(os.path.join(library, row["path"]))
+    return _cut(media.photo(os.path.join(library, row["path"])), row, path)
+
+
+def _cut(image, row, path):
+    """Cuts one face (row: its box, 0-1 of the picture) from the opened photo and keeps it at path."""
     width, height = image.size
     x1, y1, x2, y2 = row["x1"] * width, row["y1"] * height, row["x2"] * width, row["y2"] * height
     side = max(x2 - x1, y2 - y1) * 1.5
@@ -50,14 +55,68 @@ def crop(connection, library, cache, face_id):
            int(min(height, cy + side / 2))]
     face = image.crop(box).resize((SIZE, SIZE), Image.LANCZOS)
     buffer = io.BytesIO()
-    face.save(buffer, "JPEG", quality=85)
+    face.convert("RGB").save(buffer, "JPEG", quality=85)
     data = buffer.getvalue()
-    os.makedirs(cache, exist_ok=True)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     temporary = path + ".part"
     with open(temporary, "wb") as file:
         file.write(data)
     os.replace(temporary, path)
     return data
+
+
+def prepare_crops(connection, library, cache, gate=None, progress=None, should_stop=None, log=None, workers=3):
+    """Cuts every face the People page shows (grouped or named) that has no picture yet, each photo read once
+    for all its faces, so the page never waits for the disk (0.8 s a photo on lab2 when cut on demand)."""
+    rows = connection.execute("""
+        SELECT fa.id, fa.file_id, fa.x1, fa.y1, fa.x2, fa.y2, f.path FROM faces fa JOIN files f ON f.id = fa.file_id
+        WHERE f.present = 1 AND f.kind = 'photo' AND fa.t = -1
+          AND (fa.person_id IS NOT NULL OR fa.id IN (SELECT face_id FROM face_groups))
+        ORDER BY fa.file_id""").fetchall()
+    total = len(rows)
+    by_file = {}
+    for r in rows:
+        if not os.path.isfile(os.path.join(cache, f"{r['id']}.jpg")):
+            by_file.setdefault(r["file_id"], []).append(r)
+    had = total - sum(len(v) for v in by_file.values())
+    if progress:
+        progress.phase("faces", total)
+        progress(had, total, force=True)
+    made = failed = 0
+    done = had
+
+    def work(faces_of_file):
+        image = media.photo(os.path.join(library, faces_of_file[0]["path"]))
+        for r in faces_of_file:
+            _cut(image, r, os.path.join(cache, f"{r['id']}.jpg"))
+        return len(faces_of_file)
+
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        waiting = list(by_file.values())
+        running = set()
+        while waiting or running:
+            while waiting and len(running) < workers * 2 and not (should_stop and should_stop()):
+                if gate:
+                    gate.wait(should_stop)
+                group = waiting.pop(0)
+                future = pool.submit(work, group)
+                future.size = len(group)
+                future.file_id = group[0]["file_id"]
+                running.add(future)
+            if not running:
+                break
+            finished, running = concurrent.futures.wait(running, return_when=concurrent.futures.FIRST_COMPLETED)
+            for future in finished:
+                try:
+                    made += future.result()
+                except Exception as error:  # a photo that can't be read: noted, and the page tries again later
+                    failed += future.size
+                    if log:
+                        log.warning("no face pictures for file %s: %s", future.file_id, error)
+                done += future.size
+            if progress:
+                progress(done, total)
+    return {"made": made, "failed": failed, "had": had}
 
 
 THUMB = 360

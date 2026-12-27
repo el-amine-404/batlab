@@ -121,6 +121,27 @@ class PeopleTest(unittest.TestCase):
         self.assertEqual(people.cluster(self.c, force=False)["faces"], 27)
         self.assertEqual(people.cluster(self.c)["faces"], 27)  # the page's button always groups
 
+    def test_face_pictures_are_cut_ahead_once_per_photo(self):
+        from unittest import mock
+
+        from PIL import Image
+
+        from photoindex import faces
+        cache = os.path.join(self.tmp, "faces")
+        opened = []
+
+        def photo(path):
+            opened.append(path)
+            return Image.new("RGB", (400, 300), (120, 90, 60))
+
+        with mock.patch.object(faces.media, "photo", photo):
+            first = faces.prepare_crops(self.c, os.path.join(self.tmp, "lib"), cache)
+            again = faces.prepare_crops(self.c, os.path.join(self.tmp, "lib"), cache)
+        self.assertEqual((first["made"], first["failed"]), (26, 0))  # every grouped face; the 20 px one isn't
+        self.assertEqual(len(opened), 26)  # one face per made-up photo, each read once
+        self.assertEqual((again["made"], again["had"]), (0, 26))
+        self.assertTrue(os.path.isfile(os.path.join(cache, f"{self.faces['A'][0]}.jpg")))
+
     def test_a_gone_group_is_refused(self):
         with self.assertRaises(people.Refused):
             people.name(self.c, "g999", "x", "", "tester")

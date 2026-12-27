@@ -515,7 +515,7 @@ class Cache:
 
 
 STEPS = [("scan", "Finding new and changed files"), ("tags", "Reading tags"), ("hash", "Hashing"),
-         ("vision", "Fingerprints and faces"), ("similar", "Listing duplicates"), ("people", "Grouping faces"),
+         ("vision", "Fingerprints and faces"), ("similar", "Listing duplicates"), ("people", "Grouping faces"), ("faces", "Face pictures"),
          ("thumbs", "Thumbnails"),
          ("scrub", "Damage check"),
          ("backup", "Saving a copy of the index")]
@@ -530,6 +530,8 @@ STEP_ABOUT = {
               "skipped when no file, fingerprint or tag changed since the last time.",
     "people": "Puts each person's faces together, comparing every face with all the others. Takes about a "
               "minute. Names you give on the People page are kept and win over the guess.",
+    "faces": "Cuts each grouped face out of its full-size photo once (a thumbnail is too small for a face), so the "
+             "People page shows them at once. Each photo is read once for all its faces.",
     "thumbs": "Makes the small preview of each photo and video (360 px) once, so the map and the Duplicates page "
               "show them at once instead of reading the big file from the USB disk while you wait.",
     "scrub": "Reads 15 GB of old files again and compares them with their fingerprint, to catch a disk that silently changed them.",

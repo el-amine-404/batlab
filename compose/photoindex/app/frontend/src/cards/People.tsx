@@ -167,8 +167,8 @@ function Person({ id }: { id: string }) {
             {data.faces.map((f) => (
               <figure key={f.id} className="face-cell">
                 <button className={`face${picked.includes(f.id) ? " picked" : ""}${f.named ? "" : " guess"}`} onClick={() => toggle(f.id)}
-                  aria-pressed={picked.includes(f.id)} title={`${root && f.path ? `${root}/` : ""}${f.path ?? ""}\n${f.named ? "Named" : "Suggested: looks alike"} · click to pick`}>
-                  <img src={`/api/v1/faces/${f.id}.jpg`} alt={f.named ? "Named face" : "Suggested face"} loading="lazy" width={192} height={192} />
+                  aria-pressed={picked.includes(f.id)} aria-label={`${f.named ? "Named" : "Suggested"} face from ${f.path ?? "a photo"}`} title={`${root && f.path ? `${root}/` : ""}${f.path ?? ""}\n${f.named ? "Named" : "Suggested: looks alike"} · click to pick`}>
+                  <img src={`/api/v1/faces/${f.id}.jpg`} alt="" loading="lazy" decoding="async" width={192} height={192} />
                 </button>
                 {f.path && <figcaption><span title={root ? `${root}/${f.path}` : f.path}>{f.path.split("/").pop()}</span><CopyPath path={f.path} root={root} /></figcaption>}
               </figure>
