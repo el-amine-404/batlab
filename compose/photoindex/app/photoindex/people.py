@@ -1,0 +1,324 @@
+"""People: the faces grouped by person, and what the family says about them.
+
+Grouping (cluster) runs on the faces' 512-number descriptions (ArcFace, models.Faces): each face is linked to
+its 20 most alike faces when they are alike enough (cosine SIMILAR), and Chinese whispers splits that graph
+into groups: each face takes, again and again, the group its links weigh most toward. It doesn't chain two
+people through one blurred face as plain linking would. Faces from photos only, 40 px or more: smaller
+ones and faces in videos have no crop to show yet.
+
+The groups are a guess and are made again from scratch each time. What people decide is kept apart and wins:
+  - faces.person_id: this face is that person (set when a group is named, merged or confirmed);
+  - face_marks: this face is not that person, or is not a face at all.
+A group most of whose named faces are one person shows under that person, its other faces as suggestions.
+
+Nothing here writes to a photo. Names go into the photos' tags later, through the photo tools (core.py),
+after the plan is shown and agreed.
+"""
+
+import random
+import time
+
+import numpy as np
+
+from . import db
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS people (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL DEFAULT '',
+    gramps_id   TEXT NOT NULL DEFAULT '',
+    created     TEXT NOT NULL,
+    changed     TEXT NOT NULL,
+    by_whom     TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS face_groups (
+    face_id     INTEGER PRIMARY KEY,
+    grp         INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS face_groups_grp ON face_groups(grp);
+CREATE TABLE IF NOT EXISTS face_marks (
+    face_id     INTEGER NOT NULL,
+    person_id   INTEGER NOT NULL DEFAULT 0,  -- 0: not a face at all; else: not this person
+    at          TEXT NOT NULL,
+    by_whom     TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (face_id, person_id)
+);
+CREATE INDEX IF NOT EXISTS faces_person ON faces(person_id);
+"""
+
+MIN_PX = 40
+MIN_SCORE = 0.6
+NEIGHBOURS = 20
+SIMILAR = 0.5
+ROUNDS = 25
+
+
+def ensure(connection):
+    if not connection.in_transaction:
+        connection.executescript(SCHEMA)
+
+
+def _usable(connection):
+    return connection.execute(f"""
+        SELECT fa.id, fa.vector FROM faces fa JOIN files f ON f.id = fa.file_id
+        WHERE f.present = 1 AND f.kind = 'photo' AND fa.t = -1 AND fa.size_px >= {MIN_PX} AND fa.score >= {MIN_SCORE}
+          AND fa.vector IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM face_marks m WHERE m.face_id = fa.id AND m.person_id = 0)
+        ORDER BY fa.id""").fetchall()
+
+
+def links(vectors, gate=None, should_stop=None, chunk=1024, neighbours=NEIGHBOURS, similar=SIMILAR):
+    """For each face, its most alike faces above `similar`: [(i, j, weight)], each pair once."""
+    count = len(vectors)
+    out = {}
+    k = min(neighbours + 1, count)
+    for start in range(0, count, chunk):
+        if gate:
+            gate.wait(should_stop)
+        if should_stop and should_stop():
+            return None
+        block = vectors[start:start + chunk] @ vectors.T
+        top = np.argpartition(-block, k - 1, axis=1)[:, :k]
+        for row, near in enumerate(top):
+            i = start + row
+            for j in near:
+                w = float(block[row, j])
+                if j != i and w >= similar:
+                    a, b = (i, int(j)) if i < j else (int(j), i)
+                    out[(a, b)] = w
+    return [(a, b, w) for (a, b), w in out.items()]
+
+
+def whispers(count, edges, rounds=ROUNDS, seed=7):
+    """Chinese whispers: a group label for each of `count` nodes."""
+    near = [[] for _ in range(count)]
+    for a, b, w in edges:
+        near[a].append((b, w))
+        near[b].append((a, w))
+    label = list(range(count))
+    order = list(range(count))
+    shuffle = random.Random(seed).shuffle
+    for _ in range(rounds):
+        shuffle(order)
+        changed = 0
+        for i in order:
+            if not near[i]:
+                continue
+            weight = {}
+            for j, w in near[i]:
+                weight[label[j]] = weight.get(label[j], 0.0) + w
+            best = max(weight.items(), key=lambda x: (x[1], -x[0]))[0]
+            if best != label[i]:
+                label[i] = best
+                changed += 1
+        if not changed:
+            break
+    return label
+
+
+def cluster(connection, gate=None, should_stop=None, log=None):
+    """Groups every usable face again and replaces face_groups. Returns counts, or None when stopped."""
+    ensure(connection)
+    started = time.monotonic()
+    # A description that isn't 512 half floats (a broken write) is left out rather than stopping the grouping.
+    rows = [r for r in _usable(connection) if len(r["vector"]) == 1024]
+    if not rows:
+        with db.transaction(connection):
+            connection.execute("DELETE FROM face_groups")
+        return {"faces": 0, "groups": 0, "alone": 0, "seconds": 0}
+    ids = [r["id"] for r in rows]
+    vectors = np.stack([np.frombuffer(r["vector"], np.float16) for r in rows]).astype(np.float32)
+    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+    edges = links(vectors, gate, should_stop)
+    if edges is None:
+        return None
+    label = whispers(len(ids), edges)
+    sizes = {}
+    for x in label:
+        sizes[x] = sizes.get(x, 0) + 1
+    # Group numbers by size, biggest first, so they read the same from one run to the next where nothing moved.
+    rank = {g: n for n, (g, _) in enumerate(sorted(sizes.items(), key=lambda x: (-x[1], x[0])), 1)}
+    with db.transaction(connection):
+        connection.execute("DELETE FROM face_groups")
+        connection.executemany("INSERT INTO face_groups (face_id, grp) VALUES (?, ?)",
+                               [(face, rank[x]) for face, x in zip(ids, label)])
+    result = {"faces": len(ids), "groups": sum(1 for n in sizes.values() if n >= 2),
+              "alone": sum(1 for n in sizes.values() if n == 1), "links": len(edges),
+              "seconds": round(time.monotonic() - started, 1)}
+    if log:
+        log.info("people: %s", result)
+    return result
+
+
+# ---- what the page shows --------------------------------------------------------------------------------
+
+
+def _state(connection):
+    """Each group's faces and named faces, every person's faces, and the marks (ensure() first: it can't run
+    inside a transaction)."""
+    groups = {}
+    for r in connection.execute("SELECT g.grp, g.face_id, fa.person_id FROM face_groups g JOIN faces fa ON fa.id = g.face_id "
+                                "ORDER BY fa.score * MIN(fa.size_px, 256) DESC"):
+        groups.setdefault(r["grp"], []).append((r["face_id"], r["person_id"]))
+    named = {}
+    for r in connection.execute("SELECT id, person_id FROM faces WHERE person_id IS NOT NULL "
+                                "ORDER BY score * MIN(size_px, 256) DESC"):
+        named.setdefault(r["person_id"], []).append(r["id"])
+    rejected = {(r["face_id"], r["person_id"]) for r in connection.execute("SELECT face_id, person_id FROM face_marks")}
+    not_face = {f for f, p in rejected if p == 0}
+    people = {r["id"]: dict(r) for r in connection.execute("SELECT id, name, gramps_id FROM people")}
+    return groups, named, rejected, not_face, people
+
+
+def _owner(members):
+    """The person most of a group's named faces are, if any."""
+    count = {}
+    for _, person in members:
+        if person:
+            count[person] = count.get(person, 0) + 1
+    if not count:
+        return None
+    person, n = max(count.items(), key=lambda x: x[1])
+    return person if n * 2 >= sum(count.values()) else None
+
+
+def overview(connection):
+    """Every person (named faces and suggestions) and every unnamed group of two or more."""
+    groups, named, rejected, not_face, people = _state(connection)
+    suggested = {}
+    unnamed = []
+    for grp, members in groups.items():
+        owner = _owner(members)
+        loose = [f for f, p in members if p is None and f not in not_face]
+        if owner:
+            suggested.setdefault(owner, []).extend(f for f in loose if (f, owner) not in rejected)
+        elif len(loose) >= 2:
+            unnamed.append({"key": f"g{grp}", "name": "", "gramps_id": "", "named": 0, "suggested": len(loose),
+                            "faces": loose[:8]})
+    persons = []
+    for pid, person in people.items():
+        mine = named.get(pid, [])
+        extra = suggested.get(pid, [])
+        if not mine and not extra:
+            continue
+        persons.append({"key": f"p{pid}", "name": person["name"], "gramps_id": person["gramps_id"], "named": len(mine),
+                        "suggested": len(extra), "faces": (mine + extra)[:8]})
+    persons.sort(key=lambda p: (p["name"] == "", -(p["named"] + p["suggested"])))
+    unnamed.sort(key=lambda g: -g["suggested"])
+    alone = sum(1 for members in groups.values() if len(members) == 1 and members[0][1] is None)
+    return {"people": persons, "groups": unnamed, "alone": alone,
+            "faces": sum(len(m) for m in groups.values()), "named": sum(len(v) for v in named.values())}
+
+
+def faces_of(connection, key, offset=0, limit=96):
+    """One person's or group's faces: named first, then suggested."""
+    groups, named, rejected, not_face, people = _state(connection)
+    if key.startswith("p"):
+        pid = int(key[1:])
+        mine = named.get(pid, [])
+        extra = [f for members in groups.values() if _owner(members) == pid
+                 for f, p in members if p is None and f not in not_face and (f, pid) not in rejected]
+        rows = [(f, True) for f in mine] + [(f, False) for f in extra]
+        person = people.get(pid, {"name": "", "gramps_id": ""})
+    else:
+        members = groups.get(int(key[1:]), [])
+        rows = [(f, False) for f, p in members if p is None and f not in not_face]
+        person = {"name": "", "gramps_id": ""}
+    page = rows[offset:offset + limit]
+    files = {r["id"]: r["file_id"] for r in connection.execute(
+        f"SELECT id, file_id FROM faces WHERE id IN ({','.join('?' * len(page))})", [f for f, _ in page])} if page else {}
+    return {"key": key, "name": person["name"], "gramps_id": person["gramps_id"], "total": len(rows), "offset": offset,
+            "named": sum(1 for _, n in rows if n),
+            "faces": [{"id": f, "file_id": files.get(f), "named": n} for f, n in page]}
+
+
+# ---- what people decide ------------------------------------------------------------------------------------
+
+
+class Refused(ValueError):
+    pass
+
+
+def _clean(text, most):
+    text = " ".join((text or "").split())
+    if len(text) > most:
+        raise Refused(f"At most {most} characters.")
+    return text
+
+
+def _person_for(connection, key, by):
+    """The person behind a key; a group becomes a new person holding its faces."""
+    if key.startswith("p"):
+        pid = int(key[1:])
+        if not connection.execute("SELECT 1 FROM people WHERE id = ?", (pid,)).fetchone():
+            raise Refused("That person is gone: reload the page.")
+        return pid
+    groups, _, rejected, not_face, _ = _state(connection)
+    members = groups.get(int(key[1:]))
+    if not members:
+        raise Refused("That group is gone: the faces were grouped again. Reload the page.")
+    now = db.now()
+    pid = connection.execute("INSERT INTO people (created, changed, by_whom) VALUES (?, ?, ?)", (now, now, by)).lastrowid
+    connection.executemany("UPDATE faces SET person_id = ? WHERE id = ? AND person_id IS NULL",
+                           [(pid, f) for f, p in members if p is None and f not in not_face])
+    return pid
+
+
+def name(connection, key, new_name, gramps_id, by):
+    """Names a person or a group (which then becomes a person with all its faces). Returns the person's key."""
+    new_name = _clean(new_name, 120)
+    gramps_id = _clean(gramps_id, 40)
+    with db.transaction(connection):
+        pid = _person_for(connection, key, by)
+        connection.execute("UPDATE people SET name = ?, gramps_id = ?, changed = ?, by_whom = ? WHERE id = ?",
+                           (new_name, gramps_id, db.now(), by, pid))
+    return f"p{pid}"
+
+
+def confirm(connection, key, by):
+    """Makes every suggested face of a person theirs."""
+    if not key.startswith("p"):
+        return name(connection, key, "", "", by)
+    page = faces_of(connection, key, 0, 10**9)
+    with db.transaction(connection):
+        pid = int(key[1:])
+        connection.executemany("UPDATE faces SET person_id = ? WHERE id = ? AND person_id IS NULL",
+                               [(pid, f["id"]) for f in page["faces"] if not f["named"]])
+        connection.execute("UPDATE people SET changed = ?, by_whom = ? WHERE id = ?", (db.now(), by, pid))
+    return key
+
+
+def merge(connection, keys, into, by):
+    """Puts the faces of every key into one person (into: one of the keys)."""
+    if into not in keys or len(set(keys)) < 2:
+        raise Refused("Pick two or more, and which one they become.")
+    with db.transaction(connection):
+        target = _person_for(connection, into, by)
+        for key in set(keys) - {into}:
+            source = _person_for(connection, key, by)
+            if source == target:
+                continue
+            connection.execute("UPDATE faces SET person_id = ? WHERE person_id = ?", (target, source))
+            connection.execute("UPDATE OR IGNORE face_marks SET person_id = ? WHERE person_id = ?", (target, source))
+            connection.execute("DELETE FROM face_marks WHERE person_id = ?", (source,))
+            old = connection.execute("SELECT name, gramps_id FROM people WHERE id = ?", (source,)).fetchone()
+            kept = connection.execute("SELECT name, gramps_id FROM people WHERE id = ?", (target,)).fetchone()
+            # A name or family tree id only the merged one had is kept.
+            connection.execute("UPDATE people SET name = ?, gramps_id = ?, changed = ?, by_whom = ? WHERE id = ?",
+                               (kept["name"] or old["name"], kept["gramps_id"] or old["gramps_id"], db.now(), by, target))
+            connection.execute("DELETE FROM people WHERE id = ?", (source,))
+    return f"p{target}"
+
+
+def remove(connection, key, face_ids, by, not_a_face=False):
+    """Takes faces out of a person or group: not this person, or not a face at all."""
+    face_ids = [int(f) for f in face_ids][:2000]
+    with db.transaction(connection):
+        pid = 0 if not_a_face else _person_for(connection, key, by)
+        now = db.now()
+        for f in face_ids:
+            connection.execute("UPDATE faces SET person_id = NULL WHERE id = ? AND (person_id = ? OR ?)",
+                               (f, pid, 1 if not_a_face else 0))
+            connection.execute("INSERT OR REPLACE INTO face_marks (face_id, person_id, at, by_whom) VALUES (?, ?, ?, ?)",
+                               (f, pid, now, by))
+    return key if not_a_face or key.startswith("p") else f"p{pid}"

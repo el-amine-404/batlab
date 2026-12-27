@@ -2,6 +2,7 @@ import { FileJson, FileSpreadsheet, Image as ImageIcon, LogOut, User } from "luc
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CalendarCard, CamerasCard, catHeight, categorical, FoldersCard, FormatsCard, TimelineCard } from "@/cards/Charts";
+import { PeoplePage } from "@/cards/People";
 import { Chart } from "@/components/Chart";
 import { ViewPicker } from "@/components/ViewPicker";
 import { Duplicates } from "@/cards/Duplicates";
@@ -38,7 +39,7 @@ function Header({ me, job, heat, p, onSignedOut }: { me: Me; job: Job | null; he
       <div className="wrap bar">
         <div className="logo"><i><ImageIcon size={18} aria-hidden /></i>Photos</div>
         <nav className="sections" aria-label="Sections">
-          <a href="#overview">Overview</a><a href="#map">Map</a><a href="#time">Timeline</a><a href="#people">People</a><a href="#health">Health</a>
+          <a href="#overview">Overview</a><a href="#map">Map</a><a href="#time">Timeline</a><a href="#/people" aria-current={location.hash.startsWith("#/people") ? "page" : undefined}>People</a><a href="#health">Health</a>
           <a href="#/duplicates" aria-current={location.hash === "#/duplicates" ? "page" : undefined}>Duplicates</a>
         </nav>
         <HeatChip heat={heat} job={job} p={p} />
@@ -226,8 +227,8 @@ function People() {
     <section id="people" className="card" aria-labelledby="peoh">
       <div className="head"><div>
         <h2 id="peoh">People</h2>
-        <div className="sub">{data ? `${fmt(data.total)} faces found so far. ` : ""}The clearest ones are below. Grouping them by person and naming each group, with its family tree id, comes next.</div>
-      </div></div>
+        <div className="sub">{data ? `${fmt(data.total)} faces found. ` : ""}They are grouped by person on the People page, where each group can be named and linked to the family tree.</div>
+      </div><div className="tools"><a className="btn" href="#/people">Open People</a></div></div>
       {error ? <Problem text={error} /> : !data ? <Skeleton height={200} /> : data.faces.length === 0 ? (
         <div className="empty">No faces yet: they are found after the hashes, in the same run.</div>
       ) : (
@@ -284,6 +285,14 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
   }, []);
+  if (hash.startsWith("#/people")) {
+    return (
+      <>
+        <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
+        <PeoplePage path={hash} />
+      </>
+    );
+  }
   if (hash === "#/duplicates") {
     return (
       <>

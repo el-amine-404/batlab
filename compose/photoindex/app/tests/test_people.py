@@ -1,0 +1,118 @@
+import os
+import shutil
+import tempfile
+import unittest
+
+import numpy as np
+
+from photoindex import db, people, vision
+from tests.test_dashboard import add
+
+
+def face_like(base, rng, noise=0.15):
+    v = base + rng.normal(0, noise, base.shape)
+    return v / np.linalg.norm(v)
+
+
+class PeopleTest(unittest.TestCase):
+    """Three made-up people, A (12 faces), B (8) and C (5), one face each per photo, and one stray face."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.c = db.connect(os.path.join(self.tmp, "index.db"))
+        rng = np.random.default_rng(3)
+        bases = {name: rng.normal(0, 1, 512) for name in "ABC"}
+        self.faces = {"A": [], "B": [], "C": []}
+        n = 0
+        for name, count in (("A", 12), ("B", 8), ("C", 5)):
+            for _ in range(count):
+                n += 1
+                fid = add(self.c, f"01 Family/{n}.jpg", vision=True)
+                self.faces[name].append(self._face(fid, face_like(bases[name], rng)))
+        stray = add(self.c, "01 Family/stray.jpg", vision=True)
+        self.stray = self._face(stray, rng.normal(0, 1, 512) / 22.6)
+        small = add(self.c, "01 Family/small.jpg", vision=True)
+        self._face(small, face_like(bases["A"], rng), size=20)  # too small to group
+        self.result = people.cluster(self.c)
+
+    def _face(self, file_id, vector, size=120):
+        return self.c.execute(
+            "INSERT INTO faces (file_id, t, x1, y1, x2, y2, score, size_px, vector) VALUES (?, -1, .1, .1, .3, .3, .9, ?, ?)",
+            (file_id, size, vision.f16(vector))).lastrowid
+
+    def tearDown(self):
+        self.c.close()
+        shutil.rmtree(self.tmp)
+
+    def group_of(self, face):
+        return self.c.execute("SELECT grp FROM face_groups WHERE face_id = ?", (face,)).fetchone()[0]
+
+    def test_each_person_is_one_group_and_small_faces_wait(self):
+        self.assertEqual(self.result["faces"], 26)
+        for name, ids in self.faces.items():
+            self.assertEqual(len({self.group_of(f) for f in ids}), 1, name)
+        self.assertEqual(len({self.group_of(ids[0]) for ids in self.faces.values()}), 3)
+        view = people.overview(self.c)
+        self.assertEqual([g["suggested"] for g in view["groups"]], [12, 8, 5])
+        self.assertEqual(view["alone"], 1)
+        self.assertEqual(view["people"], [])
+
+    def test_naming_a_group_makes_a_person_that_survives_grouping_again(self):
+        key = f"g{self.group_of(self.faces['A'][0])}"
+        pkey = people.name(self.c, key, "  Person   A ", "I0001", "tester")
+        view = people.overview(self.c)
+        self.assertEqual([(p["name"], p["gramps_id"], p["named"]) for p in view["people"]], [("Person A", "I0001", 12)])
+        self.assertEqual(len(view["groups"]), 2)
+        people.cluster(self.c)
+        again = people.overview(self.c)
+        self.assertEqual(again["people"][0]["key"], pkey)
+        self.assertEqual(again["people"][0]["named"], 12)
+        self.assertEqual(len(again["groups"]), 2)
+
+    def test_a_new_face_of_a_named_person_is_suggested(self):
+        pkey = people.name(self.c, f"g{self.group_of(self.faces['B'][0])}", "Person B", "", "tester")
+        rng = np.random.default_rng(9)
+        base = np.mean([np.frombuffer(r[0], np.float16).astype(np.float32) for r in self.c.execute(
+            f"SELECT vector FROM faces WHERE id IN ({','.join(map(str, self.faces['B']))})")], axis=0)
+        new = self._face(add(self.c, "01 Family/new.jpg", vision=True), face_like(base, rng, 0.01))
+        people.cluster(self.c)
+        page = people.faces_of(self.c, pkey)
+        self.assertEqual(page["named"], 8)
+        self.assertIn(new, [f["id"] for f in page["faces"] if not f["named"]])
+        people.confirm(self.c, pkey, "tester")
+        self.assertEqual(people.faces_of(self.c, pkey)["named"], 9)
+
+    def test_removed_faces_stay_out(self):
+        pkey = people.name(self.c, f"g{self.group_of(self.faces['A'][0])}", "Person A", "", "tester")
+        gone, not_face = self.faces["A"][:2]
+        people.remove(self.c, pkey, [gone], "tester")
+        people.remove(self.c, pkey, [not_face], "tester", not_a_face=True)
+        people.cluster(self.c)
+        page = people.faces_of(self.c, pkey)
+        ids = [f["id"] for f in page["faces"]]
+        self.assertNotIn(gone, ids)
+        self.assertNotIn(not_face, ids)
+        self.assertEqual(page["total"], 10)
+        self.assertEqual(self.result["faces"] - 1, people.cluster(self.c)["faces"])  # not a face: not grouped
+
+    def test_merge_keeps_names_and_every_face(self):
+        a = people.name(self.c, f"g{self.group_of(self.faces['A'][0])}", "", "I0007", "tester")
+        c = f"g{self.group_of(self.faces['C'][0])}"
+        with self.assertRaises(people.Refused):
+            people.merge(self.c, [a], a, "tester")
+        merged = people.merge(self.c, [a, c], c, "tester")
+        view = people.overview(self.c)
+        self.assertEqual(len(view["people"]), 1)
+        self.assertEqual(view["people"][0]["key"], merged)
+        self.assertEqual(view["people"][0]["named"], 17)
+        self.assertEqual(view["people"][0]["gramps_id"], "I0007")
+
+    def test_a_gone_group_is_refused(self):
+        with self.assertRaises(people.Refused):
+            people.name(self.c, "g999", "x", "", "tester")
+        with self.assertRaises(people.Refused):
+            people.name(self.c, "p999", "x", "", "tester")
+
+
+if __name__ == "__main__":
+    unittest.main()

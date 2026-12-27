@@ -21,7 +21,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import borders, dashboard, db, dupes, faces, runner, thermal, tiles
+from . import borders, dashboard, db, dupes, faces, people, runner, thermal, tiles
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -294,6 +294,73 @@ def create_app(settings, schedule=True) -> FastAPI:
             return {"undone": key}
         finally:
             c.close()
+
+    grouping = threading.Lock()
+
+    def person_key(key):
+        if not (len(key) > 1 and key[0] in "pg" and key[1:].isdigit()):
+            raise HTTPException(404, "No such person or group.")
+        return key
+
+    def people_call(work):
+        c = connection()
+        try:
+            people.ensure(c)
+            return work(c)
+        except people.Refused as error:
+            raise HTTPException(409, str(error)) from error
+        finally:
+            c.close()
+
+    @api.get("/people", tags=["People"])
+    def people_overview():
+        """Every person (named faces, suggestions) and every unnamed group of faces."""
+        return people_call(people.overview)
+
+    @api.get("/people/{key}", tags=["People"])
+    def person_faces(key: str, offset: int = 0, limit: int = 96):
+        key = person_key(key)
+        return people_call(lambda c: people.faces_of(c, key, max(offset, 0), min(max(limit, 1), 3000)))
+
+    @api.put("/people/{key}", tags=["People"])
+    def person_name(key: str, body: dict, who=Depends(gate.principal)):
+        """Names a person or a group: {name, gramps_id}. A group becomes a person with all its faces."""
+        key = person_key(key)
+        return {"key": people_call(lambda c: people.name(c, key, str(body.get("name") or ""),
+                                                         str(body.get("gramps_id") or ""), who.name))}
+
+    @api.post("/people/{key}/confirm", tags=["People"])
+    def person_confirm(key: str, who=Depends(gate.principal)):
+        """Makes every suggested face of the person theirs."""
+        key = person_key(key)
+        return {"key": people_call(lambda c: people.confirm(c, key, who.name))}
+
+    @api.post("/people/{key}/remove", tags=["People"])
+    def person_remove(key: str, body: dict, who=Depends(gate.principal)):
+        """{faces: [ids], not_a_face: bool}: the faces aren't this person (or aren't faces)."""
+        key = person_key(key)
+        ids = body.get("faces") or []
+        if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
+            raise HTTPException(422, "faces: a list of face ids.")
+        return {"key": people_call(lambda c: people.remove(c, key, ids, who.name, bool(body.get("not_a_face"))))}
+
+    @api.post("/people-merge", tags=["People"])
+    def person_merge(body: dict, who=Depends(gate.principal)):
+        """{keys: [...], into: one of them}: one person with all their faces."""
+        keys = [person_key(str(k)) for k in body.get("keys") or []]
+        into = person_key(str(body.get("into") or ""))
+        return {"key": people_call(lambda c: people.merge(c, keys, into, who.name))}
+
+    @api.post("/people-regroup", tags=["People"])
+    def people_regroup():
+        """Groups the faces again now (about a minute; waits while lab2 is too hot). Names are kept."""
+        if not grouping.acquire(blocking=False):
+            raise HTTPException(409, "The faces are being grouped already.")
+        try:
+            heat_gate = thermal.Gate(settings.temperature_file or None, settings.pause_at, settings.resume_at)
+            return people_call(lambda c: people.cluster(c, gate=heat_gate, should_stop=stop.is_set))
+        finally:
+            grouping.release()
 
     @api.get("/faces", tags=["People"])
     def best_faces(limit: int = 36):

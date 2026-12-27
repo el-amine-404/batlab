@@ -1,0 +1,178 @@
+import { ArrowLeft, Check, Combine, ExternalLink, ImageOff, RefreshCw, Save, UserX, X } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { Problem, Skeleton } from "@/components/ui";
+import { ApiError, post, request } from "@/lib/api";
+import { fmt, useData } from "@/lib/hooks";
+
+type Card = { key: string; name: string; gramps_id: string; named: number; suggested: number; faces: number[] };
+type Overview = { people: Card[]; groups: Card[]; alone: number; faces: number; named: number };
+type Face = { id: number; file_id: number; named: boolean };
+type Detail = { key: string; name: string; gramps_id: string; total: number; offset: number; named: number; faces: Face[] };
+
+// The family tree (Gramps Web) shows a person at /person/<their id>.
+const TREE = "https://family.homelab.lan";
+const GRAMPS_ID = /^I\d+$/;
+
+const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
+const go = (hash: string) => { location.hash = hash; };
+
+/** #/people: everyone the faces were grouped into; #/people/<key>: one of them. */
+export function PeoplePage({ path }: { path: string }) {
+  const key = path.split("/")[2];
+  return <main className="wrap">{key ? <Person key={key} id={key} /> : <Everyone />}</main>;
+}
+
+function Everyone() {
+  const { data, error, reload } = useData<Overview>("/people", 120_000);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [shown, setShown] = useState(48);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const toggle = (k: string) => setPicked((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
+  const all = data ? [...data.people, ...data.groups] : [];
+  const regroup = async () => {
+    setBusy("Grouping the faces again, about a minute…");
+    setProblem(null);
+    try { await post("/people-regroup", {}); await reload(); } catch (e) { setProblem(said(e)); } finally { setBusy(null); }
+  };
+  const merge = async (into: string) => {
+    setBusy("Merging…");
+    setProblem(null);
+    try {
+      const { key } = await post<{ key: string }>("/people-merge", { keys: picked, into });
+      setPicked([]);
+      await reload();
+      go(`#/people/${key}`);
+    } catch (e) { setProblem(said(e)); } finally { setBusy(null); }
+  };
+  return (
+    <section className="card" aria-labelledby="pph">
+      <div className="head">
+        <div>
+          <h1 id="pph" style={{ fontSize: 22, margin: 0 }}>People</h1>
+          <div className="sub" style={{ maxWidth: "75ch" }}>
+            {data ? <>{fmt(data.faces)} faces put in groups, one per person as far as the computer can tell; {fmt(data.named)} named. </> : null}
+            Open a group to name it and link it to the family tree, take out faces that aren't that person, or pick two or more to merge them.
+            Nothing is written to the photos from here: names go into their tags later, after you agree the plan.
+          </div>
+        </div>
+        <div className="tools"><button className="btn" onClick={regroup} disabled={!!busy}><RefreshCw size={16} aria-hidden />Group again</button></div>
+      </div>
+      {busy && <p className="note" role="status">{busy}</p>}
+      {problem && <Problem text={problem} />}
+      {error ? <Problem text={error} /> : !data ? <Skeleton height={420} /> : all.length === 0 ? (
+        <div className="empty">No groups yet: the faces are grouped in the build, after the duplicates.</div>
+      ) : (
+        <>
+          {data.people.length > 0 && <h2 className="ppl-h">Named <span className="sub">· {fmt(data.people.length)}</span></h2>}
+          <div className="ppl">{data.people.map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
+          <h2 className="ppl-h">Not named yet <span className="sub">· {fmt(data.groups.length)} groups, biggest first{data.alone ? ` · ${fmt(data.alone)} faces alike no other` : ""}</span></h2>
+          <div className="ppl">{data.groups.slice(0, shown).map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
+          {data.groups.length > shown && <button className="btn" style={{ marginTop: 14 }} onClick={() => setShown((n) => n + 48)}>Show {fmt(Math.min(48, data.groups.length - shown))} more</button>}
+        </>
+      )}
+      {picked.length >= 2 && (
+        <div className="merge-bar" role="region" aria-label="Merge">
+          <span><b>{picked.length}</b> picked. They are one person: keep the name of</span>
+          {picked.map((k) => {
+            const c = all.find((x) => x.key === k);
+            return <button key={k} className="btn small" onClick={() => merge(k)} disabled={!!busy}><Combine size={14} aria-hidden />{c?.name || `group of ${fmt((c?.named ?? 0) + (c?.suggested ?? 0))}`}</button>;
+          })}
+          <button className="icon-btn" aria-label="Pick none" onClick={() => setPicked([])}><X size={16} /></button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function PersonCard({ c, picked, onPick }: { c: Card; picked: boolean; onPick: (k: string) => void }) {
+  const total = c.named + c.suggested;
+  return (
+    <div className={`ppl-card${picked ? " picked" : ""}`}>
+      <a href={`#/people/${c.key}`} className="ppl-faces" aria-label={`${c.name || "Unnamed group"}, ${total} faces`}>
+        {c.faces.slice(0, 4).map((f) => <img key={f} src={`/api/v1/faces/${f}.jpg`} alt="" loading="lazy" width={96} height={96} />)}
+      </a>
+      <div className="ppl-text">
+        <a href={`#/people/${c.key}`}><b>{c.name || "Who is this?"}</b></a>
+        <span className="sub">{fmt(total)} faces{c.named && c.suggested ? ` · ${fmt(c.suggested)} to check` : ""}{c.gramps_id ? ` · ${c.gramps_id}` : ""}</span>
+      </div>
+      <label className="ppl-pick" title="Pick to merge"><input type="checkbox" checked={picked} onChange={() => onPick(c.key)} /><span className="visually-hidden">Pick to merge</span></label>
+    </div>
+  );
+}
+
+function Person({ id }: { id: string }) {
+  const [limit, setLimit] = useState(96);
+  const { data, error, reload } = useData<Detail>(`/people/${id}?limit=${limit}`, 300_000);
+  const [name, setName] = useState("");
+  const [tree, setTree] = useState("");
+  const [picked, setPicked] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => { if (data) { setName(data.name); setTree(data.gramps_id); } }, [data?.key, data?.name, data?.gramps_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const act = async (work: () => Promise<{ key: string }>) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const { key } = await work();
+      setPicked([]);
+      if (key !== id) go(`#/people/${key}`);
+      else await reload();
+    } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
+  };
+  const save = () => act(() => request<{ key: string }>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name, gramps_id: tree }) }));
+  const out = (notAFace: boolean) => act(() => post(`/people/${id}/remove`, { faces: picked, not_a_face: notAFace }));
+  const confirm = () => act(() => post(`/people/${id}/confirm`, {}));
+  const toggle = (f: number) => setPicked((p) => (p.includes(f) ? p.filter((x) => x !== f) : [...p, f]));
+  const suggested = data ? data.total - data.named : 0;
+  return (
+    <section className="card" aria-labelledby="one">
+      <nav className="trail" style={{ marginBottom: 12 }}><a href="#/people"><ArrowLeft size={14} aria-hidden /> People</a></nav>
+      {error ? <Problem text={error} /> : !data ? <Skeleton height={420} /> : (
+        <>
+          <div className="head">
+            <div>
+              <h1 id="one" style={{ fontSize: 22, margin: 0 }}>{data.name || "Who is this?"}</h1>
+              <div className="sub">{fmt(data.total)} faces{data.named ? ` · ${fmt(data.named)} named` : ""}{suggested && data.named ? ` · ${fmt(suggested)} suggested, look alike` : ""}</div>
+            </div>
+          </div>
+          <form className="ppl-form" onSubmit={(e) => { e.preventDefault(); save(); }}>
+            <label>Name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder="Their name, as the family says it" autoComplete="off" /></label>
+            <label>Family tree id<input value={tree} onChange={(e) => setTree(e.target.value.trim())} maxLength={40} placeholder="I0042" autoComplete="off" /></label>
+            <button className="btn primary" disabled={busy || (name === data.name && tree === data.gramps_id)}><Save size={16} aria-hidden />Save</button>
+            {GRAMPS_ID.test(data.gramps_id) && <a className="btn" href={`${TREE}/person/${data.gramps_id}`} target="_blank" rel="noreferrer noopener"><ExternalLink size={16} aria-hidden />Open in the family tree</a>}
+          </form>
+          <p className="note" style={{ margin: "6px 0 14px" }}>The id is the one the family tree shows on the person's page (I followed by digits).</p>
+          {problem && <Problem text={problem} />}
+          <div className="ppl-actions" aria-live="polite">
+            {picked.length ? (
+              <>
+                <span><b>{picked.length}</b> picked</span>
+                <button className="btn" onClick={() => out(false)} disabled={busy}><UserX size={16} aria-hidden />Not {data.name || "this person"}</button>
+                <button className="btn" onClick={() => out(true)} disabled={busy}><ImageOff size={16} aria-hidden />Not a face</button>
+                <button className="btn" onClick={() => setPicked([])}>Pick none</button>
+              </>
+            ) : (
+              <>
+                <span className="sub">Click faces that don't belong, then say why.</span>
+                {data.key.startsWith("p") && suggested > 0 && <button className="btn" onClick={confirm} disabled={busy}><Check size={16} aria-hidden />The {fmt(suggested)} suggested are {data.name || "this person"} too</button>}
+              </>
+            )}
+          </div>
+          <div className="faces big">
+            {data.faces.map((f) => (
+              <button key={f.id} className={`face${picked.includes(f.id) ? " picked" : ""}${f.named ? "" : " guess"}`} onClick={() => toggle(f.id)}
+                aria-pressed={picked.includes(f.id)} title={f.named ? "Named" : "Suggested: looks alike"}>
+                <img src={`/api/v1/faces/${f.id}.jpg`} alt={f.named ? "Named face" : "Suggested face"} loading="lazy" width={192} height={192} />
+              </button>
+            ))}
+          </div>
+          {data.total > data.faces.length && <button className="btn" style={{ marginTop: 14 }} onClick={() => setLimit((n) => Math.min(n + 96, 3000))}>
+            Show {fmt(Math.min(96, data.total - data.faces.length))} more of {fmt(data.total - data.faces.length)}
+          </button>}
+        </>
+      )}
+    </section>
+  );
+}

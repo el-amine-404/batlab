@@ -8,6 +8,8 @@
     photoindex dupes     the duplicate choices saved on the page and not carried out yet,
                          as JSON for the photo tools (core.py): what to keep, what to
                          delete, which tags to copy first. Changes nothing.
+    photoindex people    groups the faces by person again (people.py); names given on the
+                         page are kept
     photoindex borders   puts the town and region border files of <maps>/borders in
                          <maps>/borders.sqlite, for the map (borders.py)
 """
@@ -70,7 +72,7 @@ def serve(settings):
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     parser = argparse.ArgumentParser(prog="photoindex")
-    parser.add_argument("command", choices=["serve", "run", "status", "dupes", "borders"], nargs="?", default="serve")
+    parser.add_argument("command", choices=["serve", "run", "status", "dupes", "borders", "people"], nargs="?", default="serve")
     args = parser.parse_args(argv)
     settings = config.load()
     if args.command == "serve":
@@ -78,6 +80,9 @@ def main(argv=None):
     elif args.command == "dupes":
         from . import dupes
         print(json.dumps(dupes.plan(db.connect(settings.database)), indent=2, ensure_ascii=False))
+    elif args.command == "people":
+        from . import people
+        print(json.dumps(people.cluster(db.connect(settings.database), log=log), indent=2))
     elif args.command == "borders":
         import os
 

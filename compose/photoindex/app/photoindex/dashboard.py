@@ -515,7 +515,8 @@ class Cache:
 
 
 STEPS = [("scan", "Finding new and changed files"), ("tags", "Reading tags"), ("hash", "Hashing"),
-         ("vision", "Fingerprints and faces"), ("similar", "Listing duplicates"), ("thumbs", "Thumbnails"),
+         ("vision", "Fingerprints and faces"), ("similar", "Listing duplicates"), ("people", "Grouping faces"),
+         ("thumbs", "Thumbnails"),
          ("scrub", "Damage check"),
          ("backup", "Saving a copy of the index")]
 
@@ -526,6 +527,8 @@ STEP_ABOUT = {
     "hash": "Reads every byte of each new file to make its own fingerprint (BLAKE3), to find exact copies and, later, damage.",
     "vision": "Looks at each photo and video: a fingerprint of what it shows (for look-alike copies) and every face in it.",
     "similar": "Compares the fingerprints and lists the copies and look-alikes for the Duplicates page. Takes seconds.",
+    "people": "Puts each person's faces together, comparing every face with all the others. Takes about a "
+              "minute. Names you give on the People page are kept and win over the guess.",
     "thumbs": "Makes the small preview of each photo and video (360 px) once, so the map and the Duplicates page "
               "show them at once instead of reading the big file from the USB disk while you wait.",
     "scrub": "Reads 15 GB of old files again and compares them with their fingerprint, to catch a disk that silently changed them.",
