@@ -220,7 +220,12 @@ def overview(connection):
     for card in persons + unnamed:
         card["paths"] = [paths.get(f, (None, ""))[1] for f in card["faces"][:4]]
     alone = sum(1 for members in groups.values() if len(members) == 1 and members[0][1] is None)
+    found = connection.execute(f"""
+        SELECT COUNT(*), COALESCE(SUM(fa.t >= 0 OR f.kind = 'video'), 0),
+               COALESCE(SUM(fa.t = -1 AND f.kind = 'photo' AND (fa.size_px < {MIN_PX} OR fa.score < {MIN_SCORE})), 0)
+        FROM faces fa JOIN files f ON f.id = fa.file_id WHERE f.present = 1""").fetchone()
     return {"people": persons, "groups": unnamed, "alone": alone,
+            "found": found[0], "in_videos": found[1], "too_small": found[2],
             "faces": sum(len(m) for m in groups.values()), "named": sum(len(v) for v in named.values())}
 
 

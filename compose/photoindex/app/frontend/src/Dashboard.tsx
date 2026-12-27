@@ -227,7 +227,7 @@ function People() {
     <section id="people" className="card" aria-labelledby="peoh">
       <div className="head"><div>
         <h2 id="peoh">People</h2>
-        <div className="sub">{data ? `${fmt(data.total)} faces found. ` : ""}They are grouped by person on the People page, where each group can be named and linked to the family tree.</div>
+        <div className="sub">{data ? `${fmt(data.total)} faces found, in photos and videos. ` : ""}The clear ones in photos (40 px or more) are grouped by person on the People page, where each group can be named and linked to the family tree.</div>
       </div><div className="tools"><a className="btn" href="#/people">Open People</a></div></div>
       {error ? <Problem text={error} /> : !data ? <Skeleton height={200} /> : data.faces.length === 0 ? (
         <div className="empty">No faces yet: they are found after the hashes, in the same run.</div>

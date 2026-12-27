@@ -55,6 +55,7 @@ class PeopleTest(unittest.TestCase):
         view = people.overview(self.c)
         self.assertEqual([g["suggested"] for g in view["groups"]], [12, 8, 5])
         self.assertEqual(view["alone"], 1)
+        self.assertEqual((view["found"], view["in_videos"], view["too_small"]), (27, 0, 1))
         self.assertEqual(view["people"], [])
 
     def test_naming_a_group_makes_a_person_that_survives_grouping_again(self):

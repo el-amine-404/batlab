@@ -7,7 +7,7 @@ import { ApiError, post, request } from "@/lib/api";
 import { fmt, useData } from "@/lib/hooks";
 
 type Card = { key: string; name: string; gramps_id: string; named: number; suggested: number; faces: number[]; paths: string[] };
-type Overview = { people: Card[]; groups: Card[]; alone: number; faces: number; named: number };
+type Overview = { people: Card[]; groups: Card[]; alone: number; faces: number; named: number; found: number; in_videos: number; too_small: number };
 type Face = { id: number; file_id: number; path: string | null; named: boolean };
 type Detail = { key: string; name: string; gramps_id: string; total: number; offset: number; named: number; faces: Face[] };
 
@@ -53,7 +53,8 @@ function Everyone() {
         <div>
           <h1 id="pph" style={{ fontSize: 22, margin: 0 }}>People</h1>
           <div className="sub" style={{ maxWidth: "75ch" }}>
-            {data ? <>{fmt(data.faces)} faces put in groups, one per person as far as the computer can tell; {fmt(data.named)} named. </> : null}
+            {data ? <>Of the {fmt(data.found)} faces found, {fmt(data.faces)} are grouped, one group per person as far as the computer can tell; {fmt(data.named)} named.
+              Not grouped yet: {fmt(data.in_videos)} in videos (no picture of them to show yet) and {fmt(data.too_small)} too small or too unsure to recognise. </> : null}
             Open a group to name it and link it to the family tree, take out faces that aren't that person, or pick two or more to merge them.
             Nothing is written to the photos from here: names go into their tags later, after you agree the plan.
           </div>
