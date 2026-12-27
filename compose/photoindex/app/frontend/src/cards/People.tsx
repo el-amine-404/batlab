@@ -80,9 +80,9 @@ function Everyone() {
         <div className="empty">No groups yet: the faces are grouped in the build, after the duplicates.</div>
       ) : (
         <>
-          {data.people.length > 0 && <h2 className="ppl-h">Named <span className="sub">· {fmt(data.people.length)}</span></h2>}
+          {data.people.length > 0 && <h2 className="ppl-h">Named <span className="sub">{fmt(data.people.length)} {data.people.length === 1 ? "person" : "people"}</span></h2>}
           <div className="ppl">{data.people.map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
-          <h2 className="ppl-h" id="not-named">Not named yet <span className="sub">· {fmt(data.groups.length)} groups, biggest first{data.alone ? ` · ${fmt(data.alone)} faces alike no other` : ""}</span></h2>
+          <h2 className="ppl-h" id="not-named">Not named yet <span className="sub">{fmt(data.groups.length)} groups, biggest first{data.alone ? ` · ${fmt(data.alone)} faces alike no other` : ""}</span></h2>
           <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" />
           <div className="ppl">{data.groups.slice(shownPage * GROUPS_PAGE, (shownPage + 1) * GROUPS_PAGE).map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
           <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" />

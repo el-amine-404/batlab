@@ -278,7 +278,9 @@ button.primary:hover { background: var(--acc); filter: brightness(1.08); }
 .cams td { vertical-align: middle; }
 .btn.small { min-height: 32px; padding: 0 10px; font-size: 13px; gap: 6px; }
 
-.ppl-h { font-size: 16px; margin: 22px 0 10px; }
+.card .ppl-h { font-size: 17px; margin: 30px 0 14px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.card .ppl-h .sub { font-size: 13px; font-weight: 500; }
+.card .join-hint + .ppl-h, .card .join + .ppl-h { margin-top: 18px; }
 .ppl { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 14px; }
 .ppl-card { position: relative; border: 1px solid var(--line); border-radius: 18px; padding: 8px; background: var(--card); }
 .ppl-card.picked { outline: 2px solid var(--acc); outline-offset: 1px; }
@@ -294,9 +296,9 @@ button.primary:hover { background: var(--acc); filter: brightness(1.08); }
 .ppl-card:hover .ppl-pick input, .ppl-pick input:focus-visible { opacity: 1; }
 .ppl-pick input:checked { opacity: 1; background: var(--acc) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 14px no-repeat; border-color: #fff; }
 .ppl-pick input:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
-.join-hint { margin: 2px 0 12px; font-size: 13px; opacity: .8; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.join-hint { margin: 18px 0 0; font-size: 13px; opacity: .8; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .join-hint .tick { display: inline-block; width: 14px; height: 14px; border-radius: 99px; border: 1.5px solid currentColor; }
-.join { position: sticky; top: calc(var(--header-h, 69px) + 8px); z-index: 4; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 2px 0 14px; padding: 8px 10px 8px 14px;
+.join { position: sticky; top: calc(var(--header-h, 69px) + 8px); z-index: 4; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0 0; padding: 8px 10px 8px 14px;
   border-radius: 14px; background: var(--card); border: 1px solid color-mix(in srgb, var(--acc) 55%, var(--line)); box-shadow: 0 6px 20px rgba(0,0,0,.3); }
 .join-title { font-size: 14px; font-weight: 600; }
 .join-list { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -337,7 +339,8 @@ button.primary:hover { background: var(--acc); filter: brightness(1.08); }
 .best-why b { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--good); margin-bottom: 2px; }
 .best-why ol { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
 
-.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 10px 0; font-size: 14px; }
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 14px; font-size: 14px; }
+.ppl + .pager { margin: 18px 0 0; }
 .pager-count { margin-right: 8px; opacity: .75; font-size: 13px; }
 .pager-n { min-width: 34px; height: 34px; padding: 0 8px; border-radius: 10px; border: 1px solid transparent; background: none; color: inherit; font: inherit; cursor: pointer; }
 .pager-n:hover { background: var(--soft); }
