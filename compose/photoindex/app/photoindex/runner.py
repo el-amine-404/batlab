@@ -125,12 +125,15 @@ def run(settings, should_stop=None, notify=notices.send):
                                            settings.scrub_min_age_days, gate, progress, should_stop)
             detail["scrub"] = counts
             notices.findings(findings, notify)
-        if complete and first_build:
+        # Stopped (a restart, a shutdown) is never done, even with every file indexed: the steps after the
+        # files (thumbnails, the damage check) didn't run, and "built" must mean all of it ran.
+        stopped = bool(should_stop and should_stop())
+        if complete and first_build and not stopped:
             connection.execute("INSERT OR REPLACE INTO settings VALUES ('built', ?)", (db.now(),))
             notices.built(connection, time.monotonic() - started, gate.paused_seconds, notify)
         progress.phase("backup")
         detail["backup"] = db.backup(connection, settings.backups)
-        status = "done" if complete else "stopped"
+        status = "done" if complete and not stopped else "stopped"
         notices._set(connection, "crashed", None)
         return detail
     except Exception as error:

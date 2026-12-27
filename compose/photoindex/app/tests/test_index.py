@@ -332,6 +332,38 @@ class RunTest(unittest.TestCase):
         finally:
             shutil.rmtree(tmp)
 
+    def test_a_run_stopped_after_the_files_is_stopped_not_built(self):
+        """A restart during the thumbnails once recorded the run as done and sent "built"."""
+        import dataclasses
+        from unittest import mock
+
+        from photoindex import config, runner
+        tmp = tempfile.mkdtemp()
+        try:
+            root = os.path.join(tmp, "library")
+            make_jpeg(os.path.join(root, "a/0.jpg"), (10, 0, 0))
+            settings = dataclasses.replace(config.load(), library=root, database=os.path.join(tmp, "c/index.db"),
+                                           backups=os.path.join(tmp, "c/backups"), lock=os.path.join(tmp, "c/run.lock"),
+                                           temperature_file=os.path.join(tmp, "none"))
+            stop = []
+
+            def thumbs(*args, **kwargs):
+                stop.append(True)
+                return {"made": 0}
+
+            sent = []
+            with mock.patch.object(runner.faces, "prepare_thumbnails", thumbs):
+                detail = runner.run(settings, should_stop=lambda: bool(stop),
+                                    notify=lambda title, fields, kind: sent.append(title))
+            self.assertNotIn("scrub", detail)
+            self.assertEqual(sent, [])
+            connection = db.connect(settings.database)
+            self.assertEqual(connection.execute("SELECT status FROM runs").fetchone()[0], "stopped")
+            self.assertIsNone(connection.execute("SELECT value FROM settings WHERE key = 'built'").fetchone())
+            connection.close()
+        finally:
+            shutil.rmtree(tmp)
+
 
 class MediaTest(unittest.TestCase):
     def test_photo_is_turned_as_people_see_it(self):
