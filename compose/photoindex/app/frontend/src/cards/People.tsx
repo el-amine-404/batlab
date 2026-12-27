@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Combine, ExternalLink, ImageOff, RefreshCw, Save, UserPlus, UserX, X } from "lucide-react";
+import { ArrowLeft, Check, Combine, ExternalLink, ImageOff, PenLine, RefreshCw, Save, UserPlus, UserX, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -65,6 +65,19 @@ function Everyone() {
       setDone(`Added ${keys.length === 1 ? "1 group" : `${keys.length} groups`} (${fmt(faces)} faces) to ${person.name}.`);
     } catch (e) { setProblem(said(e)); } finally { setBusy(null); }
   };
+  // A group named from the list: it becomes a person, and the list stays where it was.
+  const nameGroup = async (key: string, name: string) => {
+    setBusy(`Naming ${name}…`);
+    setProblem(null);
+    setDone(null);
+    try {
+      await request<{ key: string }>(`/people/${key}`, { method: "PUT", body: JSON.stringify({ name, gramps_id: "" }) });
+      const c = all.find((x) => x.key === key);
+      setPicked((p) => p.filter((k) => k !== key));
+      await reload();
+      setDone(`Named ${name}${c ? ` (${fmt(c.named + c.suggested)} faces)` : ""}. It is now under Named.`);
+    } catch (e) { setProblem(said(e)); } finally { setBusy(null); }
+  };
   const merge = async (into: string) => {
     setBusy("Merging…");
     setProblem(null);
@@ -101,9 +114,9 @@ function Everyone() {
         <>
           {data.people.length > 0 && <h2 className="ppl-h">Named <span className="sub">{fmt(data.people.length)} {data.people.length === 1 ? "person" : "people"}</span></h2>}
           <div className="ppl">{data.people.map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
-          <h2 className="ppl-h" id="not-named">Not named yet <span className="sub">{fmt(data.groups.length)} groups, biggest first{data.alone ? ` · ${fmt(data.alone)} faces alike no other` : ""}</span></h2>
+          <h2 className="ppl-h" id="not-named">Not named yet <span className="sub">{fmt(data.groups.length)} {data.groups.length === 1 ? "group" : "groups, biggest first"}{data.alone ? ` · ${fmt(data.alone)} faces alike no other` : ""}</span></h2>
           <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" sizes={GROUP_SIZES.map(Number)} onSize={resize} unit="groups a page" />
-          <div className="ppl">{data.groups.slice(shownPage * GROUPS_PAGE, (shownPage + 1) * GROUPS_PAGE).map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} people={data.people} onAdd={addTo} busy={!!busy} />)}</div>
+          <div className="ppl">{data.groups.slice(shownPage * GROUPS_PAGE, (shownPage + 1) * GROUPS_PAGE).map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} people={data.people} onAdd={addTo} onName={nameGroup} busy={!!busy} />)}</div>
           <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" sizes={GROUP_SIZES.map(Number)} onSize={resize} unit="groups a page" />
         </>
       )}
@@ -160,21 +173,40 @@ function JoinPanel({ picked, busy, onJoin, onClear, onDrop, people, onAdd }: {
 }
 
 /** A button that opens the people already named, searchable; picking one adds to them. */
-function AddTo({ people, busy, label, onPick, small }: { people: Card[]; busy: boolean; label: string; onPick: (person: Card) => void; small?: boolean }) {
+function AddTo({ people, busy, label, onPick, small, onNew }: {
+  people: Card[]; busy: boolean; label: string; onPick: (person: Card) => void; small?: boolean; onNew?: (name: string) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const box = useRef<HTMLDivElement>(null);
   useDismiss(box, open, () => setOpen(false));
-  const shown = people.filter((p) => p.name.toLowerCase().includes(text.trim().toLowerCase())).slice(0, 30);
+  const typed = text.trim().replace(/\s+/g, " ");
+  const shown = people.filter((p) => p.name.toLowerCase().includes(typed.toLowerCase())).slice(0, 30);
+  const same = people.find((p) => p.name.trim().toLowerCase() === typed.toLowerCase());
+  const fresh = onNew && typed && !same ? typed : null;
+  const enter = () => {
+    if (same) onPick(same);
+    else if (fresh) onNew!(fresh);
+    else if (shown[0]) onPick(shown[0]);
+    else return;
+    setOpen(false);
+  };
   return (
     <div className="add-to" ref={box}>
       <button type="button" className={`btn small${small ? " ghost" : ""}`} onClick={() => { setOpen((o) => !o); setText(""); }} disabled={busy} aria-expanded={open}>
-        <UserPlus size={14} aria-hidden />{label}
+        {onNew ? <PenLine size={14} aria-hidden /> : <UserPlus size={14} aria-hidden />}{label}
       </button>
       {open && (
         <div className="add-to-pop" role="dialog" aria-label="Add to someone already named">
-          <input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Search a name" aria-label="Search a name"
-            onKeyDown={(e) => { if (e.key === "Enter" && shown[0]) { onPick(shown[0]); setOpen(false); } }} />
+          <input autoFocus value={text} onChange={(e) => setText(e.target.value)} maxLength={120}
+            placeholder={onNew ? "First name and family name" : "Search a name"} aria-label={onNew ? "Their name" : "Search a name"}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); enter(); } }} />
+          {fresh && (
+            <button type="button" className="btn primary small" onClick={() => { onNew!(fresh); setOpen(false); }}>
+              <PenLine size={14} aria-hidden />Name this group “{fresh}”
+            </button>
+          )}
+          {onNew && shown.length > 0 && <div className="name-list-head">{same ? `${same.name} is already named: pick to add this group to them` : typed ? "Or add to someone already named" : "Already named: pick one to add this group to them"}</div>}
           <ul className="name-list in-pop" role="listbox">
             {shown.map((p) => (
               <li key={p.key} role="option" aria-selected={false}>
@@ -184,7 +216,7 @@ function AddTo({ people, busy, label, onPick, small }: { people: Card[]; busy: b
                 </button>
               </li>
             ))}
-            {shown.length === 0 && <li className="name-list-head">No one named so.</li>}
+            {shown.length === 0 && !onNew && <li className="name-list-head">No one named so.</li>}
           </ul>
         </div>
       )}
@@ -192,7 +224,10 @@ function AddTo({ people, busy, label, onPick, small }: { people: Card[]; busy: b
   );
 }
 
-function PersonCard({ c, picked, onPick, people, onAdd, busy }: { c: Card; picked: boolean; onPick: (k: string) => void; people?: Card[]; onAdd?: (keys: string[], person: Card) => void; busy?: boolean }) {
+function PersonCard({ c, picked, onPick, people, onAdd, onName, busy }: {
+  c: Card; picked: boolean; onPick: (k: string) => void; people?: Card[]; onAdd?: (keys: string[], person: Card) => void;
+  onName?: (key: string, name: string) => void; busy?: boolean;
+}) {
   const total = c.named + c.suggested;
   return (
     <div className={`ppl-card${picked ? " picked" : ""}`}>
@@ -203,7 +238,7 @@ function PersonCard({ c, picked, onPick, people, onAdd, busy }: { c: Card; picke
         <a href={`#/people/${c.key}`}><b>{c.name || "Who is this?"}</b></a>
         <span className="sub">{fmt(total)} faces{c.named && c.suggested ? ` · ${fmt(c.suggested)} to check` : ""}{c.gramps_id ? ` · ${c.gramps_id}` : ""}</span>
       </div>
-      {people && onAdd && people.length > 0 && <AddTo people={people} busy={!!busy} label="Add to…" small onPick={(person) => onAdd([c.key], person)} />}
+      {people && onAdd && onName && <AddTo people={people} busy={!!busy} label="Name…" small onPick={(person) => onAdd([c.key], person)} onNew={(name) => onName(c.key, name)} />}
       <label className="ppl-pick" title="Tick to join with another group"><input type="checkbox" checked={picked} onChange={() => onPick(c.key)} /><span className="visually-hidden">Join {c.name || "this group"} with another group</span></label>
     </div>
   );
