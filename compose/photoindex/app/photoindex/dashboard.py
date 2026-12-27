@@ -526,7 +526,7 @@ STEP_ABOUT = {
     "tags": "Reads each new or changed file's tags with ExifTool: date, place, camera, people.",
     "hash": "Reads every byte of each new file to make its own fingerprint (BLAKE3), to find exact copies and, later, damage.",
     "vision": "Looks at each photo and video: a fingerprint of what it shows (for look-alike copies) and every face in it.",
-    "similar": "Compares the fingerprints and lists the copies and look-alikes for the Duplicates page. Takes seconds.",
+    "similar": "Compares the fingerprints and lists the copies and look-alikes for the Duplicates page. About 10 minutes on lab2.",
     "people": "Puts each person's faces together, comparing every face with all the others. Takes about a "
               "minute. Names you give on the People page are kept and win over the guess.",
     "thumbs": "Makes the small preview of each photo and video (360 px) once, so the map and the Duplicates page "
