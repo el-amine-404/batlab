@@ -1,5 +1,5 @@
 import { ArrowLeft, Check, Combine, ExternalLink, ImageOff, RefreshCw, Save, UserX, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
 import { Problem, Skeleton } from "@/components/ui";
@@ -55,7 +55,7 @@ function Everyone() {
           <div className="sub" style={{ maxWidth: "75ch" }}>
             {data ? <>Of the {fmt(data.found)} faces found, {fmt(data.faces)} are grouped, one group per person as far as the computer can tell; {fmt(data.named)} named.
               Not grouped yet: {fmt(data.in_videos)} in videos (no picture of them to show yet) and {fmt(data.too_small)} too small or too unsure to recognise. </> : null}
-            Open a group to name it and link it to the family tree, take out faces that aren't that person, or pick two or more to merge them.
+            Open a group to name it and link it to the family tree, or take out faces that aren't that person.
             Nothing is written to the photos from here: names go into their tags later, after you agree the plan.
           </div>
         </div>
@@ -63,6 +63,9 @@ function Everyone() {
       </div>
       {busy && <p className="note" role="status">{busy}</p>}
       {problem && <Problem text={problem} />}
+      {picked.length > 0 ? <JoinPanel picked={picked.map((k) => all.find((x) => x.key === k)).filter((c): c is Card => !!c)}
+        busy={!!busy} onJoin={merge} onClear={() => setPicked([])} onDrop={toggle} />
+        : all.length > 1 && <p className="join-hint">Same person in two groups? Tick <span className="tick" aria-hidden /> on both cards to join them.</p>}
       {error ? <Problem text={error} /> : !data ? <Skeleton height={420} /> : all.length === 0 ? (
         <div className="empty">No groups yet: the faces are grouped in the build, after the duplicates.</div>
       ) : (
@@ -74,17 +77,54 @@ function Everyone() {
           {data.groups.length > shown && <button className="btn" style={{ marginTop: 14 }} onClick={() => setShown((n) => n + 48)}>Show {fmt(Math.min(48, data.groups.length - shown))} more</button>}
         </>
       )}
-      {picked.length >= 2 && (
-        <div className="merge-bar" role="region" aria-label="Merge">
-          <span><b>{picked.length}</b> picked. They are one person: keep the name of</span>
-          {picked.map((k) => {
-            const c = all.find((x) => x.key === k);
-            return <button key={k} className="btn small" onClick={() => merge(k)} disabled={!!busy}><Combine size={14} aria-hidden />{c?.name || `group of ${fmt((c?.named ?? 0) + (c?.suggested ?? 0))}`}</button>;
-          })}
-          <button className="icon-btn" aria-label="Pick none" onClick={() => setPicked([])}><X size={16} /></button>
-        </div>
-      )}
     </section>
+  );
+}
+
+/** The picked groups, a face of each, and one button to join them under a name. */
+function JoinPanel({ picked, busy, onJoin, onClear, onDrop }: { picked: Card[]; busy: boolean; onJoin: (into: string) => void; onClear: () => void; onDrop: (k: string) => void }) {
+  // The names among them, each once; the first is the biggest group's.
+  const names = useMemo(() => {
+    const seen = new Map<string, Card>();
+    for (const c of [...picked].sort((a, b) => b.named + b.suggested - (a.named + a.suggested)))
+      if (c.name && !seen.has(c.name.toLowerCase())) seen.set(c.name.toLowerCase(), c);
+    return [...seen.values()];
+  }, [picked]);
+  const [choice, setChoice] = useState<string | null>(null);
+  const into = (choice && picked.some((c) => c.key === choice) ? choice : null) ?? names[0]?.key ?? [...picked].sort((a, b) => b.named + b.suggested - (a.named + a.suggested))[0]?.key;
+  const total = picked.reduce((n, c) => n + c.named + c.suggested, 0);
+  const target = picked.find((c) => c.key === into);
+  return (
+    <div className="join" role="region" aria-label="Join groups">
+      <div className="join-top">
+        <b>Join {picked.length} {picked.length === 1 ? "group" : "groups"} into one person</b>
+        <button className="icon-btn" aria-label="Pick none" onClick={onClear}><X size={16} /></button>
+      </div>
+      <div className="join-list">
+        {picked.map((c) => (
+          <span key={c.key} className="join-item">
+            {c.faces[0] !== undefined && <img src={`/api/v1/faces/${c.faces[0]}.jpg`} alt="" width={36} height={36} />}
+            <span><b>{c.name || "Not named"}</b><span className="sub">{fmt(c.named + c.suggested)} faces</span></span>
+            <button className="icon-btn" aria-label={`Leave out ${c.name || "this group"}`} onClick={() => onDrop(c.key)}><X size={14} /></button>
+          </span>
+        ))}
+      </div>
+      {picked.length < 2 ? <p className="sub" style={{ margin: 0 }}>Tick one more card: the group to join it with.</p> : (
+        <>
+          {names.length > 1 && (
+            <div className="join-names" role="radiogroup" aria-label="The name to keep">
+              <span className="sub">They have different names. Keep:</span>
+              {names.map((c) => (
+                <label key={c.key}><input type="radio" name="keep" checked={into === c.key} onChange={() => setChoice(c.key)} />{c.name}</label>
+              ))}
+            </div>
+          )}
+          <button className="btn primary" onClick={() => into && onJoin(into)} disabled={busy}>
+            <Combine size={16} aria-hidden />Join as {target?.name || "one person"} · {fmt(total)} faces
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -99,7 +139,7 @@ function PersonCard({ c, picked, onPick }: { c: Card; picked: boolean; onPick: (
         <a href={`#/people/${c.key}`}><b>{c.name || "Who is this?"}</b></a>
         <span className="sub">{fmt(total)} faces{c.named && c.suggested ? ` · ${fmt(c.suggested)} to check` : ""}{c.gramps_id ? ` · ${c.gramps_id}` : ""}</span>
       </div>
-      <label className="ppl-pick" title="Pick to merge"><input type="checkbox" checked={picked} onChange={() => onPick(c.key)} /><span className="visually-hidden">Pick to merge</span></label>
+      <label className="ppl-pick" title="Tick to join with another group"><input type="checkbox" checked={picked} onChange={() => onPick(c.key)} /><span className="visually-hidden">Join {c.name || "this group"} with another group</span></label>
     </div>
   );
 }
@@ -108,6 +148,8 @@ function Person({ id }: { id: string }) {
   const [limit, setLimit] = useState(96);
   const root = useCopyRoot();
   const { data, error, reload } = useData<Detail>(`/people/${id}?limit=${limit}`, 300_000);
+  const everyone = useData<Overview>("/people", 120_000);
+  const [listOpen, setListOpen] = useState(false);
   const [name, setName] = useState("");
   const [tree, setTree] = useState("");
   const [picked, setPicked] = useState<number[]>([]);
@@ -124,7 +166,13 @@ function Person({ id }: { id: string }) {
       else await reload();
     } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
   };
-  const save = () => act(() => request<{ key: string }>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name, gramps_id: tree }) }));
+  // Someone already named so (another person): saving joins this group to them instead of naming it twice.
+  const others = (everyone.data?.people ?? []).filter((c) => c.key !== id && c.name);
+  const sameName = others.find((c) => c.name.trim().toLowerCase() === name.trim().replace(/\s+/g, " ").toLowerCase());
+  const matches = others.filter((c) => !name.trim() || c.name.toLowerCase().includes(name.trim().toLowerCase())).slice(0, 12);
+  const save = () => sameName
+    ? act(() => post<{ key: string }>("/people-merge", { keys: [id, sameName.key], into: sameName.key }))
+    : act(() => request<{ key: string }>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name, gramps_id: tree }) }));
   const out = (notAFace: boolean) => act(() => post(`/people/${id}/remove`, { faces: picked, not_a_face: notAFace }));
   const confirm = () => act(() => post(`/people/${id}/confirm`, {}));
   const toggle = (f: number) => setPicked((p) => (p.includes(f) ? p.filter((x) => x !== f) : [...p, f]));
@@ -141,12 +189,34 @@ function Person({ id }: { id: string }) {
             </div>
           </div>
           <form className="ppl-form" onSubmit={(e) => { e.preventDefault(); save(); }}>
-            <label>Name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder="Their name, as the family says it" autoComplete="off" /></label>
+            <div className="name-pick">
+              <label>Name<input value={name} onChange={(e) => { setName(e.target.value); setListOpen(true); }} onFocus={() => setListOpen(true)}
+                onBlur={() => setTimeout(() => setListOpen(false), 150)} onKeyDown={(e) => { if (e.key === "Escape") setListOpen(false); }}
+                maxLength={120} placeholder="First name and family name" autoComplete="off" role="combobox" aria-expanded={listOpen && matches.length > 0} aria-controls="named-list" /></label>
+              {listOpen && matches.length > 0 && (
+                <ul id="named-list" className="name-list" role="listbox" aria-label="Already named">
+                  <li className="name-list-head" aria-hidden>Already named · pick one to join this group to them</li>
+                  {matches.map((c) => (
+                    <li key={c.key} role="option" aria-selected={sameName?.key === c.key}>
+                      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setName(c.name); setListOpen(false); }}>
+                        {c.faces[0] !== undefined && <img src={`/api/v1/faces/${c.faces[0]}.jpg`} alt="" width={32} height={32} />}
+                        <span><b>{c.name}</b><span className="sub">{fmt(c.named + c.suggested)} faces{c.gramps_id ? ` · ${c.gramps_id}` : ""}</span></span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
             <label>Family tree id<input value={tree} onChange={(e) => setTree(e.target.value.trim())} maxLength={40} placeholder="I0042" autoComplete="off" /></label>
-            <button className="btn primary" disabled={busy || (name === data.name && tree === data.gramps_id)}><Save size={16} aria-hidden />Save</button>
+            {sameName
+              ? <button className="btn primary" disabled={busy}><Combine size={16} aria-hidden />Join to {sameName.name}</button>
+              : <button className="btn primary" disabled={busy || (name === data.name && tree === data.gramps_id)}><Save size={16} aria-hidden />Save</button>}
             {GRAMPS_ID.test(data.gramps_id) && <a className="btn" href={`${TREE}/person/${data.gramps_id}`} target="_blank" rel="noreferrer noopener"><ExternalLink size={16} aria-hidden />Open in the family tree</a>}
           </form>
-          <p className="note" style={{ margin: "6px 0 14px" }}>The id is the one the family tree shows on the person's page (I followed by digits).</p>
+          <p className="note" style={{ margin: "6px 0 14px" }}>
+            {sameName ? <>{sameName.name} is already a person ({fmt(sameName.named + sameName.suggested)} faces): this group's {fmt(data.total)} faces join them.</>
+              : "The id is the one the family tree shows on the person's page (I followed by digits)."}
+          </p>
           {problem && <Problem text={problem} />}
           <div className="ppl-actions" aria-live="polite">
             {picked.length ? (

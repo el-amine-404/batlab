@@ -297,6 +297,12 @@ def name(connection, key, new_name, gramps_id, by):
     new_name = _clean(new_name, 120)
     gramps_id = _clean(gramps_id, 40)
     with db.transaction(connection):
+        same = connection.execute("SELECT id FROM people WHERE name = ? COLLATE NOCASE AND name != ''",
+                                  (new_name,)).fetchall() if new_name else []
+        if any(f"p{r['id']}" != key for r in same):
+            # Two people with one name was always a person named twice by mistake (two groups of one face).
+            raise Refused(f"There is already a person called {new_name}: join this group to them instead "
+                          "(pick their name in the list).")
         pid = _person_for(connection, key, by)
         connection.execute("UPDATE people SET name = ?, gramps_id = ?, changed = ?, by_whom = ? WHERE id = ?",
                            (new_name, gramps_id, db.now(), by, pid))

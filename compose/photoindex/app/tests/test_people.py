@@ -142,6 +142,13 @@ class PeopleTest(unittest.TestCase):
         self.assertEqual((again["made"], again["had"]), (0, 26))
         self.assertTrue(os.path.isfile(os.path.join(cache, f"{self.faces['A'][0]}.jpg")))
 
+    def test_one_name_is_one_person(self):
+        a = people.name(self.c, f"g{self.group_of(self.faces['A'][0])}", "Person A", "", "tester")
+        with self.assertRaises(people.Refused) as said:
+            people.name(self.c, f"g{self.group_of(self.faces['B'][0])}", "person  a", "", "tester")
+        self.assertIn("join this group", str(said.exception))
+        self.assertEqual(people.name(self.c, a, "Person A", "I0003", "tester"), a)  # the same person again is fine
+
     def test_a_gone_group_is_refused(self):
         with self.assertRaises(people.Refused):
             people.name(self.c, "g999", "x", "", "tester")
