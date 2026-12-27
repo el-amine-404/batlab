@@ -71,6 +71,9 @@ def run(settings, should_stop=None, notify=notices.send):
         raise Busy("another run is going on") from error
     connection = db.connect(settings.database)
     started = time.monotonic()
+    # This run holds the lock, so any other run still marked running was killed (a restart) and is stopped.
+    connection.execute("UPDATE runs SET status = 'stopped', phase = NULL, finished = COALESCE(finished, ?) "
+                       "WHERE status = 'running'", (db.now(),))
     run_id = connection.execute("INSERT INTO runs (started, status) VALUES (?, 'running')", (db.now(),)).lastrowid
     progress = Progress(connection, run_id)
     def step():

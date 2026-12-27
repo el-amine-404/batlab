@@ -329,6 +329,14 @@ class RunTest(unittest.TestCase):
             statuses = [row["status"] for row in connection.execute("SELECT status FROM runs ORDER BY id")]
             connection.close()
             self.assertEqual(statuses, ["done", "done"])
+            connection = db.connect(settings.database)
+            connection.execute("INSERT INTO runs (started, status, phase) VALUES ('2026-01-01', 'running', 'thumbs')")
+            connection.close()
+            runner.run(settings, notify=record)
+            connection = db.connect(settings.database)
+            statuses = [row["status"] for row in connection.execute("SELECT status FROM runs ORDER BY id")]
+            connection.close()
+            self.assertEqual(statuses, ["done", "done", "stopped", "done"])  # a killed run is marked stopped
         finally:
             shutil.rmtree(tmp)
 
