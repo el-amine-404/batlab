@@ -29,7 +29,7 @@ services:
       # The library as the laptop mounts it (the photos share), for Copy path on the page.
       - PHOTOINDEX_COPY_ROOT=${PHOTOS_COPY_ROOT:-/mnt/lab2/photos/library}
       # The networks in /config/models, checked before use (README.md, Models).
-      - PHOTOINDEX_THREADS=6
+      - PHOTOINDEX_THREADS=4
       - PHOTOINDEX_SHA_SSCD=cd44b24db1666215b4d998da54cc724f83248a3d178c9693c22a5b28f31e27d1
       - PHOTOINDEX_SHA_DETECTOR=5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91
       - PHOTOINDEX_SHA_RECOGNISER=4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43
