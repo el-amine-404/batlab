@@ -10,7 +10,7 @@ type DupeFile = {
   id: number; path: string; name: string; folder: string; kind: "photo" | "video"; format: string; size: number;
   width: number | null; height: number | null; pixels: number; measured: boolean; duration: number | null;
   date: string | null; has_date: boolean; place: "exact" | "approximate" | "rough" | null; camera: string | null;
-  people: string[]; tags: string[]; faces: number; sidecar: boolean; best: boolean; reasons: string[]; worse: string[];
+  people: string[]; tags: string[]; faces: number; sidecar: boolean; best: boolean; reasons: string[]; worse: string[]; why: string[];
 };
 type Group = { key: string; kinds: string[]; files: DupeFile[]; best: number; gains: string[]; spare: number;
   choice: { keep: number[]; at: string; by: string | null; applied: string | null } | null };
@@ -132,8 +132,14 @@ function GroupCard({ tab, group, onDone }: { tab: string; group: Group; onDone: 
               {keep.has(f.id) ? "Keep" : "Delete"}
               {f.best && <span className="pill good"><Sparkles size={12} aria-hidden />Best copy</span>}
             </label>
+            {f.best && f.why.length > 0 && (
+              <div className="best-why">
+                <b>Why this one</b>
+                <ol>{f.why.map((w) => <li key={w}>{w}</li>)}</ol>
+              </div>
+            )}
             <div className="why">
-              {f.reasons.map((r) => <span key={r} className="ok"><Check size={13} aria-hidden />{r}</span>)}
+              {!f.best && f.reasons.map((r) => <span key={r} className="ok"><Check size={13} aria-hidden />{r}</span>)}
               {f.worse.map((r) => <span key={r} className="bad">{r}</span>)}
             </div>
           </div>
@@ -175,7 +181,7 @@ function GroupCard({ tab, group, onDone }: { tab: string; group: Group; onDone: 
 
 export function Duplicates() {
   const tabs = useData<{ tabs: Tab[] }>("/dupes", 120_000);
-  const [tab, setTab] = useState("copies");
+  const [tab, setTab] = useState("exact");
   const [state, setState] = useState<"open" | "decided">("open");
   const [limit, setLimit] = useState(12);
   const page = useData<Page>(`/dupes/${tab}?state=${state}&limit=${limit}`, 600_000);
@@ -188,7 +194,7 @@ export function Duplicates() {
       <section className="card">
         <div className="head"><div>
           <h2>Duplicates</h2>
-          <div className="sub">Copies side by side, the best copy first: the most real pixels (as decoded, not as the tags say), then the most tags. Tick the ones to keep and save. Nothing is deleted from this page: saved choices are carried out on lab2 by the photo tools, after you confirm, and the tags a kept copy lacks are copied from the others first.</div>
+          <div className="sub">Copies side by side, the best copy first, with why it won: the most real pixels (as decoded, not as the tags say), then the most tags, then the biggest file (the least compressed), then a name without a copy mark like "(1)". Tick the ones to keep and save. Nothing is deleted from this page: saved choices are carried out on lab2 by the photo tools, after you confirm, and the tags a kept copy lacks are copied from the others first.</div>
         </div></div>
         <div className="tabs" role="tablist" aria-label="Kind of duplicate">
           {(tabs.data?.tabs ?? []).map((t) => (

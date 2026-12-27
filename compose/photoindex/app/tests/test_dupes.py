@@ -27,6 +27,48 @@ class DupesTest(unittest.TestCase):
         self.c.close()
         shutil.rmtree(self.tmp)
 
+    def test_a_copy_without_a_time_doesnt_join_a_burst(self):
+        """Three shots seconds apart, each looking like one copy that has only a day: once one group of 'copies'."""
+        shots = [add(self.c, f"03 Events/shot{n}.jpg", taken=f"2019:09:22 04:44:{50 + n:02d}", vision=True) for n in range(3)]
+        dated = add(self.c, "03 Events/date-only.jpg", taken="2019:09:22 00:00:00", vision=True)
+        twin = add(self.c, "03 Events/shot0 (1).jpg", taken="2019:09:22 04:44:50", vision=True)
+        self.c.executemany("INSERT INTO similar (a, b, kind, score) VALUES (?, ?, ?, ?)",
+                           [(shots[0], dated, "copy", 0.99), (shots[1], dated, "copy", 0.97), (shots[2], dated, "copy", 0.95),
+                            (shots[0], twin, "copy", 0.98)])
+        items = {i.id: i for i in dashboard.Snapshot(self.c).items}
+        groups = [sorted(f["id"] for f in g["files"]) for tab in ("exact", "copies")
+                  for g in dupes.page(self.c, items, tab)["groups"]]
+        burst = [g for g in groups if set(g) & set(shots)]
+        self.assertEqual(len(burst), 1)
+        self.assertEqual(burst[0], sorted([shots[0], dated, twin]))  # the dated copy joins its best match only
+        sure = dupes.page(self.c, items, "exact")["groups"]
+        self.assertNotIn(shots[0], [f["id"] for g in sure for f in g["files"]])  # a copy has no time: not sure
+
+    def test_same_second_copies_are_sure_and_the_best_says_why(self):
+        a = add(self.c, "03 Events/IMG_9.jpg", taken="2020:01:01 10:00:00", size=900_000, vision=True)
+        b = add(self.c, "03 Events/IMG_9 (1).jpg", taken="2020:01:01 10:00:00", size=900_000, vision=True)
+        c = add(self.c, "03 Events/IMG_9-small.jpg", taken="2020:01:01 10:00:00", size=300_000, vision=True)
+        for fid in (a, b, c):
+            self.c.execute("UPDATE pictures SET width = 4000, height = 3000 WHERE file_id = ?", (fid,))
+        self.c.executemany("INSERT INTO similar (a, b, kind, score) VALUES (?, ?, 'copy', .99)", [(a, b), (a, c)])
+        items = {i.id: i for i in dashboard.Snapshot(self.c).items}
+        group = next(g for g in dupes.page(self.c, items, "exact")["groups"] if a in [f["id"] for f in g["files"]])
+        best = next(f for f in group["files"] if f["best"])
+        self.assertEqual(best["id"], a)
+        self.assertEqual(best["why"][0], "As many pixels as the others")
+        self.assertTrue(best["why"][-2].startswith("Biggest file (878.9 KB)"), best["why"])
+        self.assertTrue(best["why"][-1].startswith("Its name has no copy mark"), best["why"])
+        copy = next(f for f in group["files"] if f["id"] == b)
+        self.assertIn("Name with a copy mark", copy["worse"])
+
+    def test_bursts_still_group_their_shots(self):
+        shots = [add(self.c, f"03 Events/b{n}.jpg", taken=f"2019:09:22 04:44:{50 + n:02d}", vision=True) for n in range(3)]
+        self.c.executemany("INSERT INTO similar (a, b, kind, score) VALUES (?, ?, 'similar-shot', .9)",
+                           [(shots[0], shots[1]), (shots[1], shots[2])])
+        items = {i.id: i for i in dashboard.Snapshot(self.c).items}
+        groups = dupes.page(self.c, items, "bursts")["groups"]
+        self.assertEqual([sorted(f["id"] for f in g["files"]) for g in groups], [shots])
+
     def test_the_lists_are_made_again_only_when_their_input_changed(self):
         from photoindex import similar
         first = similar.rebuild(self.c)

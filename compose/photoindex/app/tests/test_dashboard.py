@@ -225,7 +225,7 @@ class WebTest(unittest.TestCase):
     def test_duplicate_choices_need_someone_and_the_page(self):
         self.assertEqual(self.client.put("/api/v1/dupes/copies/abc", json={"keep": [1]}).status_code, 401)
         self.sign_in()
-        self.assertEqual(self.client.get("/api/v1/dupes").json()["tabs"][0]["tab"], "copies")
+        self.assertEqual(self.client.get("/api/v1/dupes").json()["tabs"][0]["tab"], "exact")
         self.assertEqual(self.client.get("/api/v1/dupes/copies").json()["total"], 0)
         self.assertEqual(self.client.get("/api/v1/dupes/nope").status_code, 404)
         self.assertEqual(self.client.put("/api/v1/dupes/copies/abc", json={"keep": [1]}).status_code, 403)

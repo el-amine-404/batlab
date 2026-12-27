@@ -308,3 +308,7 @@ button.primary:hover { background: var(--acc); filter: brightness(1.08); }
 .face-cell figcaption { display: flex; align-items: center; gap: 2px; font-size: 12px; color: var(--muted); min-width: 0; }
 .face-cell figcaption span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .face-cell .icon-btn { width: 26px; height: 26px; flex: none; }
+
+.best-why { margin: 6px 0 2px; padding: 8px 10px; border-radius: 12px; background: color-mix(in srgb, var(--good) 10%, transparent); font-size: 13px; }
+.best-why b { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--good); margin-bottom: 2px; }
+.best-why ol { margin: 0; padding-left: 18px; display: grid; gap: 2px; }

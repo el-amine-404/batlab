@@ -9,12 +9,18 @@ A group is every file joined by the pairs of one tab's kinds (similar.py)."""
 import collections
 import hashlib
 import json
+import re
 
 from . import dashboard, db
 
+COPY_KINDS = ("exact", "same-picture", "copy")
 TABS = {
-    "copies": {"kinds": ("exact", "same-picture", "copy"), "label": "Copies of a photo",
-               "about": "The same photo more than once: byte for byte, with other tags, or saved again smaller."},
+    "exact": {"kinds": COPY_KINDS, "sure": True, "label": "Same photo, same second",
+              "about": "The same photo more than once, every copy taken at the same second (or byte for byte the "
+                       "same): saved again by a messaging app or another program. Safe to keep one."},
+    "copies": {"kinds": COPY_KINDS, "sure": False, "label": "Probably copies",
+               "about": "Look the same, but a copy has no time taken to compare (or only a day), so it may be a "
+                        "copy or another moment: look before choosing."},
     "videos": {"kinds": ("video-copy",), "label": "Copies of a video",
                "about": "The same video more than once, often re-encoded smaller by a messaging app."},
     "bursts": {"kinds": ("similar-shot",), "label": "Bursts",
@@ -49,32 +55,92 @@ def key_of(ids):
     return hashlib.blake2s(",".join(str(i) for i in sorted(ids)).encode(), digest_size=8).hexdigest()
 
 
-def _groups(connection, kinds):
-    parent = {}
+def _taken(connection, ids):
+    """Each file's time taken (its tags file's first, as similar.py reads it): (day, second or None)."""
+    texts = {}
+    for start in range(0, len(ids), 900):
+        part = ids[start:start + 900]
+        marks = ",".join("?" * len(part))
+        texts.update({r[0]: r[1] for r in connection.execute(
+            f"SELECT file_id, date_taken FROM meta WHERE file_id IN ({marks})", part)})
+        for owner, taken in connection.execute(
+                f"SELECT s.sidecar_of, m.date_taken FROM files s JOIN meta m ON m.file_id = s.id "
+                f"WHERE s.sidecar_of IN ({marks}) AND s.present = 1 AND s.ext = 'xmp' AND m.date_taken IS NOT NULL", part):
+            texts[owner] = taken
+    out = {}
+    for i in ids:
+        text = str(texts.get(i) or "")
+        day = text[:10] if len(text) >= 10 and text[:4].isdigit() and text[:4] != "0000" else None
+        second = text[:19] if day and len(text) >= 19 and text[11:19] != "00:00:00" else None
+        out[i] = (day, second)
+    return out
+
+
+def _clash(times_a, times_b):
+    """Whether two sets of copies were taken at other moments: another second, or another day."""
+    for day_a, second_a in times_a:
+        for day_b, second_b in times_b:
+            if second_a and second_b and second_a != second_b:
+                return True
+            if day_a and day_b and day_a != day_b:
+                return True
+    return False
+
+
+STRENGTH = {"exact": 0, "same-picture": 1, "copy": 2}
+
+
+def _groups(connection, kinds, guard=False):
+    """Files joined by pairs of these kinds, strongest pairs first. A pair never joins two sets of files taken at
+    other moments: a copy without a time looks like each shot of a burst, and once joined the whole burst through
+    it as copies of one photo. Without a time, it joins the copy it is most like."""
+    rows = connection.execute(
+        f"SELECT s.a, s.b, s.kind, s.score FROM similar s JOIN files fa ON fa.id = s.a AND fa.present = 1 "
+        f"JOIN files fb ON fb.id = s.b AND fb.present = 1 WHERE s.kind IN ({','.join('?' * len(kinds))})", kinds).fetchall()
+    rows.sort(key=lambda r: (STRENGTH.get(r["kind"], 9), -(r["score"] or 0)))
+    # The time check is for copies only: a burst's shots are seconds apart by definition.
+    when = _taken(connection, sorted({x for r in rows for x in (r["a"], r["b"])})) if rows and guard else {}
+    parent, times = {}, {}
 
     def find(x):
-        while parent.setdefault(x, x) != x:
+        if x not in parent:
+            parent[x] = x
+            times[x] = {when.get(x, (None, None))}
+        while parent[x] != x:
             parent[x] = parent[parent[x]]
             x = parent[x]
         return x
 
-    strongest = {}
-    rows = connection.execute(
-        f"SELECT s.a, s.b, s.kind, s.score FROM similar s JOIN files fa ON fa.id = s.a AND fa.present = 1 "
-        f"JOIN files fb ON fb.id = s.b AND fb.present = 1 WHERE s.kind IN ({','.join('?' * len(kinds))})", kinds)
-    for a, b, kind, score in rows:
+    found = collections.defaultdict(set)
+    for a, b, kind, _ in rows:
         ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[max(ra, rb)] = min(ra, rb)
-        strongest[(a, b)] = kind
+        if ra == rb:
+            found[ra].add(kind)
+            continue
+        if guard and kind != "exact" and _clash(times[ra], times[rb]):
+            continue
+        keep, gone = min(ra, rb), max(ra, rb)
+        parent[gone] = keep
+        times[keep] |= times.pop(gone)
+        found[keep] |= found.pop(gone, set()) | {kind}
     members = collections.defaultdict(list)
     for x in list(parent):
         members[find(x)].append(x)
     groups = []
-    for ids in members.values():
+    for root, ids in members.items():
         ids.sort()
-        found = {k for (a, b), k in strongest.items() if a in ids}
-        groups.append({"ids": ids, "kinds": [k for k in kinds if k in found]})
+        stamps = times[root]
+        # Sure: byte for byte the same, or every copy has the same second.
+        sure = found[root] == {"exact"} or (len(stamps) == 1 and next(iter(stamps))[1] is not None)
+        groups.append({"ids": ids, "kinds": [k for k in kinds if k in found[root]], "sure": sure})
+    return groups
+
+
+def _tab_groups(connection, tab):
+    spec = TABS[tab]
+    groups = _groups(connection, spec["kinds"], guard="sure" in spec)
+    if "sure" in spec:
+        groups = [g for g in groups if g["sure"] == spec["sure"]]
     return groups
 
 
@@ -120,15 +186,57 @@ def _missing(f):
             if not has]
 
 
+COPY_MARK = re.compile(r"\(\d+\)|[-_ ]cop(y|ie)\b|^copy of |-WA\d{4}", re.I)
+TAG_NAMES = (("date", lambda f: f["has_date"]), ("place", lambda f: f["place"]), ("camera", lambda f: f["camera"]),
+             ("people", lambda f: f["people"]), ("keywords", lambda f: f["tags"]), ("tags file", lambda f: f["sidecar"]))
+
+
+def _name_is_plain(f):
+    return not COPY_MARK.search(f["name"])
+
+
+def _tag_list(f):
+    return [name for name, has in TAG_NAMES if has(f)]
+
+
 def best(files):
-    """The copy to keep: the most real pixels (as decoded, not as the tags say), then the most tags, then the
-    bigger file, then the one found first. Within 2 % of the most pixels counts as as many."""
+    """The copy to keep: the most real pixels (as decoded, not as the tags say; within 2 % counts as as many),
+    then the most tags, then the bigger file (saved with less compression), then a name without a copy mark
+    such as "(1)" or "-WA0001", then the one found first. Each file says what it has more or less than the
+    others, and the best copy why it won, the ties included."""
     most = max(f["pixels"] for f in files) or 1
-
-    def rank(f):
-        return (f["pixels"] >= 0.98 * most, _tag_points(f), f["pixels"], f["size"], -f["id"])
-
-    chosen = max(files, key=rank)
+    rules = [
+        ("pixels", lambda f: f["pixels"] >= 0.98 * most),
+        ("tags", _tag_points),
+        ("size", lambda f: f["size"]),
+        ("name", _name_is_plain),
+        ("first", lambda f: -f["id"]),
+    ]
+    left = list(files)
+    why = []
+    for rule, value in rules:
+        if len(left) == 1:
+            break
+        top = max(value(f) for f in left)
+        winners = [f for f in left if value(f) == top]
+        like = f", like {len(winners) - 1} other{'s' if len(winners) > 2 else ''}" if len(winners) > 1 else ""
+        if len(winners) == len(left) and rule != "first":
+            if rule in ("pixels", "tags"):
+                why.append(f"As many {rule} as the other{'s' if len(left) > 2 else ''}")
+        elif rule == "pixels":
+            f = winners[0]
+            why.append(f"Most pixels ({f['width']} × {f['height']}){like}")
+        elif rule == "tags":
+            has = _tag_list(winners[0])
+            why.append(f"Most tags{': ' + ', '.join(has) if has else ''}{like}")
+        elif rule == "size":
+            why.append(f"Biggest file ({_size(top)}): saved with the least compression, so the most detail kept{like}")
+        elif rule == "name":
+            why.append(f"Its name has no copy mark such as (1) or -WA0001{like}")
+        else:
+            why.append("All else equal: the one found first")
+        left = winners
+    chosen = left[0]
     for f in files:
         reasons, worse = [], []
         if f["pixels"]:
@@ -143,11 +251,22 @@ def best(files):
         others_have = [x for x in lacks if any(x not in _missing(g) for g in files if g is not f)]
         if others_have:
             worse.append("No " + ", no ".join(others_have))
+        if not _name_is_plain(f) and any(_name_is_plain(g) for g in files):
+            worse.append("Name with a copy mark")
         f["best"] = f is chosen
         f["reasons"], f["worse"] = reasons, worse
+        f["why"] = why if f is chosen else []
     # What the kept copy would get from the others when the photo tools carry out the choice.
     gains = [x for x in _missing(chosen) if any(x not in _missing(g) for g in files if g is not chosen)]
     return chosen["id"], gains
+
+
+def _size(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.1f} {unit}" if unit != "B" else f"{n} B"
+        n /= 1024
+    return str(n)
 
 
 def tabs(connection):
@@ -155,7 +274,7 @@ def tabs(connection):
     decided = {r["key"] for r in connection.execute("SELECT key FROM decisions")}
     out = []
     for name, tab in TABS.items():
-        groups = _groups(connection, tab["kinds"])
+        groups = _tab_groups(connection, name)
         open_ = sum(1 for g in groups if key_of(g["ids"]) not in decided)
         out.append({"tab": name, "label": tab["label"], "about": tab["about"], "groups": len(groups), "open": open_,
                     "files": sum(len(g["ids"]) for g in groups)})
@@ -164,9 +283,8 @@ def tabs(connection):
 
 def page(connection, items, tab, state="open", offset=0, limit=12):
     ensure(connection)
-    kinds = TABS[tab]["kinds"]
     choices = {r["key"]: r for r in connection.execute("SELECT * FROM decisions WHERE tab = ?", (tab,))}
-    groups = _groups(connection, kinds)
+    groups = _tab_groups(connection, tab)
     wanted = [g for g in groups if (key_of(g["ids"]) in choices) == (state == "decided")]
     # Biggest savings first: the most bytes the other copies take.
     sized = []
@@ -199,7 +317,7 @@ class Refused(ValueError):
 
 def decide(connection, tab, key, keep, by):
     ensure(connection)
-    group = next((g for g in _groups(connection, TABS[tab]["kinds"]) if key_of(g["ids"]) == key), None)
+    group = next((g for g in _tab_groups(connection, tab) if key_of(g["ids"]) == key), None)
     if group is None:
         raise Refused("That group isn't there any more: the copies changed since the page was loaded.")
     keep = sorted({int(i) for i in keep})
