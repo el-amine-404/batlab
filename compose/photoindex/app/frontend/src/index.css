@@ -346,3 +346,5 @@ button.primary:hover { background: var(--acc); filter: brightness(1.08); }
 .pager-n:hover { background: var(--soft); }
 .pager-n.on { background: var(--acc); color: #fff; font-weight: 600; }
 .pager-gap { padding: 0 4px; opacity: .6; }
+.pager-size { margin-left: 10px; display: flex; align-items: center; gap: 6px; font-size: 13px; opacity: .85; }
+.pager-size select { height: 32px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: inherit; font: inherit; cursor: pointer; }

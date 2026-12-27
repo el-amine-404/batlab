@@ -14,10 +14,13 @@ function numbers(page: number, pages: number): (number | "gap")[] {
   return out;
 }
 
-/** Pages of a list: page counts from 0; shows "1–48 of 654" and the page buttons. */
-export function Pager({ page, size, total, onPage, label }: { page: number; size: number; total: number; onPage: (page: number) => void; label: string }) {
+/** Pages of a list: page counts from 0; shows "1–48 of 654", the page buttons and, with sizes, how many per page. */
+export function Pager({ page, size, total, onPage, label, sizes, onSize, unit = "per page" }: {
+  page: number; size: number; total: number; onPage: (page: number) => void; label: string;
+  sizes?: readonly number[]; onSize?: (size: number) => void; unit?: string;
+}) {
   const pages = Math.max(1, Math.ceil(total / size));
-  if (pages <= 1) return null;
+  if (pages <= 1 && (!sizes || total <= sizes[0])) return null;
   const first = page * size + 1;
   const last = Math.min(total, (page + 1) * size);
   return (
@@ -29,6 +32,14 @@ export function Pager({ page, size, total, onPage, label }: { page: number; size
         : <button key={n} className={`pager-n${n === page ? " on" : ""}`} onClick={() => onPage(n)} aria-current={n === page ? "page" : undefined}
             aria-label={`Page ${n + 1}`}>{n + 1}</button>)}
       <button className="icon-btn" onClick={() => onPage(page + 1)} disabled={page >= pages - 1} aria-label="Page after"><ChevronRight size={16} /></button>
+      {sizes && onSize && (
+        <label className="pager-size">
+          <select value={size} onChange={(e) => onSize(Number(e.target.value))} aria-label={`How many ${unit}`}>
+            {sizes.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          {unit}
+        </label>
+      )}
     </nav>
   );
 }

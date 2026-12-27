@@ -5,7 +5,7 @@ import { CopyPath, useCopyRoot } from "@/components/Actions";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 import { Pager } from "@/components/Pager";
-import { fmt, useData, useTabState } from "@/lib/hooks";
+import { fmt, useData, usePersisted, useTabState } from "@/lib/hooks";
 
 type Card = { key: string; name: string; gramps_id: string; named: number; suggested: number; faces: number[]; paths: string[] };
 type Overview = { people: Card[]; groups: Card[]; alone: number; faces: number; named: number; found: number; in_videos: number; too_small: number };
@@ -16,8 +16,8 @@ type Detail = { key: string; name: string; gramps_id: string; total: number; off
 const TREE = "https://family.homelab.lan";
 const GRAMPS_ID = /^I\d+$/;
 
-const GROUPS_PAGE = 48;
-const FACES_PAGE = 96;
+const GROUP_SIZES = ["24", "48", "96", "192"] as const;
+const FACE_SIZES = ["48", "96", "192", "480"] as const;
 
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
 const go = (hash: string) => { location.hash = hash; };
@@ -33,6 +33,10 @@ function Everyone() {
   // Kept for the tab: open a group, come back, and the page and the ticks are as they were.
   const [picked, setPicked] = useTabState<string[]>("people:picked", []);
   const [page, setPage] = useTabState<number>("people:page", 0);
+  const [sizeText, setSizeText] = usePersisted("people:groups-per-page", "48", GROUP_SIZES);
+  const GROUPS_PAGE = Number(sizeText);
+  // A new size keeps the first group shown where it was.
+  const resize = (n: number) => { setPage(Math.floor((Math.min(page, pages - 1) * GROUPS_PAGE) / n)); setSizeText(String(n) as (typeof GROUP_SIZES)[number]); };
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const toggle = (k: string) => setPicked((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
@@ -83,9 +87,9 @@ function Everyone() {
           {data.people.length > 0 && <h2 className="ppl-h">Named <span className="sub">{fmt(data.people.length)} {data.people.length === 1 ? "person" : "people"}</span></h2>}
           <div className="ppl">{data.people.map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
           <h2 className="ppl-h" id="not-named">Not named yet <span className="sub">{fmt(data.groups.length)} groups, biggest first{data.alone ? ` · ${fmt(data.alone)} faces alike no other` : ""}</span></h2>
-          <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" />
+          <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" sizes={GROUP_SIZES.map(Number)} onSize={resize} unit="groups a page" />
           <div className="ppl">{data.groups.slice(shownPage * GROUPS_PAGE, (shownPage + 1) * GROUPS_PAGE).map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
-          <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" />
+          <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" sizes={GROUP_SIZES.map(Number)} onSize={resize} unit="groups a page" />
         </>
       )}
     </section>
@@ -153,6 +157,9 @@ function PersonCard({ c, picked, onPick }: { c: Card; picked: boolean; onPick: (
 
 function Person({ id }: { id: string }) {
   const [page, setPage] = useTabState<number>(`people:${id}:page`, 0);
+  const [sizeText, setSizeText] = usePersisted("people:faces-per-page", "96", FACE_SIZES);
+  const FACES_PAGE = Number(sizeText);
+  const resize = (n: number) => { setPage(Math.floor((page * FACES_PAGE) / n)); setSizeText(String(n) as (typeof FACE_SIZES)[number]); };
   const root = useCopyRoot();
   const { data, error, reload } = useData<Detail>(`/people/${id}?offset=${page * FACES_PAGE}&limit=${FACES_PAGE}`, 300_000);
   const turn = (n: number) => { setPage(n); document.getElementById("faces-top")?.scrollIntoView({ block: "start", behavior: "smooth" }); };
@@ -242,7 +249,7 @@ function Person({ id }: { id: string }) {
             )}
           </div>
           <div id="faces-top" />
-          <Pager page={page} size={FACES_PAGE} total={data.total} onPage={turn} label="Pages of faces" />
+          <Pager page={page} size={FACES_PAGE} total={data.total} onPage={turn} label="Pages of faces" sizes={FACE_SIZES.map(Number)} onSize={resize} unit="faces a page" />
           <div className="faces big">
             {data.faces.map((f) => (
               <figure key={f.id} className="face-cell">
@@ -254,7 +261,7 @@ function Person({ id }: { id: string }) {
               </figure>
             ))}
           </div>
-          <Pager page={page} size={FACES_PAGE} total={data.total} onPage={turn} label="Pages of faces" />
+          <Pager page={page} size={FACES_PAGE} total={data.total} onPage={turn} label="Pages of faces" sizes={FACE_SIZES.map(Number)} onSize={resize} unit="faces a page" />
         </>
       )}
     </section>
