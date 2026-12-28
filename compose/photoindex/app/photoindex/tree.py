@@ -12,12 +12,14 @@ Adding someone (add) is planned first, in plain words, and done only once the pa
 A relation is never guessed: when a person has two families, the page asks which one is meant.
 """
 
+import calendar
 import json
 import os
 import re
 import secrets
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 
@@ -39,6 +41,11 @@ CREATE TABLE IF NOT EXISTS tree_people (
     families        TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS tree_people_id ON tree_people(gramps_id);
+CREATE TABLE IF NOT EXISTS tree_places (
+    handle      TEXT PRIMARY KEY,
+    gramps_id   TEXT NOT NULL,
+    name        TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS tree_families (
     handle      TEXT PRIMARY KEY,
     gramps_id   TEXT NOT NULL,
@@ -59,6 +66,10 @@ class Refused(ValueError):
     pass
 
 
+class Changed(RuntimeError):
+    """The object was changed in Gramps since it was read (If-Match refused)."""
+
+
 class Unreachable(RuntimeError):
     pass
 
@@ -74,6 +85,23 @@ def ensure(connection):
 def _word(word):
     # "EL AMRANI" (as Gramps imports surnames) reads "El Amrani"; "McDonald" or "de" stay as written.
     return word[:1] + word[1:].lower() if len(word) > 1 and word.isupper() else word
+
+
+def _proper_part(part):
+    letters = [ch for ch in part if ch.isalpha()]
+    if not letters or any(ch.isdigit() for ch in part):
+        return part  # 3amti: a word for now, as written
+    if not (all(ch.islower() for ch in letters) or all(ch.isupper() for ch in letters)):
+        return part  # McDonald: mixed on purpose, as written
+    first = next(i for i, ch in enumerate(part) if ch.isalpha())
+    return part[:first] + part[first].upper() + part[first + 1:].lower()
+
+
+def proper(name):
+    """A name written the usual way: each word with a capital, the rest small (lina el amrani and LINA EL
+    AMRANI: Lina El Amrani; fatima-zahra: Fatima-Zahra). A word mixed on purpose (McDonald), a word with a
+    digit (3amti) and the * stay as written."""
+    return " ".join("-".join(_proper_part(p) for p in word.split("-")) for word in " ".join(name.split()).split(" "))
 
 
 def display(given, surname):
@@ -102,45 +130,51 @@ class Client:
         self.token = None
         self.lock = threading.Lock()
 
-    def _send(self, method, path, body=None, token=None):
+    def _send(self, method, path, body=None, token=None, if_match=None):
         request = urllib.request.Request(self.url + path, method=method,
                                          data=None if body is None else json.dumps(body).encode(),
                                          headers={"Content-Type": "application/json", "Accept": "application/json",
-                                                  **({"Authorization": f"Bearer {token}"} if token else {})})
+                                                  **({"Authorization": f"Bearer {token}"} if token else {}),
+                                                  **({"If-Match": if_match} if if_match else {})})
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 data = response.read()
-                return response.status, json.loads(data) if data else None
+                etag = (response.headers.get("ETag") or "").strip('"') or None
+                return response.status, json.loads(data) if data else None, etag
         except urllib.error.HTTPError as error:
             detail = error.read()[:400].decode("utf-8", "replace")
             try:
                 detail = json.loads(detail).get("error", {}).get("message") or detail
             except (ValueError, AttributeError):
                 pass
-            return error.code, detail
+            return error.code, detail, None
         except (urllib.error.URLError, OSError, TimeoutError) as error:
             raise Unreachable(f"The family tree doesn't answer ({error}).") from error
 
     def _sign_in(self):
-        status, answer = self._send("POST", "/api/token/", {"username": self.user, "password": self.password})
+        status, answer, _ = self._send("POST", "/api/token/", {"username": self.user, "password": self.password})
         if status != 200 or not isinstance(answer, dict) or "access_token" not in answer:
             raise Unreachable(f"The family tree refused photoindex's sign-in ({status}).")
         self.token = answer["access_token"]
 
-    def call(self, method, path, body=None):
+    def call(self, method, path, body=None, if_match=None, etag=False):
+        """The answer; with etag=True, (answer, its ETag). With if_match, Gramps refuses the change (Changed)
+        when the object is no longer as it was read: changed there meanwhile."""
         with self.lock:
             if not self.token:
                 self._sign_in()
             token = self.token
-        status, answer = self._send(method, path, body, token)
+        status, answer, tag = self._send(method, path, body, token, if_match)
         if status == 401:
             with self.lock:
                 self._sign_in()
                 token = self.token
-            status, answer = self._send(method, path, body, token)
+            status, answer, tag = self._send(method, path, body, token, if_match)
+        if status == 412:
+            raise Changed(f"Changed in the family tree meanwhile: {answer}")
         if status >= 300:
             raise Unreachable(f"The family tree answered {status}: {answer}")
-        return answer
+        return (answer, tag) if etag else answer
 
 
 def client_from_env():
@@ -178,6 +212,8 @@ def sync(connection, client, log=None):
                                 "parent_family_list,note_list,profile")
     families = client.call("GET", "/api/families/?keys=handle,gramps_id,father_handle,mother_handle,child_ref_list")
     notes = {n["handle"]: _note_text(n) for n in client.call("GET", "/api/notes/?keys=handle,text")}
+    places = [(pl["handle"], pl.get("gramps_id", ""), " ".join(str((pl.get("name") or {}).get("value", "")).split()))
+              for pl in client.call("GET", "/api/places/?keys=handle,gramps_id,name") or []]
     rows = []
     for p in people:
         profile = p.get("profile") or {}
@@ -190,6 +226,8 @@ def sync(connection, client, log=None):
     with db.transaction(connection):
         connection.execute("DELETE FROM tree_people")
         connection.execute("DELETE FROM tree_families")
+        connection.execute("DELETE FROM tree_places")
+        connection.executemany("INSERT OR REPLACE INTO tree_places VALUES (?,?,?)", [r for r in places if r[2]])
         connection.executemany("INSERT OR REPLACE INTO tree_people VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
         connection.executemany("INSERT OR REPLACE INTO tree_families VALUES (?,?,?,?,?)", [
             (f["handle"], f["gramps_id"], f.get("father_handle") or "", f.get("mother_handle") or "",
@@ -236,6 +274,12 @@ def _load(connection):
     families = {r["handle"]: {**dict(r), "children": json.loads(r["children"])}
                 for r in connection.execute("SELECT * FROM tree_families")}
     return people, families
+
+
+def places(connection):
+    """The tree's places by name: {name lowered: (handle, name)}."""
+    ensure(connection)
+    return {r["name"].lower(): (r["handle"], r["name"]) for r in connection.execute("SELECT handle, name FROM tree_places")}
 
 
 def _year(date):
@@ -324,6 +368,23 @@ def status(connection):
 
 
 # ---- adding someone ---------------------------------------------------------------------------------------
+#
+# The form (check) is the person (names, born, died, work, a note) and any number of links: child of one or
+# two parents, father or mother of someone, husband or wife of someone, brother or sister of someone. plan()
+# says in plain words what that does in the tree, asks when a link could mean two things (which family), and
+# warns of what looks wrong (born before a parent, someone of that name already there). add() does it.
+#
+# Two people adding at once: the page sends back the steps it showed; on add the tree is copied again first
+# and planned again, and a different plan is shown again rather than added. A family already in Gramps is
+# changed with If-Match: changed there meanwhile, it is read again and checked again.
+
+CHILD_KINDS = ("Birth", "Adopted", "Stepchild", "Foster")
+FAMILY_TYPES = ("Married", "Unmarried", "Civil Union", "Unknown")
+MODIFIERS = {"": 0, "before": 1, "after": 2, "about": 3}
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+          "November", "December")
+MOST_LINKS = 8
+NAME_MARKS = " -'’"
 
 
 def _clean(text, most, what):
@@ -333,28 +394,112 @@ def _clean(text, most, what):
     return text
 
 
-def check(spec):
-    """The form, checked: {given, surname, sex, birth, relation, of, family}."""
-    out = {"given": _clean(spec.get("given"), 80, "First name"), "surname": _clean(spec.get("surname"), 80, "Family name"),
-           "sex": str(spec.get("sex") or "U"), "birth": str(spec.get("birth") or "").strip(),
-           "relation": str(spec.get("relation") or "none"), "of": str(spec.get("of") or "").strip(),
-           "family": str(spec.get("family") or "").strip()}
-    if not out["given"]:
-        raise Refused("Give at least a first name.")
-    if out["sex"] not in GENDER:
-        raise Refused("Man, woman or not known.")
-    if out["relation"] not in RELATIONS:
-        raise Refused("Child, parent, spouse or brother or sister of someone, or not linked yet.")
-    if out["birth"]:
-        found = DATE.match(out["birth"])
+def letters_only(text, what, digits=False):
+    """A name: letters (any script, with their accents), and between words a space, - or '. digits=True for a
+    nickname (3amti)."""
+    for ch in text:
+        if not (ch.isalpha() or unicodedata.category(ch).startswith("M") or ch in NAME_MARKS
+                or (digits and ch.isdigit())):
+            raise Refused(f"{what}: letters only{' and digits' if digits else ''}, and a space, - or ' "
+                          f"between words (not “{ch}”).")
+    if text and (text[0] in NAME_MARKS or text[-1] in NAME_MARKS or re.search(r"[-'’ ]{2,}", text)):
+        raise Refused(f"{what}: a - or ' goes between two letters.")
+    return text
+
+
+def _when(value, what):
+    """A date as the form gives it: {year, month, day, mod}; month and day may be empty. None when empty."""
+    if not value:
+        return None
+    if isinstance(value, str):  # 1994, 1994-06, 1994-06-21
+        found = DATE.match(value.strip())
         if not found:
-            raise Refused("Born: a year (1994), or a full date (1994-06-21).")
-        year, month, day = int(found.group(1)), int(found.group(2) or 0), int(found.group(3) or 0)
-        if not 1000 <= year <= time.localtime().tm_year or month > 12 or day > 31 or (day and not month):
-            raise Refused("Born: that date doesn't exist.")
-    if out["relation"] != "none" and not out["of"]:
-        raise Refused("Pick the person they are related to.")
-    return out
+            raise Refused(f"{what}: a year (1994), or a full date (1994-06-21).")
+        value = {"year": found.group(1), "month": found.group(2), "day": found.group(3)}
+    try:
+        year, month, day = (int(value.get(k) or 0) for k in ("year", "month", "day"))
+    except (TypeError, ValueError):
+        raise Refused(f"{what}: the year, month and day are numbers.") from None
+    mod = str(value.get("mod") or "")
+    if not year and not month and not day:
+        return None
+    if mod not in MODIFIERS:
+        raise Refused(f"{what}: exact, about, before or after.")
+    if not year:
+        raise Refused(f"{what}: give the year, at least.")
+    today = time.localtime()
+    if not 1000 <= year <= today.tm_year:
+        raise Refused(f"{what}: a year between 1000 and {today.tm_year}.")
+    if month > 12 or (day and not month):
+        raise Refused(f"{what}: give the month with the day.")
+    if day and day > calendar.monthrange(year, month)[1]:
+        raise Refused(f"{what}: {MONTHS[month - 1]} {year} has {calendar.monthrange(year, month)[1]} days.")
+    if (year, month or 1, day or 1) > (today.tm_year, today.tm_mon, today.tm_mday):
+        raise Refused(f"{what}: that is after today.")
+    return {"year": year, "month": month, "day": day, "mod": mod}
+
+
+def say_date(when):
+    """1994, June 1994, 21 June 1994; about 1950, before 1960."""
+    text = " ".join(str(x) for x in (when["day"] or "", MONTHS[when["month"] - 1] if when["month"] else "",
+                                     when["year"]) if x)
+    return f"{when['mod']} {text}" if when["mod"] else text
+
+
+def _link(link, i):
+    relation = str(link.get("relation") or "")
+    if relation == "child":
+        of = [str(x).strip() for x in (link.get("of") if isinstance(link.get("of"), list) else [link.get("of")]) if x]
+        if not 1 <= len(of) <= 2 or len(set(of)) != len(of):
+            raise Refused("Child of: pick one parent, or two different ones.")
+        kind = str(link.get("kind") or "Birth")
+        if kind not in CHILD_KINDS:
+            raise Refused("Child of: by birth, adopted, stepchild or foster.")
+        return {"i": i, "relation": "child", "of": of, "kind": kind}
+    if relation in ("parent", "spouse", "sibling"):
+        of = str(link.get("of") or "").strip()
+        if not of:
+            raise Refused("Pick the person they are related to.")
+        out = {"i": i, "relation": relation, "of": of}
+        if relation == "spouse":
+            out["type"] = str(link.get("type") or "Married")
+            if out["type"] not in FAMILY_TYPES:
+                raise Refused("Husband or wife: married, not married, civil union or not known.")
+        return out
+    raise Refused("Child, parent, husband or wife, or brother or sister of someone.")
+
+
+def check(spec):
+    """The form, checked and written the usual way. The old one-link form (relation, of, family) still
+    goes: it becomes one link."""
+    if "links" not in spec and spec.get("relation") not in (None, "", "none"):
+        spec = {**spec, "links": [{"relation": spec["relation"], "of": spec.get("of")}],
+                "answers": {"0": spec["family"]} if spec.get("family") else {}}
+    given = proper(letters_only(_clean(spec.get("given"), 80, "First name"), "First name"))
+    surname = proper(letters_only(_clean(spec.get("surname"), 80, "Family name"), "Family name"))
+    nickname = letters_only(_clean(spec.get("nickname"), 40, "Also called"), "Also called", digits=True)
+    if not given:
+        raise Refused("Give at least a first name.")
+    sex = str(spec.get("sex") or "U")
+    if sex not in GENDER:
+        raise Refused("Woman, man or not known.")
+    birth = _when(spec.get("birth"), "Born")
+    alive = spec.get("alive", True) is not False
+    death = None if alive else _when(spec.get("death"), "Died")
+    if birth and death and (death["year"], death["month"], death["day"]) < (birth["year"], birth["month"], birth["day"]):
+        raise Refused("Died: that is before they were born.")
+    links = spec.get("links") or []
+    if not isinstance(links, list) or len(links) > MOST_LINKS:
+        raise Refused(f"At most {MOST_LINKS} relations at once.")
+    links = [_link(link if isinstance(link, dict) else {}, i) for i, link in enumerate(links)]
+    if any(link["relation"] == "parent" for link in links) and sex == "U":
+        raise Refused("Say if they are a woman or a man: a parent goes in the mother's or the father's place.")
+    answers = {str(k): str(v) for k, v in (spec.get("answers") or {}).items()} if isinstance(spec.get("answers"), dict) else {}
+    return {"given": given, "surname": surname, "nickname": nickname, "sex": sex, "birth": birth,
+            "birth_place": proper(_clean(spec.get("birth_place"), 120, "Born in")), "alive": alive, "death": death,
+            "death_place": "" if alive else proper(_clean(spec.get("death_place"), 120, "Died in")),
+            "occupation": _clean(spec.get("occupation"), 80, "Work"), "note": str(spec.get("note") or "").strip()[:2000],
+            "links": links, "answers": answers}
 
 
 def _who(tree, handles):
@@ -372,165 +517,315 @@ def _family_label(tree, family, me):
     return label
 
 
+def _gap(tree, older, younger_year, words):
+    """A warning when a parent would have been under 12 at the birth, or born after."""
+    year = _year(older["birth"])
+    if not (year and younger_year):
+        return None
+    if younger_year <= year:
+        return f"{words} was born {younger_year}, not after {tree.name(older)} ({year}): check the years."
+    if younger_year - year < 12:
+        return f"{tree.name(older)} would have been {younger_year - year} at {words}'s birth: check the years."
+    return None
+
+
 def plan(tree, spec):
-    """What adding the person would do: {steps (plain words), question (a choice to make first, or None),
-    work (what add() sends)}. Nothing is sent from here."""
+    """What adding the person would do: {steps (plain words), warnings, question (a choice to make first, or
+    None: its link is question["link"]), work (what add() sends)}. Nothing is sent from here."""
     spec = check(spec)
     new = display(spec["given"], spec["surname"])
-    born = f", born {spec['birth']}" if spec["birth"] else ""
-    steps = [f"New person {new}{born}, {({'M': 'a man', 'F': 'a woman'}).get(spec['sex'], 'man or woman not known')}."]
-    work = {"spec": spec, "family": None, "slot": None, "new_family": None}
-    if spec["relation"] == "none":
-        steps.append("Not linked to anyone yet: add the relation in the family tree later, or here again.")
-        return {"steps": steps, "question": None, "work": work}
-    of = tree.get(spec["of"])
-    if not of:
-        raise Refused("That person is not in the family tree (any more): reload the page.")
-    x, me = tree.name(of), of["handle"]
+    sex_word = {"M": "a man", "F": "a woman"}.get(spec["sex"], "man or woman not known")
+    facts = [sex_word]
+    if spec["birth"]:
+        facts.append(f"born {say_date(spec['birth'])}" + (f" in {spec['birth_place']}" if spec["birth_place"] else ""))
+    elif spec["birth_place"]:
+        facts.append(f"born in {spec['birth_place']}")
+    if not spec["alive"]:
+        facts.append("died" + (f" {say_date(spec['death'])}" if spec["death"] else "")
+                     + (f" in {spec['death_place']}" if spec["death_place"] else ""))
+    if spec["nickname"]:
+        facts.append(f"also called {spec['nickname']}")
+    if spec["occupation"]:
+        facts.append(spec["occupation"])
+    steps = [f"New person {new}: {', '.join(facts)}."]
+    warnings = []
+    born = spec["birth"]["year"] if spec["birth"] else None
+    namesakes = [p for p in tree.people.values() if tree.name(p).lower() == new.lower()]
+    for p in namesakes:
+        warnings.append(f"{tree.name(p)} is in the tree already ({tree.hint(p) or p['gramps_id']}). If it is them, "
+                        "use “Already in the tree” instead of adding them twice.")
+    work = {"spec": spec, "new_families": [], "joins": []}
     word = {"M": ("son", "father", "husband", "brother"), "F": ("daughter", "mother", "wife", "sister")}.get(
         spec["sex"], ("child", "parent", "spouse", "brother or sister"))
+    # Where the new person ends up: (family handle or ("new", n)), as "child" or "parent"; partners met.
+    member, partners = set(), set()
+    if not spec["links"]:
+        steps.append("Not linked to anyone yet: add the relation here again, or in the family tree.")
 
-    def choose(families, question, extra=None):
-        """The family the page picked, or the one there is, or a question."""
+    def person(gid):
+        p = tree.get(gid)
+        if not p:
+            raise Refused(f"{gid} is not in the family tree (any more): reload the page.")
+        return p
+
+    def choose(link, families, question, extra=None, me=None):
         options = [{"value": f, "label": _family_label(tree, tree.families[f], me)} for f in families]
         if extra:
             options.append(extra)
-        values = [o["value"] for o in options]
-        if spec["family"] in values:
-            return spec["family"], None
+        answer = spec["answers"].get(str(link["i"]))
+        if answer in [o["value"] for o in options]:
+            return answer, None
         if len(options) == 1:
             return options[0]["value"], None
-        return None, {"text": question, "options": options}
+        return None, {"text": question, "options": options, "link": link["i"]}
 
-    if spec["relation"] == "child":
-        mine = [f for f in of["families"] if f in tree.families]
-        alone = [f for f in mine if not (tree.families[f]["father"] and tree.families[f]["mother"])]
-        extra = None if alone else {"value": "new", "label": "the other parent isn't in the tree"}
-        picked, question = choose(mine, f"Who is the other parent of {new}?", extra) if mine else ("new", None)
-        if question:
-            return {"steps": steps, "question": question, "work": work}
-        if picked == "new":
-            slot = "mother" if of["sex"] == "F" else "father"
-            work["new_family"] = {slot: me, "children": ["NEW"]}
-            steps.append(f"{new} is the {word[0]} of {x}. A new family is made for them, the other parent not known.")
+    def new_family(shape, kind="Birth", ftype=None):
+        work["new_families"].append({**shape, "kind": kind, "type": ftype})
+        return ("new", len(work["new_families"]) - 1)
+
+    def join(family, as_, slot=None, kind="Birth"):
+        work["joins"].append({"family": family, "as": as_, "slot": slot, "kind": kind})
+        member.add((family, as_))
+        f = tree.families[family]
+        partners.update(h for h in (f["father"], f["mother"]) if h and as_ == "parent")
+
+    order = {"child": 0, "parent": 1, "spouse": 2, "sibling": 3}
+    for link in sorted(spec["links"], key=lambda x: (order[x["relation"]], x["i"])):
+        kind_word = {"Adopted": "adopted ", "Stepchild": "step", "Foster": "foster "}.get(link.get("kind"), "")
+        if link["relation"] == "child":
+            ps = [person(g) for g in link["of"]]
+            for p in ps:
+                warnings.append(_gap(tree, p, born, new))
+            if len(ps) == 2:
+                a, b = ps
+                both = [f for f in a["families"] if f in tree.families
+                        and {tree.families[f]["father"], tree.families[f]["mother"]} == {a["handle"], b["handle"]}]
+                if both:
+                    family = tree.families[both[0]]
+                    join(both[0], "child", kind=link["kind"])
+                    steps.append(f"{new} is the {kind_word}{word[0]} of {tree.name(a)} and {tree.name(b)}, in their "
+                                 f"family {family['gramps_id']}.")
+                    if family["children"]:
+                        steps.append(f"So {new} is also the {word[3]} of {_who(tree, family['children'])}.")
+                    continue
+                father, mother = (b, a) if a["sex"] == "F" or b["sex"] == "M" else (a, b)
+                new_family({"father": father["handle"], "mother": mother["handle"], "children": ["NEW"]}, link["kind"])
+                steps.append(f"{tree.name(father)} and {tree.name(mother)} have no family together in the tree yet: "
+                             f"a new one is made, with {new} as their {kind_word}{word[0]}.")
+                continue
+            of, me = ps[0], ps[0]["handle"]
+            mine = [f for f in of["families"] if f in tree.families]
+            alone = [f for f in mine if not (tree.families[f]["father"] and tree.families[f]["mother"])]
+            extra = None if alone else {"value": "new", "label": "the other parent isn't in the tree"}
+            picked, question = choose(link, mine, f"Who is the other parent of {new}?", extra, me) if mine else ("new", None)
+            if question:
+                return {"steps": steps, "warnings": [w for w in warnings if w], "question": question, "work": work}
+            if picked == "new":
+                slot = "mother" if of["sex"] == "F" else "father"
+                new_family({slot: me, "children": ["NEW"]}, link["kind"])
+                steps.append(f"{new} is the {kind_word}{word[0]} of {tree.name(of)}. A new family is made for them, "
+                             "the other parent not known.")
+            else:
+                family = tree.families[picked]
+                join(picked, "child", kind=link["kind"])
+                steps.append(f"{new} is the {kind_word}{word[0]} of "
+                             f"{_who(tree, [h for h in (family['father'], family['mother']) if h])}, in their family "
+                             f"{family['gramps_id']}.")
+                if family["children"]:
+                    steps.append(f"So {new} is also the {word[3]} of {_who(tree, family['children'])}.")
+        elif link["relation"] == "parent":
+            of = person(link["of"])
+            year = _year(of["birth"])
+            if year and born:
+                if year <= born:
+                    warnings.append(f"{tree.name(of)} was born {year}, not after {new} ({born}): check the years.")
+                elif year - born < 12:
+                    warnings.append(f"{new} would have been {year - born} at {tree.name(of)}'s birth: check the years.")
+            slot = "father" if spec["sex"] == "M" else "mother"
+            theirs = [f for f in of["parent_families"] if f in tree.families]
+            picked, question = choose(link, theirs, f"Which parents' family of {tree.name(of)}?") if theirs else ("new", None)
+            if question:
+                return {"steps": steps, "warnings": [w for w in warnings if w], "question": question, "work": work}
+            if picked == "new":
+                new_family({slot: "NEW", "children": [of["handle"]]})
+                steps.append(f"{new} is the {word[1]} of {tree.name(of)}. A new family is made for them.")
+            elif (picked, "parent") in member:
+                steps.append(f"{new} is the {word[1]} of {tree.name(of)} too, in the same family.")
+            else:
+                family = tree.families[picked]
+                if family[slot]:
+                    raise Refused(f"{tree.name(of)} already has a {slot} in the tree: "
+                                  f"{tree.name(tree.people[family[slot]])}. If that is wrong, change it in the family tree.")
+                join(picked, "parent", slot)
+                other = "mother" if slot == "father" else "father"
+                steps.append(f"{new} becomes the {slot} in family {family['gramps_id']}"
+                             + (f", with {tree.name(tree.people[family[other]])}." if family[other] else "."))
+                if len(family["children"]) > 1:
+                    steps.append(f"So {new} is the {slot} of all its children: {_who(tree, family['children'])}.")
+        elif link["relation"] == "spouse":
+            of, me = person(link["of"]), person(link["of"])["handle"]
+            if me in partners:
+                steps.append(f"{new} is already the {word[2]} of {tree.name(of)}, through the family above.")
+                continue
+            single = [f for f in of["families"] if f in tree.families
+                      and not (tree.families[f]["father"] and tree.families[f]["mother"])]
+            options = [f for f in single if tree.families[f]["children"]]
+            extra = {"value": "new", "label": "a new couple: no children in the tree yet"}
+            picked, question = choose(link, options, f"Is {new} also the other parent of {tree.name(of)}'s children?",
+                                      extra, me) if options else ("new", None)
+            if question:
+                for option in question["options"]:
+                    if option["value"] != "new":
+                        option["label"] = f"yes, of {_who(tree, tree.families[option['value']]['children'])}"
+                return {"steps": steps, "warnings": [w for w in warnings if w], "question": question, "work": work}
+            type_word = {"Married": "married", "Unmarried": "not married", "Civil Union": "a civil union",
+                         "Unknown": "married or not, not known"}[link["type"]]
+            if picked == "new":
+                mine = "mother" if of["sex"] == "F" or (of["sex"] == "U" and spec["sex"] == "M") else "father"
+                new_family({mine: me, ("father" if mine == "mother" else "mother"): "NEW", "children": []}, ftype=link["type"])
+                partners.add(me)
+                steps.append(f"{new} is the {word[2]} of {tree.name(of)} ({type_word}): a new family for the two of them.")
+            else:
+                family = tree.families[picked]
+                join(picked, "parent", "mother" if family["father"] else "father")
+                steps.append(f"{new} is the {word[2]} of {tree.name(of)}, and the {word[1]} of "
+                             f"{_who(tree, family['children'])}.")
+        else:  # sibling
+            of = person(link["of"])
+            theirs = [f for f in of["parent_families"] if f in tree.families]
+            picked, question = choose(link, theirs, f"Which parents' family of {tree.name(of)}?") if theirs else ("new", None)
+            if question:
+                return {"steps": steps, "warnings": [w for w in warnings if w], "question": question, "work": work}
+            if picked != "new" and (picked, "child") in member:
+                steps.append(f"So {new} is the {word[3]} of {tree.name(of)} already.")
+                continue
+            if picked == "new":
+                new_family({"children": [of["handle"], "NEW"]})
+                steps.append(f"{new} is the {word[3]} of {tree.name(of)}. Their parents aren't in the tree: a family "
+                             "without parents holds the two of them, to fill in later.")
+            else:
+                family = tree.families[picked]
+                parents = [h for h in (family["father"], family["mother"]) if h]
+                join(picked, "child")
+                steps.append(f"{new} is the {word[3]} of {_who(tree, family['children'])}"
+                             + (f", child of {_who(tree, parents)}." if parents else "."))
+    # A husband or wife who, by the other links, is also their parent, child, or brother or sister.
+    kin = {}
+    for j in work["joins"]:
+        f = tree.families[j["family"]]
+        if j["as"] == "child":
+            kin.update({h: word[0] for h in (f["father"], f["mother"]) if h})
+            kin.update({h: word[3] for h in f["children"]})
         else:
-            family = tree.families[picked]
-            parents = [h for h in (family["father"], family["mother"]) if h]
-            work["family"] = picked
-            steps.append(f"{new} is the {word[0]} of {_who(tree, parents)}, in their family {family['gramps_id']}.")
-            if family["children"]:
-                steps.append(f"So {new} is also the {word[3]} of {_who(tree, family['children'])}.")
-    elif spec["relation"] == "parent":
-        if spec["sex"] == "U":
-            raise Refused("Say if they are a man or a woman: a parent goes in the father's or the mother's place.")
-        slot = "father" if spec["sex"] == "M" else "mother"
-        theirs = [f for f in of["parent_families"] if f in tree.families]
-        picked, question = choose(theirs, f"Which parents' family of {x}?") if theirs else ("new", None)
-        if question:
-            return {"steps": steps, "question": question, "work": work}
-        if picked == "new":
-            work["new_family"] = {slot: "NEW", "children": [me]}
-            steps.append(f"{new} is the {word[1]} of {x}. A new family is made for them.")
-        else:
-            family = tree.families[picked]
-            if family[slot]:
-                raise Refused(f"{x} already has a {slot} in the tree: {tree.name(tree.people[family[slot]])}. "
-                              "If that is wrong, change it in the family tree.")
-            work["family"], work["slot"] = picked, slot
-            other = "mother" if slot == "father" else "father"
-            steps.append(f"{new} becomes the {slot} in family {family['gramps_id']}"
-                         + (f", with {tree.name(tree.people[family[other]])}." if family[other] else "."))
-            if len(family["children"]) > 1:
-                steps.append(f"So {new} is the {slot} of all its children: {_who(tree, family['children'])}.")
-    elif spec["relation"] == "spouse":
-        single = [f for f in of["families"] if f in tree.families
-                  and not (tree.families[f]["father"] and tree.families[f]["mother"])]
-        options = [f for f in single if tree.families[f]["children"]]
-        extra = {"value": "new", "label": "a new couple: no children in the tree yet"}
-        picked, question = choose(options, f"Is {new} also the other parent of {x}'s children?", extra) \
-            if options else ("new", None)
-        if question:
-            for option in question["options"]:
-                if option["value"] != "new":
-                    kids = tree.families[option["value"]]["children"]
-                    option["label"] = f"yes, of {_who(tree, kids)}"
-            return {"steps": steps, "question": question, "work": work}
-        if picked == "new":
-            mine = "mother" if of["sex"] == "F" or (of["sex"] == "U" and spec["sex"] == "M") else "father"
-            work["new_family"] = {mine: me, ("father" if mine == "mother" else "mother"): "NEW", "children": []}
-            steps.append(f"{new} is the {word[2]} of {x}: a new family for the two of them.")
-        else:
-            family = tree.families[picked]
-            work["family"], work["slot"] = picked, "mother" if family["father"] else "father"
-            steps.append(f"{new} is the {word[2]} of {x}, and the {word[1]} of {_who(tree, family['children'])}.")
-    else:  # sibling
-        theirs = [f for f in of["parent_families"] if f in tree.families]
-        picked, question = choose(theirs, f"Which parents' family of {x}?") if theirs else ("new", None)
-        if question:
-            return {"steps": steps, "question": question, "work": work}
-        if picked == "new":
-            work["new_family"] = {"children": [me, "NEW"]}
-            steps.append(f"{new} is the {word[3]} of {x}. Their parents aren't in the tree: a family without "
-                         "parents holds the two of them, to fill in later.")
-        else:
-            family = tree.families[picked]
-            parents = [h for h in (family["father"], family["mother"]) if h]
-            work["family"] = picked
-            steps.append(f"{new} is the {word[3]} of {_who(tree, family['children'])}"
-                         + (f", child of {_who(tree, parents)}." if parents else "."))
-    return {"steps": steps, "question": None, "work": work}
+            kin.update({h: word[1] for h in f["children"]})
+    for shape in work["new_families"]:
+        if "NEW" in shape["children"]:
+            kin.update({shape[k]: word[0] for k in ("father", "mother") if shape.get(k) and shape[k] != "NEW"})
+            kin.update({h: word[3] for h in shape["children"] if h != "NEW"})
+    for link in spec["links"]:
+        p = tree.get(link["of"]) if link["relation"] == "spouse" else None
+        if p and p["handle"] in kin:
+            warnings.append(f"{new} would be the {word[2]} of {tree.name(p)} and also their {kin[p['handle']]}: "
+                            "check the relations.")
+    joined = [j["family"] for j in work["joins"]]
+    if len(joined) != len(set(joined)):
+        raise Refused("Two of these relations put them in the same family twice: leave one out.")
+    return {"steps": steps, "warnings": list(dict.fromkeys(w for w in warnings if w)), "question": None, "work": work}
 
 
 def _handle():
     return f"{int(time.time() * 1e6):x}{secrets.token_hex(6)}"
 
 
-def _date(text):
-    found = DATE.match(text)
-    year, month, day = int(found.group(1)), int(found.group(2) or 0), int(found.group(3) or 0)
-    return {"_class": "Date", "dateval": [day, month, year, False], "modifier": 0, "quality": 0, "calendar": 0,
-            "newyear": 0, "text": "", "sortval": 0}
+def _date(when):
+    return {"_class": "Date", "dateval": [when["day"], when["month"], when["year"], False],
+            "modifier": MODIFIERS[when["mod"]], "quality": 0, "calendar": 0, "newyear": 0, "text": "", "sortval": 0}
 
 
-def add(client, tree, spec):
-    """Adds the person as plan() says, and returns their new Gramps id. The person (with their birth) and a
-    new family go in one change; joining a family already there is a second change to that family."""
+def _child_ref(handle, kind="Birth"):
+    rel = {"_class": "ChildRefType", "string": kind}
+    return {"_class": "ChildRef", "ref": handle, "frel": rel, "mrel": dict(rel)}
+
+
+def add(client, tree, spec, known_places=None):
+    """Adds the person as plan() says, and returns their new Gramps id. The person, their events, place,
+    note and new families go in one change; joining a family already there changes that family, with
+    If-Match: changed meanwhile in Gramps, it is read again and checked again (once)."""
     planned = plan(tree, spec)
     if planned["question"]:
         raise Refused(planned["question"]["text"])
     work, spec = planned["work"], planned["work"]["spec"]
-    person = {"_class": "Person", "handle": _handle(), "gender": GENDER[spec["sex"]],
-              "primary_name": {"_class": "Name", "first_name": spec["given"],
-                               "surname_list": [{"_class": "Surname", "surname": spec["surname"], "primary": True}]}}
-    objects = []
-    if spec["birth"]:
-        event = {"_class": "Event", "handle": _handle(), "type": {"_class": "EventType", "string": "Birth"},
-                 "date": _date(spec["birth"])}
-        objects.append(event)
-        person["event_ref_list"] = [{"_class": "EventRef", "ref": event["handle"],
-                                     "role": {"_class": "EventRoleType", "string": "Primary"}}]
-        person["birth_ref_index"] = 0
-    objects.append(person)
-    if work["new_family"]:
-        shape = work["new_family"]
+    known_places = known_places or {}
+    objects, events = [], []
 
-        def who(h):
-            return person["handle"] if h == "NEW" else h
-        objects.append({"_class": "Family", "handle": _handle(), "father_handle": who(shape.get("father", "")),
-                        "mother_handle": who(shape.get("mother", "")),
-                        "child_ref_list": [{"_class": "ChildRef", "ref": who(h)} for h in shape["children"]]})
+    def place(name):
+        if not name:
+            return None
+        if name.lower() in known_places:
+            return known_places[name.lower()][0]
+        handle = _handle()
+        objects.append({"_class": "Place", "handle": handle, "name": {"_class": "PlaceName", "value": name},
+                        "place_type": {"_class": "PlaceType", "string": "Unknown"}})
+        known_places[name.lower()] = (handle, name)
+        return handle
+
+    def event(kind, when=None, where="", description=""):
+        e = {"_class": "Event", "handle": _handle(), "type": {"_class": "EventType", "string": kind},
+             "description": description}
+        if when:
+            e["date"] = _date(when)
+        if where:
+            e["place"] = place(where)
+        objects.append(e)
+        events.append(e["handle"])
+        return len(events) - 1
+
+    person = {"_class": "Person", "handle": _handle(), "gender": GENDER[spec["sex"]],
+              "primary_name": {"_class": "Name", "first_name": spec["given"], "nick": spec["nickname"],
+                               "surname_list": [{"_class": "Surname", "surname": spec["surname"], "primary": True}]}}
+    if spec["birth"] or spec["birth_place"]:
+        person["birth_ref_index"] = event("Birth", spec["birth"], spec["birth_place"])
+    if not spec["alive"]:
+        person["death_ref_index"] = event("Death", spec["death"], spec["death_place"])
+    if spec["occupation"]:
+        event("Occupation", description=spec["occupation"])
+    if events:
+        person["event_ref_list"] = [{"_class": "EventRef", "ref": h, "role": {"_class": "EventRoleType", "string": "Primary"}}
+                                    for h in events]
+    if spec["note"]:
+        note = {"_class": "Note", "handle": _handle(), "text": {"_class": "StyledText", "string": spec["note"]},
+                "type": {"_class": "NoteType", "string": "Person Note"}}
+        objects.append(note)
+        person["note_list"] = [note["handle"]]
+    objects.append(person)
+
+    def who(h):
+        return person["handle"] if h == "NEW" else h
+    for shape in work["new_families"]:
+        family = {"_class": "Family", "handle": _handle(), "father_handle": who(shape.get("father", "")),
+                  "mother_handle": who(shape.get("mother", "")),
+                  "child_ref_list": [_child_ref(who(h), shape["kind"] if h == "NEW" else "Birth") for h in shape["children"]]}
+        if shape.get("type"):
+            family["type"] = {"_class": "FamilyRelType", "string": shape["type"]}
+        objects.append(family)
     answer = client.call("POST", "/api/objects/", objects)
     made = next((o["new"] for o in answer or [] if o.get("_class") == "Person"), None)
-    if work["family"]:
-        family = client.call("GET", f"/api/families/{work['family']}")
-        if work["slot"]:
-            if family.get(f"{work['slot']}_handle"):
-                raise Refused(f"Someone was put in that family meanwhile: {made and made['gramps_id']} was added "
-                              "but not linked. Link them in the family tree.")
-            family[f"{work['slot']}_handle"] = person["handle"]
-        else:
-            family.setdefault("child_ref_list", []).append({"_class": "ChildRef", "ref": person["handle"]})
-        client.call("PUT", f"/api/families/{work['family']}", family)
-    if not made:
-        made = client.call("GET", f"/api/people/{person['handle']}")
-    return made["gramps_id"]
+    gramps_id = (made or client.call("GET", f"/api/people/{person['handle']}"))["gramps_id"]
+    for j in work["joins"]:
+        for attempt in (1, 2):
+            family, etag = client.call("GET", f"/api/families/{j['family']}", etag=True)
+            if j["slot"]:
+                if family.get(f"{j['slot']}_handle"):
+                    raise Refused(f"Someone was put in that family meanwhile: {gramps_id} was added but not linked "
+                                  "there. Link them in the family tree.")
+                family[f"{j['slot']}_handle"] = person["handle"]
+            elif not any(c.get("ref") == person["handle"] for c in family.get("child_ref_list", [])):
+                family.setdefault("child_ref_list", []).append(_child_ref(person["handle"], j["kind"]))
+            try:
+                client.call("PUT", f"/api/families/{j['family']}", family, if_match=etag)
+                break
+            except Changed:
+                if attempt == 2:
+                    raise Refused(f"That family keeps changing in Gramps right now: {gramps_id} was added but not "
+                                  "linked there. Try again in a minute, or link them in the family tree.") from None
+    return gramps_id

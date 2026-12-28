@@ -239,3 +239,26 @@ class HistoryTest(PeopleTest):
         n = len(people.history(self.c))
         people.name(self.c, a, "Anna Test", "", "me")
         self.assertEqual(len(people.history(self.c)), n)
+
+
+class NameRulesTest(PeopleTest):
+    def test_a_name_is_written_the_usual_way_and_old_ones_are_tidied_in_one_undo(self):
+        a = people.name(self.c, f"g{self.group_of(self.faces['A'][0])}", "anna  TEST", "", "me")
+        self.assertEqual(people.faces_of(self.c, a)["name"], "Anna Test")
+        self.c.execute("INSERT INTO people (name, created, changed) VALUES ('bea test*', '', ''), ('3amti zed', '', '')")
+        self.assertEqual([(r["name"], r["proper"]) for r in people.tidy_names(self.c)],
+                         [("3amti zed", "3amti Zed"), ("bea test*", "Bea Test*")])
+        done = people.tidy(self.c, "me")
+        self.assertEqual((done["changed"], people.tidy_names(self.c)), (2, []))
+        people.undo(self.c, done["change"], "me")
+        self.assertEqual(len(people.tidy_names(self.c)), 2)
+
+    def test_a_change_made_meanwhile_is_not_written_over(self):
+        a = people.name(self.c, f"g{self.group_of(self.faces['A'][0])}", "Anna Test", "", "me")
+        seen = people.faces_of(self.c, a)["changed"]
+        self.c.execute("UPDATE people SET changed = '2099-01-01T10:00:00+00:00', by_whom = 'other tab' WHERE id = ?",
+                       (int(a[1:]),))
+        with self.assertRaises(people.Refused) as refused:
+            people.name(self.c, a, "Anna Tester", "", "me", expect=seen)
+        self.assertIn("by other tab", str(refused.exception))
+        people.name(self.c, a, "Anna Tester", "", "me", expect="2099-01-01T10:00:00+00:00")

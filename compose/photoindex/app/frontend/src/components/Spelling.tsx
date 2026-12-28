@@ -77,7 +77,7 @@ export function SpellingCheck({ name, onUse, linkedTo, treeUrl, busy }: {
   if (!name.trim()) return null;
   return (
     <details className="spelling">
-      <summary><SpellCheck size={16} aria-hidden /> <b>Check the spelling on the web</b> <span className="sub">{name.includes("*") ? "the * says you aren't sure of it: " : ""}{list.length} ways to write it</span></summary>
+      <summary><SpellCheck size={16} aria-hidden /> <b>Check the spelling on the web</b> <span className="sub">{name.includes("*") ? "the * says you aren't sure of it: " : ""}{list.length === 1 ? "1 way" : `${list.length} ways`} to write it</span></summary>
       <p className="note">Each button opens the search in a new tab, for that spelling. The name goes to that site only when you click, from this browser.
         A cousin's own Facebook, Instagram or LinkedIn shows the spelling they use: a search engine also finds strangers of a like name.</p>
       <ul className="spelling-list">

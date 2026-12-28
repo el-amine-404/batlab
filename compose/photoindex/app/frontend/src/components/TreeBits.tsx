@@ -1,7 +1,6 @@
-import { Check, GitBranchPlus, Search, X } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { RefreshCw, Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { Problem } from "@/components/ui";
 import { ApiError, post } from "@/lib/api";
 import { useDismiss } from "@/lib/hooks";
 
@@ -16,7 +15,7 @@ export type TreePerson = {
   id: string; name: string; given: string; surname: string; sex: "M" | "F" | "U"; birth_year: number | null; death_year: number | null;
   state: NameState; hint: string; parents: string[]; spouses: string[]; children: string[]; key?: string; face?: number | null;
 };
-export type TreeData = { synced: number | null; problem: string; ready: boolean; url: string; people: TreePerson[] };
+export type TreeData = { synced: number | null; problem: string; ready: boolean; url: string; every?: number; places?: string[]; people: TreePerson[] };
 
 /** Face pictures: v=2 since turned faces are cut upright (the browser kept the old ones a day). */
 export const faceSrc = (id: number) => `/api/v1/faces/${id}.jpg?v=2`;
@@ -74,94 +73,6 @@ export function TreeSearch({ people, onPick, placeholder = "Search the family tr
   );
 }
 
-type Plan = { steps: string[]; question: { text: string; options: { value: string; label: string }[] } | null; done: boolean; gramps_id?: string; key?: string | null };
-const RELATIONS = [
-  ["child", "the child of"], ["parent", "the father or mother of"], ["spouse", "the husband or wife of"],
-  ["sibling", "the brother or sister of"], ["none", "not linked to anyone yet"],
-] as const;
-
-/** A person added to the family tree in one go: who they are and where they go, checked in plain words first. */
-export function AddToTree({ tree, link, name = "", onDone, onCancel }: {
-  tree: TreeData; link?: string; name?: string; onDone: (gramps_id: string, key: string | null) => void; onCancel: () => void;
-}) {
-  // The name as named here, * and digits kept: the tree shows them the same way (NameMark).
-  const parts = name.trim().split(/\s+/);
-  const [given, setGiven] = useState(name ? parts[0] : "");
-  const [surname, setSurname] = useState(name ? parts.slice(1).join(" ") : "");
-  const [sex, setSex] = useState<"M" | "F" | "U">("U");
-  const [birth, setBirth] = useState("");
-  const [relation, setRelation] = useState<(typeof RELATIONS)[number][0]>("child");
-  const [of, setOf] = useState<TreeCard | null>(null);
-  const [family, setFamily] = useState("");
-  const [plan, setPlan] = useState<Plan | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const body = { given, surname, sex, birth, relation, of: of?.id ?? "", family, link };
-  // Anything changed: the plan is checked again before adding.
-  const changed = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPlan(null); setFamily(""); setProblem(null); };
-  const ask = async (confirm: boolean, pickedFamily = family) => {
-    setBusy(true);
-    setProblem(null);
-    try {
-      const answer = await post<Plan>("/tree-add", { ...body, family: pickedFamily, confirm });
-      if (answer.done && answer.gramps_id) onDone(answer.gramps_id, answer.key ?? null);
-      else setPlan(answer);
-    } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
-  };
-  const ofSurname = (p: TreeCard) => tree.people.find((x) => x.id === p.id)?.surname ?? "";
-  return (
-    <form className="tree-add" onSubmit={(e) => { e.preventDefault(); ask(!!plan && !plan.question); }}>
-      <div className="tree-add-row">
-        <label>First name<input value={given} onChange={(e) => changed(setGiven)(e.target.value)} maxLength={80} required autoComplete="off" /></label>
-        <label>Family name<input value={surname} onChange={(e) => changed(setSurname)(e.target.value)} maxLength={80} autoComplete="off" /></label>
-        <label>Born<input value={birth} onChange={(e) => changed(setBirth)(e.target.value.trim())} maxLength={10} placeholder="1994 or 1994-06-21" autoComplete="off" /></label>
-      </div>
-      <fieldset className="tree-add-sex">
-        <legend>Man or woman</legend>
-        {(["M", "F", "U"] as const).map((s) => (
-          <label key={s}><input type="radio" name="sex" checked={sex === s} onChange={() => changed(setSex)(s)} />{s === "U" ? "Not known" : s === "M" ? "Man" : "Woman"}</label>
-        ))}
-      </fieldset>
-      <div className="tree-add-row">
-        <label>{given || "They"} {given ? "is" : "are"}<select value={relation} onChange={(e) => changed(setRelation)(e.target.value as typeof relation)}>
-          {RELATIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-        </select></label>
-        {relation !== "none" && (of ? (
-          <span className="tree-of"><b>{of.name}</b><span className="sub">{of.hint || of.id}</span>
-            <button type="button" className="icon-btn" aria-label="Pick someone else" onClick={() => changed(setOf)(null)}><X size={14} /></button></span>
-        ) : (
-          <TreeSearch people={tree.people} placeholder="Who? Search the family tree" onPick={(p) => {
-            changed(setOf)(p);
-            if (!surname && (relation === "child" || relation === "sibling")) setSurname(ofSurname(p));
-          }} />
-        ))}
-      </div>
-      {problem && <Problem text={problem} />}
-      {plan && (
-        <div className="tree-plan" role="status">
-          <b>{plan.question ? "One question first" : "This is what will be added"}</b>
-          <ul>{plan.steps.map((s) => <li key={s}>{s}</li>)}</ul>
-          {plan.question && (
-            <fieldset>
-              <legend>{plan.question.text}</legend>
-              {plan.question.options.map((o) => (
-                <label key={o.value}><input type="radio" name="family" checked={family === o.value} onChange={() => { setFamily(o.value); ask(false, o.value); }} />{o.label}</label>
-              ))}
-            </fieldset>
-          )}
-          {!plan.question && <p className="note">It is added in Gramps under the user photoindex: see it, or undo it, in the family tree's Revisions.</p>}
-        </div>
-      )}
-      <div className="tree-add-end">
-        {plan && !plan.question
-          ? <button className="btn primary" disabled={busy}><GitBranchPlus size={16} aria-hidden />Add to the family tree</button>
-          : <button className="btn primary" type="button" disabled={busy || !given.trim() || (relation !== "none" && !of)} onClick={() => ask(false)}><Check size={16} aria-hidden />Check</button>}
-        <button className="btn" type="button" onClick={onCancel}>Cancel</button>
-      </div>
-    </form>
-  );
-}
-
 function Who({ list, onPick, people }: { list: TreeCard[]; onPick: (id: string) => void; people: TreePerson[] }) {
   return (
     <span className="tree-who">
@@ -198,5 +109,33 @@ export function TreeProfile({ p, people, onPick, url }: { p: TreeDetail; people:
       </dl>
       {p.notes.length > 0 && <div className="tree-notes"><b>Notes</b>{p.notes.map((n) => <p key={n}>{n}</p>)}</div>}
     </div>
+  );
+}
+
+const ago = (seconds: number) => seconds < 60 ? "just now" : seconds < 3600 ? `${Math.floor(seconds / 60)} min ago`
+  : seconds < 86400 ? `${Math.floor(seconds / 3600)} h ago` : `${Math.floor(seconds / 86400)} days ago`;
+
+/** When the tree was last copied from Gramps Web, and a button to copy it now. */
+export function TreeFreshness({ tree, onSynced }: { tree: TreeData; onSynced: () => void }) {
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now() / 1000), 30_000); return () => clearInterval(t); }, []);
+  const copy = async () => {
+    setBusy(true);
+    setProblem(null);
+    try { await post("/tree-sync", {}); onSynced(); setNow(Date.now() / 1000); } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
+  };
+  if (!tree.ready) return null;
+  const at = tree.synced ? new Date(tree.synced * 1000) : null;
+  const stale = tree.synced ? now - tree.synced > 3 * (tree.every ?? 300) : true;
+  return (
+    <span className={`tree-fresh${stale || tree.problem ? " stale" : ""}`} title={at ? `Copied ${at.toLocaleString()}` : "Not copied yet"}>
+      {at ? <>Copied from Gramps Web {ago(Math.max(0, now - tree.synced!))}</> : "Not copied from Gramps Web yet"}
+      {` · every ${Math.round((tree.every ?? 300) / 60)} min`}
+      {tree.problem && <> · last try failed: {tree.problem}</>}
+      {problem && <> · {problem}</>}
+      <button type="button" className="btn small ghost" onClick={copy} disabled={busy}><RefreshCw size={13} aria-hidden />{busy ? "Copying…" : "Copy now"}</button>
+    </span>
   );
 }

@@ -396,8 +396,19 @@ def create_app(settings, schedule=True) -> FastAPI:
             if gramps_id and known.by_id and not person:
                 raise people.Refused(f"There is no {gramps_id} in the family tree.")
             return people.name(c, key, str(body.get("name") or ""), gramps_id, who.name,
-                               known.name(person) if person else None)
+                               known.name(person) if person else None,
+                               expect=str(body["expect"]) if body.get("expect") is not None else None)
         return done(people_call(work))
+
+    @api.get("/people-tidy", tags=["People"])
+    def people_tidy_preview():
+        """The names not written the usual way (lina el amrani), and how they would be (Lina El Amrani)."""
+        return {"names": people_call(people.tidy_names)}
+
+    @api.post("/people-tidy", tags=["People"])
+    def people_tidy(who=Depends(gate.principal)):
+        """Writes them all the usual way, in one change of the history."""
+        return people_call(lambda c: people.tidy(c, who.name))
 
     @api.post("/people/{key}/aside", tags=["People"])
     def person_aside(key: str, body: dict, who=Depends(gate.principal)):
@@ -421,10 +432,12 @@ def create_app(settings, schedule=True) -> FastAPI:
             return work(c)
         except (tree.Refused, people.Refused) as error:
             raise HTTPException(409, str(error)) from error
-        except tree.Unreachable as error:
+        except (tree.Unreachable, tree.Changed) as error:
             raise HTTPException(502, str(error)) from error
         finally:
             c.close()
+
+    adding = threading.Lock()  # one person added to the family tree at a time, from this app
 
     def faces_by_tree_id(c):
         """Gramps id: the linked person's key and clearest face."""
@@ -440,7 +453,8 @@ def create_app(settings, schedule=True) -> FastAPI:
         """The copy of the family tree: everyone with their relations, and who of them has photos here."""
         def work(c):
             linked = faces_by_tree_id(c)
-            return {**tree.status(c), "ready": family is not None, "url": tree_url,
+            return {**tree.status(c), "ready": family is not None, "url": tree_url, "every": tree.EVERY,
+                    "places": sorted({name for _, name in tree.places(c).values()}, key=str.lower),
                     "people": [{**p, **linked.get(p["id"], {})} for p in tree.Tree(c).chart()]}
         return tree_call(work)
 
@@ -468,28 +482,47 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @api.post("/tree-add", tags=["Family tree"])
     def family_tree_add(body: dict, who=Depends(gate.principal)):
-        """{given, surname, sex: M|F|U, birth: 1994 or 1994-06-21, relation: child|parent|spouse|sibling|none, of:
-        a Gramps id, family: the family picked when asked, confirm, link: a person or group key}. Without confirm,
-        only says what would be done (steps) or asks which family (question). With confirm, adds the person to
-        the family tree, copies the tree again, and links the group of faces (link) to them."""
+        """{given, surname, nickname, sex: M|F|U, birth: {year, month, day, mod: ''|about|before|after}, birth_place,
+        alive, death, death_place, occupation, note, links: [{relation: child, of: [one or two Gramps ids], kind},
+        {relation: parent|spouse|sibling, of, type (spouse)}], answers: {link: family picked when asked},
+        confirm, seen: the steps the page showed, link: a person or group key}.
+
+        Without confirm, says what would be done (steps, warnings) or asks which family (question). With
+        confirm, copies the tree again and plans again: a different plan (someone changed the tree meanwhile)
+        is shown again rather than added. Then adds the person, copies the tree, and links the faces (link)."""
         client = need_family()
         link = person_key(str(body["link"])) if body.get("link") else None
 
+        def answer(planned, **more):
+            return {"steps": planned["steps"], "warnings": planned["warnings"], "question": planned["question"],
+                    "done": False, **more}
+
         def work(c):
-            known = tree.Tree(c)
-            planned = tree.plan(known, body)
-            if not body.get("confirm") or planned["question"]:
-                return {"steps": planned["steps"], "question": planned["question"], "done": False}
-            gramps_id = tree.add(client, known, body)
-            log.info("family tree: %s added %s (%s of %s)", who.name, gramps_id, planned["work"]["spec"]["relation"],
-                     planned["work"]["spec"]["of"] or "nobody")
-            tree.sync(c, client, log)
+            if not body.get("confirm"):
+                planned = tree.plan(tree.Tree(c), body)
+                return answer(planned)
+            if not adding.acquire(timeout=30):
+                raise tree.Refused("Someone else is adding to the family tree right now: try again in a moment.")
+            try:
+                tree.sync(c, client, log)  # as it is now, not as it was when the page checked
+                known = tree.Tree(c)
+                planned = tree.plan(known, body)
+                if planned["question"] or planned["steps"] != body.get("seen"):
+                    return answer(planned, changed=not planned["question"])
+                gramps_id = tree.add(client, known, body, tree.places(c))
+                log.info("family tree: %s added %s (%s)", who.name, gramps_id,
+                         ", ".join(f"{x['relation']} of {x['of']}" for x in planned["work"]["spec"]["links"]) or "no link")
+                tree.sync(c, client, log)
+            finally:
+                adding.release()
             key = None
             if link:
-                fresh = tree.Tree(c)
-                key = people.name(c, link, "", gramps_id, who.name, fresh.name(fresh.get(gramps_id)))
-            return {"steps": planned["steps"], "question": None, "done": True, "gramps_id": gramps_id,
-                    "key": key and str(key), "change": getattr(key, "change", None)}
+                fresh, spec = tree.Tree(c), planned["work"]["spec"]
+                made = fresh.get(gramps_id)  # not in the copy yet: named from the form until the next one
+                key = people.name(c, link, "", gramps_id, who.name,
+                                  fresh.name(made) if made else tree.display(spec["given"], spec["surname"]))
+            return {**answer(planned), "done": True, "gramps_id": gramps_id, "key": key and str(key),
+                    "change": getattr(key, "change", None)}
         return tree_call(work)
 
     @api.post("/people/{key}/confirm", tags=["People"])

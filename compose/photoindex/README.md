@@ -99,6 +99,22 @@ pairs of different photos:
   into ONNX from Meta's TorchScript file, giving the same numbers (cosine 1.0);
   buffalo_l comes from Immich's copy on Hugging Face (`immich-app/buffalo_l`).
 
+### Adding someone to the tree
+
+The form (People → a person → Add to the tree) takes the names (letters only, written the usual way: each word
+with a capital), woman or man, born and died as day, month and year with exactly, about, before or after, the
+places (one the tree has, or a new one), what the family calls them (Gramps' nickname), work (an Occupation
+event), a note, and any number of relations: child of one or two parents (by birth, adopted, step, foster),
+father or mother of, husband or wife of (married, not married, civil union), brother or sister of. It is
+checked in plain words first, with warnings (born before a parent, someone of that name already there, a
+husband who would also be a brother), and added in one change, under the Gramps user photoindex.
+
+Two people at once: on Add the tree is copied again and planned again; a plan different from the one shown
+is shown again instead of added. A family already in Gramps is changed with If-Match (Gramps answers 412 when
+it changed meanwhile): read again and checked again once. Renaming a person here sends when the page read it
+(expect); changed since in another tab, it is refused. SQLite writes go one at a time (BEGIN IMMEDIATE, WAL:
+reading never waits).
+
 ### History and undo
 
 Every change to people (name, join, take faces out, not a face, put aside, link to the tree) is kept in

@@ -23,6 +23,7 @@ import zlib
 import numpy as np
 
 from . import db
+from .tree import proper
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS people (
@@ -45,6 +46,7 @@ CREATE TABLE IF NOT EXISTS face_marks (
     by_whom     TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (face_id, person_id)
 );
+CREATE INDEX IF NOT EXISTS face_marks_person ON face_marks(person_id);
 CREATE INDEX IF NOT EXISTS faces_person ON faces(person_id);
 CREATE TABLE IF NOT EXISTS people_changes (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -258,16 +260,18 @@ def faces_of(connection, key, offset=0, limit=96):
                  for f, p in members if p is None and f not in not_face and (f, pid) not in rejected]
         rows = [(f, True) for f in mine] + [(f, False) for f in extra]
         person = people.get(pid, {"name": "", "gramps_id": ""})
+        row = connection.execute("SELECT changed, by_whom FROM people WHERE id = ?", (pid,)).fetchone()
+        person = {**person, "changed": row["changed"] if row else "", "by": row["by_whom"] if row else ""}
         aside = False
     else:
         members = groups.get(int(key[1:]), [])
         rows = [(f, False) for f, p in members if p is None and f not in not_face]
-        person = {"name": "", "gramps_id": ""}
+        person = {"name": "", "gramps_id": "", "changed": "", "by": ""}
         aside = bool(rows) and all((f, UNSURE) in rejected for f, _ in rows)
     page = rows[offset:offset + limit]
     files = _paths(connection, [f for f, _ in page])
     return {"key": key, "name": person["name"], "gramps_id": person["gramps_id"], "total": len(rows), "offset": offset,
-            "aside": aside,
+            "aside": aside, "changed": person["changed"], "by": person["by"],
             "named": sum(1 for _, n in rows if n),
             "faces": [{"id": f, "file_id": files.get(f, (None, None))[0], "path": files.get(f, (None, None))[1], "named": n}
                       for f, n in page]}
@@ -465,17 +469,48 @@ def undo(connection, change_id, by):
     return {"undone": row["id"], "change": done.change if done is not None else None, "what": row["what"]}
 
 
+def tidy_names(connection):
+    """The names not written the usual way, and how they would be: [{key, name, proper}]. Linked people are
+    named by the family tree: left out."""
+    return [{"key": f"p{r['id']}", "name": r["name"], "proper": proper(r["name"])}
+            for r in connection.execute("SELECT id, name FROM people WHERE name != '' AND gramps_id = '' ORDER BY name")
+            if proper(r["name"]) != r["name"]]
+
+
+def tidy(connection, by):
+    """Writes every name the usual way, in one change (one Undo)."""
+    with db.transaction(connection):
+        rows = tidy_names(connection)
+        if not rows:
+            return {"changed": 0, "change": None}
+        people, faces = _scope(connection, [r["key"] for r in rows])
+        before = _snap(connection, people, faces)
+        now = db.now()
+        connection.executemany("UPDATE people SET name = ?, changed = ?, by_whom = ? WHERE id = ?",
+                               [(r["proper"], now, by, int(r["key"][1:])) for r in rows])
+        done = _record(connection, f"Wrote {len(rows)} name{'s' if len(rows) != 1 else ''} the usual way "
+                                   f"(e.g. {rows[0]['name']} → {rows[0]['proper']})", by, people, faces, before, key="")
+    return {"changed": len(rows), "change": done.change}
+
+
 class Sure(Refused):
     """Asks first: the page shows the question and sends sure=True."""
 
 
-def name(connection, key, new_name, gramps_id, by, tree_name=None):
+def name(connection, key, new_name, gramps_id, by, tree_name=None, expect=None):
     """Names a person or a group (which then becomes a person with all its faces), and links them to the
-    family tree by their Gramps id. A linked person is named as the tree names them (tree_name). Returns the
+    family tree by their Gramps id. A linked person is named as the tree names them (tree_name). A name is
+    written the usual way (tree.proper: Lina El Amrani). expect: the person's 'changed' as the page read
+    it; changed since (another tab, someone else), it is refused rather than written over. Returns the
     person's key."""
     gramps_id = _clean(gramps_id, 40)
-    new_name = _clean(tree_name if gramps_id and tree_name else new_name, 120)
+    new_name = _clean(tree_name if gramps_id and tree_name else proper(_clean(new_name, 120)), 120)
     with db.transaction(connection):
+        if expect is not None and key.startswith("p"):
+            row = connection.execute("SELECT changed, by_whom FROM people WHERE id = ?", (int(key[1:]),)).fetchone()
+            if row and row["changed"] != expect:
+                raise Refused(f"Changed meanwhile ({row['changed'][11:16]} UTC, by {row['by_whom'] or 'someone'}): "
+                              "reload the page to see it, then change it again if needed.")
         if gramps_id:
             linked = connection.execute("SELECT id, name FROM people WHERE gramps_id = ?", (gramps_id,)).fetchall()
             if any(f"p{r['id']}" != key for r in linked):

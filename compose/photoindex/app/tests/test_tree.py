@@ -27,8 +27,14 @@ class Fake:
     def __init__(self):
         self.sent = []
 
-    def call(self, method, path, body=None):
+    def call(self, method, path, body=None, if_match=None, etag=False):
         self.sent.append((method, path, body))
+        answer = self._answer(method, path, body)
+        return (answer, "etag1") if etag else answer
+
+    def _answer(self, method, path, body):
+        if path.startswith("/api/places/"):
+            return [{"handle": "pl1", "gramps_id": "P0001", "name": {"value": "Testville"}}]
         if path.startswith("/api/people/?"):
             return [{"handle": h, "gramps_id": i, "gender": g, "family_list": fams, "parent_family_list": parents,
                      "note_list": ["n1"] if h == "h4" else [],
@@ -98,62 +104,148 @@ class TreeTest(unittest.TestCase):
         tree.sync(self.c, self.fake)
         self.assertEqual(self.c.execute("SELECT name FROM people WHERE id = 1").fetchone()[0], "Youssef Testa")
 
+    def joins(self, planned):
+        return [(j["family"], j["as"], j["slot"]) for j in planned["work"]["joins"]]
+
+    def news(self, planned):
+        return [{k: v for k, v in f.items() if k not in ("kind", "type")} for f in planned["work"]["new_families"]]
+
     def test_a_child_of_a_couple_asks_the_other_parent_then_says_what_follows(self):
         asked = self.plan(relation="child", of="I0001", birth="1985")
         self.assertEqual([o["value"] for o in asked["question"]["options"]], ["f1", "new"])
         planned = self.plan(relation="child", of="I0001", birth="1985", family="f1")
         self.assertIsNone(planned["question"])
-        self.assertEqual(planned["work"]["family"], "f1")
+        self.assertEqual(self.joins(planned), [("f1", "child", None)])
         self.assertIn("Lina Testa is the daughter of Ahmed and Fatima", " ".join(planned["steps"]))
         self.assertIn("sister of Karim and Salma*", " ".join(planned["steps"]))
 
+    def test_a_child_of_both_parents_asks_nothing(self):
+        planned = self.plan(links=[{"relation": "child", "of": ["I0002", "I0001"], "kind": "Adopted"}])
+        self.assertIsNone(planned["question"])
+        self.assertEqual(planned["work"]["joins"][0]["kind"], "Adopted")
+        self.assertEqual(self.joins(planned), [("f1", "child", None)])
+        apart = self.plan(links=[{"relation": "child", "of": ["I0003", "I0007"]}])  # no family together yet
+        self.assertEqual(self.news(apart), [{"father": "h3", "mother": "h7", "children": ["NEW"]}])
+        self.assertIn("a new one is made", " ".join(apart["steps"]))
+
     def test_a_child_of_a_single_parent_asks_nothing_and_joins_their_family(self):
-        planned = self.plan(relation="child", of="I0003")
-        self.assertEqual(planned["work"]["family"], "f2")
+        self.assertEqual(self.joins(self.plan(relation="child", of="I0003")), [("f2", "child", None)])
 
     def test_a_child_of_someone_without_family_gets_one(self):
-        planned = self.plan(relation="child", of="I0006")
-        self.assertEqual(planned["work"]["new_family"], {"father": "h6", "children": ["NEW"]})
+        self.assertEqual(self.news(self.plan(relation="child", of="I0006")), [{"father": "h6", "children": ["NEW"]}])
 
     def test_a_parent_fills_the_empty_place_or_is_refused(self):
-        planned = self.plan(relation="parent", of="I0005")
-        self.assertEqual((planned["work"]["family"], planned["work"]["slot"]), ("f2", "mother"))
+        self.assertEqual(self.joins(self.plan(relation="parent", of="I0005")), [("f2", "parent", "mother")])
         with self.assertRaises(tree.Refused):
             self.plan(relation="parent", of="I0003")  # Karim has a mother already
         with self.assertRaises(tree.Refused):
             self.plan(relation="parent", of="I0005", sex="U")  # father or mother?
-        self.assertEqual(self.plan(relation="parent", of="I0006")["work"]["new_family"], {"mother": "NEW", "children": ["h6"]})
+        self.assertEqual(self.news(self.plan(relation="parent", of="I0006")), [{"mother": "NEW", "children": ["h6"]}])
 
     def test_a_spouse_of_a_single_parent_is_asked_about_the_children(self):
         planned = tree.plan(self.tree, {"given": "Omar", "sex": "M", "relation": "spouse", "of": "I0007"})
         self.assertEqual([o["value"] for o in planned["question"]["options"]], ["f3", "new"])
         self.assertIn("Rami", planned["question"]["options"][0]["label"])
         yes = tree.plan(self.tree, {"given": "Omar", "sex": "M", "relation": "spouse", "of": "I0007", "family": "f3"})
-        self.assertEqual((yes["work"]["family"], yes["work"]["slot"]), ("f3", "father"))
+        self.assertEqual(self.joins(yes), [("f3", "parent", "father")])
         no = tree.plan(self.tree, {"given": "Omar", "sex": "M", "relation": "spouse", "of": "I0007", "family": "new"})
-        self.assertEqual(no["work"]["new_family"], {"mother": "h7", "father": "NEW", "children": []})
+        self.assertEqual(self.news(no), [{"mother": "h7", "father": "NEW", "children": []}])
+        self.assertEqual(no["work"]["new_families"][0]["type"], "Married")
 
     def test_a_sibling_joins_the_parents_family(self):
-        planned = self.plan(relation="sibling", of="I0004")
-        self.assertEqual(planned["work"]["family"], "f1")
-        self.assertEqual(self.plan(relation="sibling", of="I0006")["work"]["new_family"], {"children": ["h6", "NEW"]})
+        self.assertEqual(self.joins(self.plan(relation="sibling", of="I0004")), [("f1", "child", None)])
+        self.assertEqual(self.news(self.plan(relation="sibling", of="I0006")), [{"children": ["h6", "NEW"]}])
+
+    def test_several_links_at_once_and_what_they_already_say(self):
+        # Mother of Youssef (fills Karim's family) and wife of Karim: the same family, said once.
+        planned = self.plan(links=[{"relation": "spouse", "of": "I0003"}, {"relation": "parent", "of": "I0005"}])
+        self.assertEqual(self.joins(planned), [("f2", "parent", "mother")])
+        self.assertIn("already the wife of Karim Testa", " ".join(planned["steps"]))
+        # Daughter of Ahmed and Fatima, and sister of Karim: the same family too.
+        planned = self.plan(links=[{"relation": "sibling", "of": "I0003"}, {"relation": "child", "of": ["I0001", "I0002"]}])
+        self.assertEqual(self.joins(planned), [("f1", "child", None)])
+        # Daughter of Karim and sister of Youssef (2001, in no family): two places.
+        planned = self.plan(links=[{"relation": "child", "of": ["I0003"]}, {"relation": "sibling", "of": "I0006"}])
+        self.assertEqual(len(planned["work"]["joins"]) + len(planned["work"]["new_families"]), 2)
+
+    def test_warnings_say_what_looks_wrong_but_do_not_stop(self):
+        young = self.plan(relation="child", of="I0003", birth="1987")  # Karim was born 1980
+        self.assertIn("Karim Testa would have been 7", " ".join(young["warnings"]))
+        odd = self.plan(links=[{"relation": "child", "of": ["I0003"]}, {"relation": "spouse", "of": "I0005"}])
+        self.assertIn("Lina Testa would be the wife of Youssef Testa and also their sister", " ".join(odd["warnings"]))
+        twice = tree.plan(self.tree, {"given": "youssef", "surname": "testa", "sex": "M"})
+        self.assertEqual(len(twice["warnings"]), 2)  # two Youssef Testa already
+
+    def test_names_are_letters_written_the_usual_way(self):
+        spec = tree.check({"given": "lina", "surname": "EL AMRANI-test", "nickname": "3amti", "sex": "F"})
+        self.assertEqual((spec["given"], spec["surname"], spec["nickname"]), ("Lina", "El Amrani-Test", "3amti"))
+        self.assertEqual(tree.proper("mcDonald salma* 3amti fatima-zahra"), "mcDonald Salma* 3amti Fatima-Zahra")
+        self.assertEqual(tree.check({"given": "Aïcha", "surname": "عائشة"})["surname"], "عائشة")
+        for given in ("Lina2", "Lina!", "-Lina", "Li--na"):
+            with self.assertRaises(tree.Refused, msg=given):
+                tree.check({"given": given})
+
+    def test_dates_with_about_before_after_and_real_days(self):
+        spec = tree.check({"given": "Lina", "birth": {"year": "1950", "mod": "about"}, "alive": False,
+                           "death": {"year": 2020, "month": 2, "day": 29}})
+        self.assertEqual(tree.say_date(spec["birth"]), "about 1950")
+        self.assertEqual(tree.say_date(spec["death"]), "29 February 2020")
+        for birth in ({"year": 2021, "month": 2, "day": 29}, {"year": 1990, "day": 3}, {"month": 3}, {"year": 1990, "mod": "soon"}):
+            with self.assertRaises(tree.Refused, msg=birth):
+                tree.check({"given": "Lina", "birth": birth})
+        with self.assertRaises(tree.Refused):
+            tree.check({"given": "Lina", "birth": "1990", "alive": False, "death": "1980"})
 
     def test_bad_forms_are_refused(self):
         for spec in ({"given": ""}, {"birth": "94"}, {"birth": "2999"}, {"birth": "1994-13"}, {"relation": "uncle", "of": "I0001"},
-                     {"relation": "child"}, {"relation": "child", "of": "I0404"}, {"sex": "X"}):
+                     {"relation": "child"}, {"relation": "child", "of": "I0404"}, {"sex": "X"},
+                     {"links": [{"relation": "child", "of": ["I0001", "I0001"]}]},
+                     {"links": [{"relation": "spouse", "of": "I0001", "type": "Engaged"}]}):
             with self.assertRaises(tree.Refused, msg=spec):
                 self.plan(**spec)
 
     def test_adding_sends_the_person_their_birth_and_the_family_change(self):
         gramps_id = tree.add(self.fake, self.tree, {"given": "Lina", "surname": "TESTA", "sex": "F", "birth": "2016-06",
-                                                    "relation": "child", "of": "I0003"})
+                                                    "birth_place": "testville", "relation": "child", "of": "I0003"},
+                             tree.places(self.c))
         self.assertEqual(gramps_id, "I0099")
         objects = next(b for m, p, b in self.fake.sent if p == "/api/objects/")
         event, person = objects
         self.assertEqual(event["date"]["dateval"], [0, 6, 2016, False])
+        self.assertEqual(event["place"], "pl1")  # Testville, already in the tree
         self.assertEqual(person["event_ref_list"][0]["ref"], event["handle"])
+        self.assertEqual(person["primary_name"]["surname_list"][0]["surname"], "Testa")
         put = next(b for m, p, b in self.fake.sent if m == "PUT")
         self.assertEqual([c["ref"] for c in put["child_ref_list"]], ["h5", person["handle"]])
+
+    def test_everything_else_goes_in_the_same_change(self):
+        tree.add(self.fake, self.tree, {"given": "Lina", "sex": "F", "nickname": "Lili", "alive": False,
+                                        "death": {"year": 2020, "mod": "before"}, "death_place": "Elsewhere",
+                                        "occupation": "Teacher", "note": "Told by her cousin.",
+                                        "links": [{"relation": "spouse", "of": "I0006", "type": "Unmarried"}]})
+        objects = next(b for m, p, b in self.fake.sent if p == "/api/objects/")
+        self.assertEqual([o["_class"] for o in objects], ["Place", "Event", "Event", "Note", "Person", "Family"])
+        place, death, work, note, person, family = objects
+        self.assertEqual((death["date"]["modifier"], death["place"]), (1, place["handle"]))
+        self.assertEqual((work["type"]["string"], work["description"]), ("Occupation", "Teacher"))
+        self.assertEqual((person["primary_name"]["nick"], person["death_ref_index"], person["note_list"]), ("Lili", 0, [note["handle"]]))
+        self.assertEqual((family["type"]["string"], family["father_handle"], family["mother_handle"]), ("Unmarried", "h6", person["handle"]))
+
+    def test_a_family_changed_meanwhile_in_gramps_is_read_again(self):
+        fake = self.fake
+        first = {"n": 0}
+        original = fake.call
+
+        def call(method, path, body=None, if_match=None, etag=False):
+            if method == "PUT" and first["n"] == 0:
+                first["n"] += 1
+                fake.sent.append((method, path, body))
+                raise tree.Changed("412")
+            return original(method, path, body, if_match, etag)
+        fake.call = call
+        tree.add(fake, self.tree, {"given": "Lina", "sex": "F", "relation": "child", "of": "I0003"})
+        self.assertEqual(sum(1 for m, p, b in fake.sent if m == "PUT"), 2)
+        self.assertEqual(sum(1 for m, p, b in fake.sent if m == "GET" and p == "/api/families/f2"), 2)
 
     def test_a_new_family_goes_with_the_person_in_one_change(self):
         tree.add(self.fake, self.tree, {"given": "Lina", "sex": "F", "relation": "sibling", "of": "I0006"})

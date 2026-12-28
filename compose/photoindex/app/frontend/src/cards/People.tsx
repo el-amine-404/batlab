@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, CircleHelp, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, Undo2, Unlink, UserPlus, UserX, X } from "lucide-react";
+import { ArrowLeft, Check, CircleHelp, Info, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, Undo2, Unlink, UserPlus, UserX, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -8,13 +8,14 @@ import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 import { Pager } from "@/components/Pager";
 import { PhotoView } from "@/components/PhotoView";
-import { AddToTree, NameMark, TreeProfile, TreeSearch, faceSrc, type NameState, type TreeCard, type TreeData, type TreeDetail } from "@/components/TreeBits";
+import { AddToTree } from "@/components/TreeForm";
+import { NameMark, TreeFreshness, TreeProfile, TreeSearch, faceSrc, type NameState, type TreeCard, type TreeData, type TreeDetail } from "@/components/TreeBits";
 import { fmt, useData, useDismiss, usePersisted, useTabState } from "@/lib/hooks";
 
 type Card = { key: string; name: string; gramps_id: string; named: number; suggested: number; faces: number[]; paths: string[]; state?: NameState; tree?: TreeCard | null };
 type Overview = { people: Card[]; groups: Card[]; aside: Card[]; alone: number; faces: number; named: number; found: number; in_videos: number; too_small: number };
 type Face = { id: number; file_id: number; path: string | null; named: boolean };
-type Detail = { key: string; name: string; gramps_id: string; total: number; offset: number; named: number; faces: Face[]; aside: boolean; state?: NameState; tree: TreeDetail | null };
+type Detail = { key: string; name: string; gramps_id: string; changed: string; by: string; total: number; offset: number; named: number; faces: Face[]; aside: boolean; state?: NameState; tree: TreeDetail | null };
 
 /** What tells two people of one name apart: the family tree's born and parents, else the faces. */
 const told = (c: Card) => c.tree?.hint || (c.gramps_id ? c.gramps_id : "");
@@ -58,6 +59,19 @@ function Everyone() {
   const [last, setLast] = useTabState<Last | null>("people:last", null);
   const { ask, dialog } = useAsk();
   const [history, setHistory] = useState(false);
+  const tidy = useData<{ names: { key: string; name: string; proper: string }[] }>("/people-tidy", 300_000);
+  const [tidyOpen, setTidyOpen] = useState(false);
+  const tidyAll = async () => {
+    setBusy("Writing the names the usual way…");
+    setProblem(null);
+    try {
+      const out = await post<{ changed: number; change: number | null }>("/people-tidy", {});
+      setLast({ text: `Wrote ${out.changed} names the usual way.`, change: out.change });
+      setTidyOpen(false);
+      setHistoryRound((n) => n + 1);
+      await Promise.all([reload(), tidy.reload()]);
+    } catch (e) { setProblem(said(e)); } finally { setBusy(null); }
+  };
   const [historyRound, setHistoryRound] = useState(0);
   // Groups added to someone already named, from the list: stay where you are, and say what happened.
   const addTo = async (keys: string[], person: Card) => {
@@ -133,7 +147,21 @@ function Everyone() {
       {last && !busy && <LastNote last={last} onClose={() => setLast(null)}
         onUndone={(next) => { setLast(next); setHistoryRound((n) => n + 1); reload(); }} />}
       {problem && <Problem text={problem} />}
-      {history && <HistoryPanel key={historyRound} onUndone={() => { setLast(null); reload(); }} />}
+      {history && <HistoryPanel key={historyRound} onUndone={() => { setLast(null); reload(); tidy.reload(); }} />}
+      {!!tidy.data?.names.length && (
+        <div className="tidy">
+          <p className="note"><Info size={15} aria-hidden /><span>{tidy.data.names.length} {tidy.data.names.length === 1 ? "name isn't" : "names aren't"} written the usual way, each word with a capital
+            (like {tidy.data.names[0].name} → <b>{tidy.data.names[0].proper}</b>). New names are written so when saved.</span>
+            <button className="btn small" onClick={() => setTidyOpen(!tidyOpen)} aria-expanded={tidyOpen}>{tidyOpen ? "Hide" : "See them"}</button></p>
+          {tidyOpen && (
+            <>
+              <ul className="tidy-list">{tidy.data.names.map((n) => <li key={n.key}><span>{n.name}</span><span aria-hidden>→</span><b>{n.proper}</b></li>)}</ul>
+              <button className="btn primary small" onClick={tidyAll} disabled={!!busy}><Check size={15} aria-hidden />Write these {tidy.data.names.length} the usual way</button>
+              <span className="sub"> · one change in the history: one Undo puts them all back. People linked to the family tree are named there.</span>
+            </>
+          )}
+        </div>
+      )}
       {dialog}
       {picked.length > 0 ? <JoinPanel picked={picked.map((k) => all.find((x) => x.key === k)).filter((c): c is Card => !!c)}
         busy={!!busy} onJoin={merge} onClear={() => setPicked([])} onDrop={toggle} people={data?.people ?? []} onAdd={addTo} />
@@ -331,15 +359,15 @@ function Person({ id }: { id: string }) {
   const matches = others.filter((c) => !name.trim() || c.name.toLowerCase().includes(name.trim().toLowerCase())).slice(0, 12);
   const save = () => sameName
     ? act(() => joinPeople([id, sameName.key], sameName.key, ask))
-    : act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name, gramps_id: data?.gramps_id ?? "" }) }));
+    : act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name, gramps_id: data?.gramps_id ?? "", expect: data?.changed }) }));
   const link = (gramps_id: string, treeName: string) => {
     // Linked already to a group here: this group joins it, rather than one person twice.
     const holder = (everyone.data?.people ?? []).find((c) => c.key !== id && c.gramps_id === gramps_id);
     return holder
       ? act(() => joinPeople([id, holder.key], holder.key, ask))
-      : act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: treeName, gramps_id }) }));
+      : act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: treeName, gramps_id, expect: data?.changed }) }));
   };
-  const unlink = () => act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: data?.name ?? "", gramps_id: "" }) }));
+  const unlink = () => act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: data?.name ?? "", gramps_id: "", expect: data?.changed }) }));
   const out = (notAFace: boolean) => act(() => post<Done>(`/people/${id}/remove`, { faces: picked, not_a_face: notAFace }));
   const confirm = () => act(() => post<Done>(`/people/${id}/confirm`, {}));
   const aside = (back: boolean) => act(async () => { const done = await post<Done>(`/people/${id}/aside`, { back }); if (!back) go("#/people"); return done; });
@@ -381,6 +409,7 @@ function Person({ id }: { id: string }) {
                 <a className="btn" href={`#/tree/${data.gramps_id}`}><GitBranch size={16} aria-hidden />See in the family tree</a>
                 <button className="btn" onClick={unlink} disabled={busy}><Unlink size={16} aria-hidden />Unlink</button>
                 <p className="note">The name and the facts come from the family tree: change them there, and this page follows within 5 minutes.</p>
+                {tree && <TreeFreshness tree={tree} onSynced={() => { family.reload(); reload(); }} />}
               </div>
             </div>
           ) : (
@@ -416,6 +445,7 @@ function Person({ id }: { id: string }) {
               {linked && !data.tree && <Problem text={`${data.gramps_id} is linked, but the family tree doesn't have it any more (merged or deleted there). Link the right person below, or unlink.`} />}
               <div className="tree-offer">
                 <b>Family tree</b>
+                {tree && <TreeFreshness tree={tree} onSynced={() => family.reload()} />}
                 {!tree ? <span className="sub">{family.error ?? "Loading…"}</span> : !tree.ready ? <span className="sub">photoindex has no account in the family tree.</span> : (
                   <>
                     <span className="sub">Link {data.name || "this person"} to the family tree, so their birth, parents and family show here, and two people of one name stay apart.</span>
@@ -444,7 +474,7 @@ function Person({ id }: { id: string }) {
           )}
           {data.key.startsWith("p") && data.name && <SpellingCheck name={data.name} busy={busy}
             linkedTo={data.gramps_id || undefined} treeUrl={data.gramps_id && tree?.url ? `${tree.url}/person/${data.gramps_id}` : undefined}
-            onUse={(spelling) => act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: spelling, gramps_id: data.gramps_id }) }))} />}
+            onUse={(spelling) => act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: spelling, gramps_id: data.gramps_id, expect: data.changed }) }))} />}
           {last && !busy && (!last.key || last.key === id) && <LastNote last={last} onClose={() => setLast(null)} onUndone={(next) => { setLast(next); undone(); }} />}
           {problem && <Problem text={problem} />}
           {dialog}
