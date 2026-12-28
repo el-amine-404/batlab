@@ -345,6 +345,14 @@ class LinkTest(TreeTest):
         planned = tree.plan_link(self.tree, "I0005", [{"relation": "child", "of": ["I0007"]}])
         self.assertTrue(any("already the son of Karim Testa" in w for w in planned["warnings"]), planned["warnings"])
 
+    def test_a_relation_that_cant_be_is_refused(self):
+        # Salma is Karim's sister: not his daughter too; Ahmed is his father: not his son; nor Karim his son's son.
+        for gid, links in [("I0004", [{"relation": "child", "of": ["I0003"]}]), ("I0003", [{"relation": "parent", "of": "I0001"}]),
+                           ("I0003", [{"relation": "parent", "of": "I0004"}]), ("I0005", [{"relation": "parent", "of": "I0003"}]),
+                           ("I0001", [{"relation": "child", "of": ["I0005"]}])]:
+            with self.assertRaises(tree.Refused, msg=(gid, links)):
+                tree.plan_link(self.tree, gid, links)
+
     def test_the_drawing_gets_every_family(self):
         found = {f["id"]: f for f in self.tree.family_list()}
         self.assertEqual({k: found["F0003"][k] for k in ("father", "mother", "children")}, {"father": "", "mother": "I0007", "children": ["I0008"]})

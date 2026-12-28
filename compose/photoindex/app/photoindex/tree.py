@@ -636,6 +636,48 @@ def unlink(client, tree, gramps_id, family_id):
     return planned
 
 
+def _line(tree, handle, up):
+    """Everyone above (parents, theirs…) or below (children, theirs…) someone."""
+    seen, todo = set(), [handle]
+    while todo:
+        p = tree.people.get(todo.pop())
+        if not p:
+            continue
+        for h in (tree.parents(p) if up else tree.children(p)):
+            if h not in seen:
+                seen.add(h)
+                todo.append(h)
+    return seen
+
+
+def _no_loop(tree, mine, links, new):
+    """A relation that can't be: the child of one's own brother or sister, or of one's grandchild; the parent
+    of one's own brother or sister, or of one's grandfather. Refused, as the tree could no longer be drawn."""
+    def ids(link):
+        return link["of"] if isinstance(link["of"], list) else [link["of"]]
+    parents = [tree.get(g) for link in links if link["relation"] == "child" for g in ids(link)]
+    children = [tree.get(g) for link in links if link["relation"] == "parent" for g in ids(link)]
+    parents, children = [p for p in parents if p], [c for c in children if c]
+    if mine:
+        below, sibs = _line(tree, mine["handle"], False), set(tree.siblings(mine))
+        above = _line(tree, mine["handle"], True)
+        for p in parents:
+            if p["handle"] in sibs or p["handle"] in below:
+                what = "brother or sister" if p["handle"] in sibs else "child or grandchild"
+                raise Refused(f"{tree.name(p)} is {new}'s {what}: they can't also be their parent. If the old relation "
+                              "is the wrong one, take it away first (Family page, Edit, then click its line).")
+        for c in children:
+            if c["handle"] in sibs or c["handle"] in above:
+                what = "brother or sister" if c["handle"] in sibs else "parent or grandparent"
+                raise Refused(f"{tree.name(c)} is {new}'s {what}: they can't also be their child. If the old relation "
+                              "is the wrong one, take it away first (Family page, Edit, then click its line).")
+    for p in parents:
+        for c in children:
+            if c["handle"] == p["handle"] or c["handle"] in _line(tree, p["handle"], True) or c["handle"] in tree.siblings(p):
+                raise Refused(f"{tree.name(c)} would be {new}'s child and also their parent, grandparent, brother or sister "
+                              f"through {tree.name(p)}: check the relations.")
+
+
 def plan(tree, spec, existing=None):
     """What adding the person would do: {steps (plain words), warnings, question (a choice to make first, or
     None: its link is question["link"]), work (what add() sends)}. Nothing is sent from here. existing: the Gramps
@@ -678,6 +720,7 @@ def plan(tree, spec, existing=None):
             raise Refused(f"{new} can't be related to themselves: pick someone else.")
     elif not spec["links"]:
         steps.append("Not linked to anyone yet: add the relation here again, or in the family tree.")
+    _no_loop(tree, mine, spec["links"], new)
 
     def person(gid):
         p = tree.get(gid)

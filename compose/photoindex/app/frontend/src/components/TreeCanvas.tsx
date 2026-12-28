@@ -57,17 +57,34 @@ function layout(people: TreePerson[], families: TreeFamily[]) {
   const linked = new Set(used.flatMap((f) => [f.father, f.mother, ...f.children]).filter(has));
 
   // Generations: a child one row under their parents, a couple on one row (pushed down, never up, to agree).
-  const gen = new Map([...linked].map((id) => [id, 0]));
+  // A family that can't agree (someone the child of their own brother, or of their grandchild) would push for
+  // ever: it is left out of the rows, and said (conflicts), so that its wrong line can be taken away.
+  const gen = new Map<string, number>();
   const g = (id: string) => gen.get(id) ?? 0;
-  for (let round = 0; round < 80; round++) {
-    let moved = false;
-    for (const f of used) {
-      const parents = [f.father, f.mother].filter(has), kids = f.children.filter(has);
-      const row = Math.max(...parents.map(g), ...kids.map((k) => g(k) - 1), parents.length ? 0 : -Infinity);
-      for (const p of parents) if (g(p) < row) { gen.set(p, row); moved = true; }
-      for (const k of kids) if (g(k) < row + 1) { gen.set(k, row + 1); moved = true; }
+  const conflicts: TreeFamily[] = [];
+  const settle = (fams: TreeFamily[]) => {
+    gen.clear();
+    for (const id of linked) gen.set(id, 0);
+    for (let round = 0; round < linked.size + 2; round++) {
+      let moved = false;
+      for (const f of fams) {
+        const parents = [f.father, f.mother].filter(has), kids = f.children.filter(has);
+        const row = Math.max(...parents.map(g), ...kids.map((k) => g(k) - 1), parents.length ? 0 : -Infinity);
+        for (const p of parents) if (g(p) < row) { gen.set(p, row); moved = true; }
+        for (const k of kids) if (g(k) < row + 1) { gen.set(k, row + 1); moved = true; }
+      }
+      if (!moved) return true;
     }
-    if (!moved) break;
+    return false;
+  };
+  if (!settle(used)) {
+    // Oldest families first (F0001, F0002…): the one that makes it loop is the newer line, most likely the slip.
+    const kept: TreeFamily[] = [];
+    for (const f of [...used].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))) {
+      if (settle([...kept, f])) kept.push(f);
+      else conflicts.push(f);
+    }
+    settle(kept);
   }
   const lowest = Math.min(0, ...gen.values());
   for (const [id, v] of gen) gen.set(id, v - lowest);
@@ -165,7 +182,7 @@ function layout(people: TreePerson[], families: TreeFamily[]) {
   const columns = Math.max(4, Math.floor((right - GUTTER) / (W + 20)));
   const top = (rows + 1) * ROW + 40;
   alone.forEach((p, i) => { at[p.id] = { x: GUTTER + (i % columns) * (W + 20), y: top + Math.floor(i / columns) * (H + 20) }; });
-  return { at, used, missing, generations, width: right + 40, alone: alone.length, aloneTop: top - 40 };
+  return { at, used, missing, generations, width: right + 40, alone: alone.length, aloneTop: top - 40, conflicts };
 }
 
 function PersonCard({ id, data }: NodeProps<PersonNode>) {
@@ -405,6 +422,17 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw }: { tree: TreeDa
             </p>
           )}
         </Panel>
+        {placed.conflicts.length > 0 && (
+          <Panel position="top-center" className="fc-conflict" role="alert">
+            <TriangleAlert size={15} aria-hidden />
+            <span>{placed.conflicts.map((f) => {
+              const name = (id: string) => tree.people.find((p) => p.id === id)?.name ?? id;
+              const parents = [f.father, f.mother].filter((id) => id && tree.people.some((p) => p.id === id)).map(name);
+              const kids = f.children.filter((id) => tree.people.some((p) => p.id === id)).map(name);
+              return <span key={f.id}>{kids.join(", ")} can't be the child of {parents.join(" and ")} ({f.id}): one is already the other's brother, sister or descendant. </span>;
+            })}Turn on Edit and click the wrong line to take it away.</span>
+          </Panel>
+        )}
         {saved ? <Panel position="bottom-center" className="fc-saved" role="status"><Check size={14} aria-hidden />{saved}<button className="icon-btn" aria-label="Close" onClick={() => setSaved(null)}><X size={14} /></button></Panel> : null}
       </ReactFlow>
       {draw && draw.to !== undefined && byId.get(draw.from) && (

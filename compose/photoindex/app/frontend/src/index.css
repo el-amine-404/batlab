@@ -748,3 +748,6 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
 .fx-name legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
 .fx-name label { display: flex; gap: 8px; align-items: center; }
 .fx-side { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.fc-conflict { display: flex; gap: 8px; align-items: flex-start; max-width: min(560px, 80%); margin-top: 56px !important; padding: 10px 12px; border-radius: 12px; font-size: 13px;
+  background: color-mix(in srgb, var(--bad) 18%, var(--card)); border: 1px solid color-mix(in srgb, var(--bad) 55%, var(--line)); color: var(--ink); }
+.fc-conflict svg { color: var(--bad); flex: none; margin-top: 2px; }
