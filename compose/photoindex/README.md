@@ -154,7 +154,11 @@ makes shows under that name in Gramps Web's Revisions, where it can be undone.
     `POST /api/v1/tree-link` and saved only when confirmed, as the form does: the plan made again under the lock
     must be the one seen). Dragged to an empty spot, it opens the add form with that relation filled in. The same
     is in the side panel ("Link to someone in the tree", "Add someone new related to them"), for a phone or a
-    keyboard. Lines are not taken away here: in Gramps Web. Cards moved by hand go back at the next copy.
+    keyboard. In Edit, clicking a line takes it away (`POST /api/v1/tree-unlink`: that person out of that family,
+    said first, saved when confirmed; a family left linking no one is deleted; nobody is deleted). Linking a child
+    who already has parents warns that they will be the child of both. A family with children and a parent not
+    known shows "Father not known" (or mother) in that place, with "Add him": no nameless person is made in
+    Gramps. A click on an empty spot, or Escape, unselects. Cards moved by hand go back at the next copy.
   - **Around one person**: family-chart (d3), the person in the middle and their close family.
   The copy keeps each family's kind (`tree_families.rel`: Married…) and how each child is theirs (`kinds`:
   Adopted…), for the names of the lines.

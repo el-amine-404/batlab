@@ -1,4 +1,4 @@
-import { ArrowLeft, ExternalLink, GitFork, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
+import { ArrowLeft, ExternalLink, GitFork, X, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as f3 from "family-chart";
 import "family-chart/styles/family-chart.css";
@@ -32,7 +32,7 @@ export function FamilyPage({ path }: { path: string }) {
     if (view === "all") return "";
     return [...data.people].sort((a, b) => b.parents.length + b.spouses.length + b.children.length - (a.parents.length + a.spouses.length + a.children.length))[0].id;
   }, [data, main, view]);
-  const pick = (id: string) => { setMain(id); history.replaceState(null, "", `#/tree/${id}`); };
+  const pick = (id: string) => { setMain(id); history.replaceState(null, "", id ? `#/tree/${id}` : "#/tree"); };
   const sync = async () => {
     setBusy(true);
     setProblem(null);
@@ -73,12 +73,12 @@ export function FamilyPage({ path }: { path: string }) {
               ? <TreeCanvas tree={data} main={start} onPick={pick} onChanged={reload} draw={draw} setDraw={setDraw} />
               : <Chart people={data.people} main={start} onPick={pick} />}
             {start
-              ? <Side id={start} url={data.url} onPick={pick} people={data.people} onDraw={data.ready ? (d) => { show("all"); setDraw(d); } : undefined} />
+              ? <Side id={start} url={data.url} onPick={pick} people={data.people} onClose={view === "all" ? () => pick("") : undefined} onDraw={data.ready ? (d) => { show("all"); setDraw(d); } : undefined} />
               : <aside className="tree-side tree-help">
                   <b>Nobody picked yet</b>
                   <p className="note">Click someone on the canvas, or find them with the search, to see what the tree says about them here.</p>
                   <p className="note">Everyone of the tree is on the canvas; the ones not linked to anyone yet are in rows under it.</p>
-                  <p className="note">To link two people, turn on <b>Edit</b> and drag a line from the knob under one to the other; drag it to an empty spot to add someone new. Each is checked against the tree before anything is saved. To take a link away, use Gramps Web.</p>
+                  <p className="note">To link two people, turn on <b>Edit</b> and drag a line from the knob under one to the other; drag it to an empty spot to add someone new. In Edit, click a line to take it away. Each is checked against the tree before anything is saved. Click an empty spot, or press Escape, to unselect.</p>
                 </aside>}
           </div>
         )}
@@ -135,12 +135,13 @@ function Chart({ people, main, onPick }: { people: TreePerson[]; main: string; o
 }
 
 /** What the tree says about the person in the middle, and their photos. */
-function Side({ id, url, onPick, people, onDraw }: { id: string; url: string; onPick: (id: string) => void; people: TreePerson[]; onDraw?: (d: Draw) => void }) {
+function Side({ id, url, onPick, people, onDraw, onClose }: { id: string; url: string; onPick: (id: string) => void; people: TreePerson[]; onDraw?: (d: Draw) => void; onClose?: () => void }) {
   const { data, error } = useData<TreeDetail>(id ? `/tree/${id}` : null, 300_000);
   if (error) return <aside className="tree-side"><Problem text={error} /></aside>;
   if (!data || data.id !== id) return <aside className="tree-side"><Skeleton height={300} /></aside>;
   return (
     <aside className="tree-side" aria-label={data.name}>
+      {onClose && <button className="icon-btn tree-side-close" aria-label="Unselect (Escape)" title="Unselect (Escape)" onClick={onClose}><X size={18} /></button>}
       <TreeProfile p={data} people={people} onPick={onPick} url={url} />
       <div className="tree-side-end">
         {data.key

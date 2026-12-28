@@ -5,7 +5,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import dagre from "@dagrejs/dagre";
-import { ArrowLeftRight, Check, Heart, Images, Info, PenLine, Plus, Tags, TriangleAlert, UserPlus, X } from "lucide-react";
+import { ArrowLeftRight, Check, CircleHelp, Heart, Images, Info, PenLine, Plus, Scissors, Tags, TriangleAlert, UserPlus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Avatar, TreeSearch, years, type TreeData, type TreeFamily, type TreePerson } from "@/components/TreeBits";
@@ -21,10 +21,12 @@ const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something wen
 
 type PersonData = { p: TreePerson; on: boolean; dim: boolean; editing: boolean };
 type FamilyData = { f: TreeFamily; on: boolean; dim: boolean };
-type LabelData = { label: string; show: boolean; on: boolean; end: "source" | "target" };
+type LabelData = { label: string; show: boolean; on: boolean; end: "source" | "target"; person?: string; family?: string };
+type MissingData = { f: TreeFamily; slot: "father" | "mother"; dim: boolean; canAdd: boolean; onAdd: () => void };
+type MissingNode = Node<MissingData, "missing">;
 type PersonNode = Node<PersonData, "person">;
 type FamilyNode = Node<FamilyData, "family">;
-type Shown = PersonNode | FamilyNode | Node<{ text: string }, "note">;
+type Shown = PersonNode | FamilyNode | MissingNode | Node<{ text: string }, "note">;
 type Line = Edge<LabelData, "line">;
 
 const couple = (type: string, sex: string) =>
@@ -42,8 +44,17 @@ function layout(people: TreePerson[], families: TreeFamily[]) {
   const used = families.filter((f) => [f.father, f.mother, ...f.children].filter((id) => id && known.has(id)).length >= 2);
   const linked = new Set(used.flatMap((f) => [f.father, f.mother, ...f.children]).filter((id) => id && known.has(id)));
   for (const id of linked) g.setNode(id, { width: W, height: H });
+  // A family with children and a parent not known: a card in that parent's place, so the couple still reads as one.
+  const missing: { id: string; f: TreeFamily; slot: "father" | "mother" }[] = [];
   for (const f of used) {
     g.setNode(`fam:${f.id}`, { width: DOT, height: DOT });
+    if (f.children.some((c) => known.has(c))) for (const slot of ["father", "mother"] as const) {
+      if (f[slot] && known.has(f[slot])) continue;
+      const id = `missing:${slot}:${f.id}`;
+      missing.push({ id, f, slot });
+      g.setNode(id, { width: W, height: H });
+      g.setEdge(id, `fam:${f.id}`, { weight: 3, minlen: 1 });
+    }
     for (const parent of [f.father, f.mother]) if (parent && known.has(parent)) g.setEdge(parent, `fam:${f.id}`, { weight: 3, minlen: 1 });
     for (const child of f.children) if (known.has(child)) g.setEdge(`fam:${f.id}`, child, { weight: 2, minlen: 1 });
   }
@@ -52,7 +63,7 @@ function layout(people: TreePerson[], families: TreeFamily[]) {
   let right = 0, bottom = 0;
   for (const id of g.nodes()) {
     const n = g.node(id);
-    const w = id.startsWith("fam:") ? DOT : W, h = id.startsWith("fam:") ? DOT : H;
+    const w = id.startsWith("fam:") ? DOT : W, h = id.startsWith("fam:") ? DOT : H; // people and missing cards: W x H
     at[id] = { x: n.x - w / 2, y: n.y - h / 2 };
     right = Math.max(right, n.x + w / 2);
     bottom = Math.max(bottom, n.y + h / 2);
@@ -61,7 +72,7 @@ function layout(people: TreePerson[], families: TreeFamily[]) {
   const columns = Math.max(4, Math.floor(Math.max(right, 900) / (W + 20)));
   const top = (linked.size ? bottom : 0) + 90;
   alone.forEach((p, i) => { at[p.id] = { x: 30 + (i % columns) * (W + 20), y: top + Math.floor(i / columns) * (H + 20) }; });
-  return { at, used, alone: alone.length, aloneTop: top - 40 };
+  return { at, used, missing, alone: alone.length, aloneTop: top - 40 };
 }
 
 function PersonCard({ id, data }: NodeProps<PersonNode>) {
@@ -95,6 +106,20 @@ function FamilyDot({ data }: NodeProps<FamilyNode>) {
   );
 }
 
+function MissingCard({ data }: NodeProps<MissingNode>) {
+  const word = data.slot === "father" ? "Father" : "Mother";
+  return (
+    <div className={`fc-person fc-missing${data.dim ? " dim" : ""}`} title={`${word} not in the tree yet (family ${data.f.id})`}>
+      <Handle type="target" position={Position.Top} isConnectable={false} />
+      <span className="fc-missing-face" aria-hidden><CircleHelp size={20} /></span>
+      <span className="fc-text"><b>{word} not known</b>
+        {data.canAdd ? <button className="fc-missing-add nodrag" onClick={(e) => { e.stopPropagation(); data.onAdd(); }}>Add {data.slot === "father" ? "him" : "her"}</button> : <span>not in the tree yet</span>}
+      </span>
+      <Handle type="source" position={Position.Bottom} isConnectable={false} />
+    </div>
+  );
+}
+
 function NoteNode({ data }: NodeProps<Node<{ text: string }, "note">>) {
   return <div className="fc-note">{data.text}</div>;
 }
@@ -115,11 +140,11 @@ function NamedLine({ id, sourceX, sourceY, targetX, targetY, sourcePosition, tar
   );
 }
 
-const nodeTypes = { person: PersonCard, family: FamilyDot, note: NoteNode };
+const nodeTypes = { person: PersonCard, family: FamilyDot, missing: MissingCard, note: NoteNode };
 const edgeTypes = { line: NamedLine };
 
 /** A line being made: from someone to someone (to "" asks who), or with no one at the end, someone new. */
-export type Draw = { from: string; to?: string; guess?: Relation };
+export type Draw = { from: string; to?: string; guess?: Relation; preset?: Relation; title?: string };
 
 export function TreeCanvas(props: { tree: TreeData; main: string; onPick: (id: string) => void; onChanged: () => Promise<void> | void; draw: Draw | null; setDraw: (d: Draw | null) => void }) {
   return <ReactFlowProvider><Canvas {...props} /></ReactFlowProvider>;
@@ -132,6 +157,7 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw }: { tree: TreeDa
   const [editing, setEditing] = useState(false);
   const [named, setNamed] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  const [cut, setCut] = useState<{ person: string; family: string } | null>(null);
   const flow = useReactFlow();
   // Opened on someone (#/tree/I0003): straight to them, not first the whole tree shrunk to fit.
   const openedOn = useRef(main).current;
@@ -142,6 +168,7 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw }: { tree: TreeDa
     const made: Shown[] = [];
     for (const p of tree.people) made.push({ id: p.id, type: "person", position: placed.at[p.id], data: { p, on: false, dim: false, editing: false }, width: W, height: H });
     for (const f of placed.used) made.push({ id: `fam:${f.id}`, type: "family", position: placed.at[`fam:${f.id}`], data: { f, on: false, dim: false }, width: DOT, height: DOT, selectable: false, draggable: false, focusable: false });
+    for (const m of placed.missing) made.push({ id: m.id, type: "missing", position: placed.at[m.id], data: { f: m.f, slot: m.slot, dim: false, canAdd: false, onAdd: () => {} }, width: W, height: H, selectable: false, focusable: false });
     if (placed.alone) made.push({ id: "note:alone", type: "note", position: { x: 30, y: placed.aloneTop }, data: { text: `Not linked to anyone yet (${placed.alone}): turn on Edit and draw a line from them` }, selectable: false, draggable: false, focusable: false });
     setNodes(made);
   }, [placed, tree.people, setNodes]);
@@ -164,8 +191,17 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw }: { tree: TreeDa
       const d = n.data as FamilyData;
       return { ...n, data: { ...d, on: !!near?.families.has(d.f.id), dim: !!near && !near.families.has(d.f.id) } };
     }
+    if (n.type === "missing") {
+      const d = n.data as MissingData;
+      const known = d.f[d.slot === "father" ? "mother" : "father"];
+      const kids = d.f.children.map((c) => byId.get(c)?.name).filter(Boolean) as string[];
+      const onAdd = () => setDraw(known
+        ? { from: known, preset: "spouse", title: `Add the ${d.slot} of ${kids.join(" and ")}` }
+        : { from: d.f.children[0], preset: "child", title: `Add the ${d.slot} of ${kids.join(" and ")}` });
+      return { ...n, data: { ...d, dim: !!near && !near.families.has(d.f.id), canAdd: tree.ready, onAdd } };
+    }
     return n;
-  }), [nodes, main, near, editing]);
+  }), [nodes, main, near, editing, byId, tree.ready, setDraw]);
 
   const edges = useMemo(() => {
     const out: Line[] = [];
@@ -179,15 +215,16 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw }: { tree: TreeDa
         // Seen from their child, or alone in their family (no partner known): father or mother.
         const parentWord = p.sex === "F" ? "mother" : p.sex === "M" ? "father" : "parent";
         const label = asChild || !(f.father && f.mother) ? parentWord : couple(f.type, p.sex);
-        out.push({ id: `${parent}>${f.id}`, source: parent, target: `fam:${f.id}`, type: "line", data: { label, on, show: named || on, end: "source" } });
+        out.push({ id: `${parent}>${f.id}`, source: parent, target: `fam:${f.id}`, type: "line", data: { label, on, show: named || on, end: "source", person: parent, family: f.id } });
       }
       for (const child of f.children) {
         const c = byId.get(child);
         if (!c) continue;
         const label = asChild && child !== main ? (c.sex === "F" ? "sister" : c.sex === "M" ? "brother" : "brother or sister") : offspring(c.sex, f.kinds[child]);
-        out.push({ id: `${f.id}>${child}`, source: `fam:${f.id}`, target: child, type: "line", data: { label, on, show: named || on, end: "target" } });
+        out.push({ id: `${f.id}>${child}`, source: `fam:${f.id}`, target: child, type: "line", data: { label, on, show: named || on, end: "target", person: child, family: f.id } });
       }
     }
+    for (const m of placed.missing) out.push({ id: `${m.id}>`, source: m.id, target: `fam:${m.f.id}`, type: "line", className: "fc-line-missing", data: { label: "", on: false, show: false, end: "source" } });
     return out;
   }, [placed, byId, near, main, named]);
 
@@ -219,10 +256,11 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw }: { tree: TreeDa
   };
 
   return (
-    <div className={`fc-wrap${editing ? " editing" : ""}`}>
+    <div className={`fc-wrap${editing ? " editing" : ""}`} onKeyDown={(e) => { if (e.key === "Escape" && main && !draw && !cut) onPick(""); }}>
       <ReactFlow<Shown, Line>
         nodes={shown} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange}
-        onNodeClick={(_e, n) => n.type === "person" && onPick(n.id)} onPaneClick={() => setSaved(null)}
+        onNodeClick={(_e, n) => n.type === "person" && onPick(n.id)} onPaneClick={() => { setSaved(null); onPick(""); }}
+        onEdgeClick={(_e, edge) => { if (editing && edge.data?.person && edge.data.family) setCut({ person: edge.data.person, family: edge.data.family }); }}
         onConnect={connect} onConnectEnd={ended} connectionMode={ConnectionMode.Strict} connectionRadius={36}
         nodesConnectable={editing} edgesFocusable={false} elementsSelectable fitView={!openedOn} fitViewOptions={{ padding: 0.08, maxZoom: 1 }}
         minZoom={0.15} maxZoom={2} proOptions={{ hideAttribution: true }} forceColorMode={matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"}
@@ -239,7 +277,7 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw }: { tree: TreeDa
           <button className={`btn small${named ? " primary" : ""}`} aria-pressed={named} onClick={() => setNamed(!named)}><Tags size={14} aria-hidden />Name every line</button>
           {editing && (
             <p className="fc-hint">
-              <Info size={14} aria-hidden /><span>Drag from the <span className="fc-knob" aria-hidden><Plus size={9} /></span> under someone to another person to link them, or to an empty spot to add someone new. Nothing is saved before you check it.</span>
+              <Info size={14} aria-hidden /><span>Drag from the <span className="fc-knob" aria-hidden><Plus size={9} /></span> under someone to another person to link them, or to an empty spot to add someone new. Click a line to take it away. Nothing is saved before you check it.</span>
             </p>
           )}
         </Panel>
@@ -249,7 +287,10 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw }: { tree: TreeDa
         <LinkDialog tree={tree} from={byId.get(draw.from)!} to={byId.get(draw.to)} guess={draw.guess} onClose={() => setDraw(null)} onSaved={(t) => done(t, draw.from)} />
       )}
       {draw && draw.to === undefined && (
-        <NewDialog tree={tree} from={byId.get(draw.from)} onClose={() => setDraw(null)} onSaved={(t, id) => done(t, id)} />
+        <NewDialog tree={tree} from={byId.get(draw.from)} preset={draw.preset} title={draw.title} onClose={() => setDraw(null)} onSaved={(t, id) => done(t, id)} />
+      )}
+      {cut && byId.get(cut.person) && (
+        <CutDialog person={byId.get(cut.person)!} family={cut.family} onClose={() => setCut(null)} onSaved={(t) => { setCut(null); done(t, cut.person); }} />
       )}
     </div>
   );
@@ -373,13 +414,13 @@ function LinkDialog({ tree, from, to, guess, onClose, onSaved }: { tree: TreeDat
 }
 
 /** Someone new: first what they are to the person the line came from, then the add form with that filled in. */
-function NewDialog({ tree, from, onClose, onSaved }: { tree: TreeData; from?: TreePerson; onClose: () => void; onSaved: (text: string, id: string) => void }) {
-  const [relation, setRelation] = useState<Relation | null>(null);
+function NewDialog({ tree, from, preset, title, onClose, onSaved }: { tree: TreeData; from?: TreePerson; preset?: Relation; title?: string; onClose: () => void; onSaved: (text: string, id: string) => void }) {
+  const [relation, setRelation] = useState<Relation | null>(preset ?? null);
   const asked = !!from && relation === null;
   // The new person is the child, parent… of the first: words for "their child" read from the first one.
   const TO_NEW: [Relation, string][] = [["child", "Their child"], ["parent", "Their father or mother"], ["spouse", "Their husband or wife"], ["sibling", "Their brother or sister"]];
   return (
-    <Modal title={from ? `Someone new, related to ${from.name}` : "Add someone to the family tree"} onClose={onClose} wide>
+    <Modal title={title ?? (from ? `Someone new, related to ${from.name}` : "Add someone to the family tree")} onClose={onClose} wide>
       {asked ? (
         <div className="fc-new">
           <p>Who is the new person to <b>{from!.name}</b>?</p>
@@ -395,6 +436,43 @@ function NewDialog({ tree, from, onClose, onSaved }: { tree: TreeData; from?: Tr
           relate={from && relation ? { relation, of: [{ id: from.id, name: from.name, sex: from.sex, birth_year: from.birth_year, hint: from.hint, state: from.state }] } : undefined}
           onDone={(id) => onSaved(`Added ${id} to the family tree.`, id)} />
       )}
+    </Modal>
+  );
+}
+
+/** Taking a line away: someone out of one family (no longer the child, or the partner, there). Said first. */
+function CutDialog({ person, family, onClose, onSaved }: { person: TreePerson; family: string; onClose: () => void; onSaved: (text: string) => void }) {
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const send = async (confirm: boolean) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const answer = await post<Plan>("/tree-unlink", { person: person.id, family, confirm, seen: plan?.steps });
+      if (answer.done) { onSaved(answer.steps.join(" ")); return; }
+      setPlan(answer);
+    } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
+  };
+  useEffect(() => { send(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <Modal title="Take this line away" onClose={onClose}>
+      <div className="fc-link">
+        {problem && <p className="tf-error" role="alert"><TriangleAlert size={15} aria-hidden />{problem}</p>}
+        {!plan && !problem && <p className="note">Checking…</p>}
+        {plan && (
+          <div className="tf-plan" aria-live="polite">
+            {plan.changed && <p className="tf-warn"><TriangleAlert size={15} aria-hidden />The family tree changed since you looked: this is what it would do now. Check it again.</p>}
+            <b>This is what will change</b>
+            <ul>{plan.steps.map((s) => <li key={s}>{s}</li>)}</ul>
+            <p className="note">Nobody is deleted, only this link. It can be undone in Gramps Web (Revisions), or by drawing the line again.</p>
+          </div>
+        )}
+        <div className="fc-actions">
+          {plan && <button className="btn danger" disabled={busy} onClick={() => send(true)}><Scissors size={16} aria-hidden />{busy ? "Saving…" : "Take it away"}</button>}
+          <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
+        </div>
+      </div>
     </Modal>
   );
 }

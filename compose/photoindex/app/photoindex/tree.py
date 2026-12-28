@@ -580,6 +580,62 @@ def link(client, tree, gramps_id, links, answers=None):
     return planned
 
 
+def _family(tree, family_id):
+    for handle, f in tree.families.items():
+        if f["gramps_id"] == family_id or handle == family_id:
+            return handle, f
+    raise Refused(f"The family {family_id} is not in the tree (any more): reload the page.")
+
+
+def plan_unlink(tree, gramps_id, family_id):
+    """What taking someone out of one family (a line of the drawing) would do, in plain words."""
+    p = tree.get(gramps_id)
+    if not p:
+        raise Refused(f"{gramps_id} is not in the family tree (any more): reload the page.")
+    handle, f = _family(tree, family_id)
+    who = tree.name(p)
+    others = [h for h in (f["father"], f["mother"]) if h and h != p["handle"] and h in tree.people]
+    names = " and ".join(tree.name(tree.people[h]) for h in others)
+    if p["handle"] in f["children"]:
+        word = "daughter" if p["sex"] == "F" else "son" if p["sex"] == "M" else "child"
+        step = f"{who} is no longer the {word} of {names or 'that family'} ({f['gramps_id']})."
+        left = len(others) + len(f["children"]) - 1
+    elif p["handle"] in (f["father"], f["mother"]):
+        kids = [tree.name(tree.people[c]) for c in f["children"] if c in tree.people]
+        role = ("wife" if p["sex"] == "F" else "husband") if names else "parent"
+        step = (f"{who} is no longer the {role} of {names}" if names else f"{who} is taken out of the family") + \
+            (f", nor the {'mother' if p['sex'] == 'F' else 'father'} of {', '.join(kids)}" if kids else "") + f" ({f['gramps_id']})."
+        left = len(others) + len(f["children"])
+    else:
+        raise Refused(f"{who} is not in the family {f['gramps_id']} (any more): reload the page.")
+    steps = [step]
+    if left < 2:
+        steps.append(f"The family {f['gramps_id']} then links no one: it is removed.")
+    return {"steps": steps, "warnings": [], "question": None, "work": {"handle": handle, "person": p["handle"], "drop": left < 2}}
+
+
+def unlink(client, tree, gramps_id, family_id):
+    """Takes the person out of the family as plan_unlink says, with If-Match (read again once if it changed);
+    a family left linking no one is deleted. Gramps takes the family off the person's own lists itself."""
+    planned = plan_unlink(tree, gramps_id, family_id)
+    work = planned["work"]
+    for attempt in (1, 2):
+        family, etag = client.call("GET", f"/api/families/{work['handle']}", etag=True)
+        family["child_ref_list"] = [c for c in family.get("child_ref_list", []) if c["ref"] != work["person"]]
+        for slot in ("father_handle", "mother_handle"):
+            if family.get(slot) == work["person"]:
+                family[slot] = None
+        try:
+            client.call("PUT", f"/api/families/{work['handle']}", family, if_match=etag)
+            break
+        except Changed:
+            if attempt == 2:
+                raise Refused("That family is being changed in Gramps right now: nothing was changed, try again.")
+    if work["drop"]:
+        client.call("DELETE", f"/api/families/{work['handle']}")
+    return planned
+
+
 def plan(tree, spec, existing=None):
     """What adding the person would do: {steps (plain words), warnings, question (a choice to make first, or
     None: its link is question["link"]), work (what add() sends)}. Nothing is sent from here. existing: the Gramps
@@ -798,6 +854,18 @@ def plan(tree, spec, existing=None):
     joined = [j["family"] for j in work["joins"]]
     if len(joined) != len(set(joined)):
         raise Refused("Two of these relations put them in the same family twice: leave one out.")
+    # A child of new parents who already has some: in two families as a child (often a mistake, the old line
+    # kept by accident). Said, so the old one can be taken away after.
+    me = tree.get(existing) if existing else None
+    if me:
+        new_parents = {tree.get(x)["handle"] for link in spec["links"] if link["relation"] == "child"
+                       for x in (link["of"] if isinstance(link["of"], list) else [link["of"]]) if tree.get(x)}
+        before = [h for h in tree.parents(me) if h not in new_parents]
+        if new_parents and before:
+            word = "daughter" if me["sex"] == "F" else "son" if me["sex"] == "M" else "child"
+            warnings.append(f"{new} is already the {word} of {' and '.join(tree.name(tree.people[h]) for h in before)}: "
+                            "they will then be the child of both. If that one is wrong, take that line away after "
+                            "(Edit, then click the line).")
     return {"steps": steps, "warnings": list(dict.fromkeys(w for w in warnings if w)), "question": None, "work": work}
 
 

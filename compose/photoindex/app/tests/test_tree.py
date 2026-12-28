@@ -341,11 +341,35 @@ class LinkTest(TreeTest):
         again = tree.plan_link(self.tree, "I0003", [{"relation": "child", "of": ["I0001"]}], {"0": "f1"})
         self.assertEqual(again["steps"], ["Karim Testa is already the son of Ahmed Testa."])
 
+    def test_a_child_given_other_parents_is_warned(self):
+        planned = tree.plan_link(self.tree, "I0005", [{"relation": "child", "of": ["I0007"]}])
+        self.assertTrue(any("already the son of Karim Testa" in w for w in planned["warnings"]), planned["warnings"])
+
     def test_the_drawing_gets_every_family(self):
         found = {f["id"]: f for f in self.tree.family_list()}
         self.assertEqual({k: found["F0003"][k] for k in ("father", "mother", "children")}, {"father": "", "mother": "I0007", "children": ["I0008"]})
         self.assertEqual((found["F0001"]["type"], found["F0001"]["kinds"]), ("Married", {}))
         self.assertEqual(found["F0002"]["kinds"], {"I0005": "Adopted"})
+
+
+class UnlinkTest(TreeTest):
+    def test_a_child_taken_out_of_one_family_only(self):
+        planned = tree.plan_unlink(self.tree, "I0004", "F0001")
+        self.assertEqual(planned["steps"], ["Salma* Testa is no longer the daughter of Ahmed Testa and Fatima Testb (F0001)."])
+        tree.unlink(self.fake, self.tree, "I0004", "F0001")
+        put = next(b for m, p, b in self.fake.sent if m == "PUT")
+        self.assertEqual([c["ref"] for c in put["child_ref_list"]], ["h3"])
+        self.assertFalse(any(m == "DELETE" for m, p, b in self.fake.sent))
+
+    def test_a_family_left_with_no_one_is_removed(self):
+        planned = tree.plan_unlink(self.tree, "I0008", "F0003")
+        self.assertEqual(planned["steps"][-1], "The family F0003 then links no one: it is removed.")
+        tree.unlink(self.fake, self.tree, "I0008", "F0003")
+        self.assertIn(("DELETE", "/api/families/f3"), [(m, p) for m, p, b in self.fake.sent])
+
+    def test_someone_not_in_that_family(self):
+        with self.assertRaises(tree.Refused):
+            tree.plan_unlink(self.tree, "I0007", "F0001")
 
 
 class UprightTest(unittest.TestCase):

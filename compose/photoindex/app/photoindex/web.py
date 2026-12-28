@@ -526,6 +526,36 @@ def create_app(settings, schedule=True) -> FastAPI:
                     "change": getattr(key, "change", None)}
         return tree_call(work)
 
+    @api.post("/tree-unlink", tags=["Family tree"])
+    def family_tree_unlink(body: dict, who=Depends(gate.principal)):
+        """{person: a Gramps id, family: a Gramps family id, confirm, seen}: takes them out of that family (a
+        line of the drawing). Without confirm, says what it would do; with it, does it if the plan made again
+        now is the same."""
+        client = need_family()
+        person, family = str(body.get("person") or ""), str(body.get("family") or "")
+
+        def answer(planned, **more):
+            return {"steps": planned["steps"], "warnings": [], "question": None, "done": False, **more}
+
+        def work(c):
+            if not body.get("confirm"):
+                return answer(tree.plan_unlink(tree.Tree(c), person, family))
+            if not adding.acquire(timeout=30):
+                raise tree.Refused("Someone else is changing the family tree right now: try again in a moment.")
+            try:
+                tree.sync(c, client, log)
+                known = tree.Tree(c)
+                planned = tree.plan_unlink(known, person, family)
+                if planned["steps"] != body.get("seen"):
+                    return answer(planned, changed=True)
+                tree.unlink(client, known, person, family)
+                log.info("family tree: %s took %s out of %s", who.name, person, family)
+                tree.sync(c, client, log)
+            finally:
+                adding.release()
+            return {**answer(planned), "done": True}
+        return tree_call(work)
+
     @api.post("/tree-link", tags=["Family tree"])
     def family_tree_link(body: dict, who=Depends(gate.principal)):
         """{from: a Gramps id, relation: child|parent|spouse|sibling, to: a Gramps id (or two, for child), kind,
