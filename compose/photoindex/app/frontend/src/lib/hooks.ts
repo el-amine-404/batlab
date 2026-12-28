@@ -143,3 +143,16 @@ export function useTabState<T>(key: string, initial: T): [T, (next: T | ((old: T
   });
   return [value, set];
 }
+
+/** True on a narrow screen (a phone), kept up to date when it turns. */
+export function useSmall(width = 600) {
+  const query = `(max-width: ${width}px)`;
+  const [small, setSmall] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const list = matchMedia(query);
+    const changed = () => setSmall(list.matches);
+    list.addEventListener("change", changed);
+    return () => list.removeEventListener("change", changed);
+  }, [query]);
+  return small;
+}

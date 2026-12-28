@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CopyPath, useCopyRoot } from "@/components/Actions";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, request } from "@/lib/api";
-import { fmt, size, useData } from "@/lib/hooks";
+import { fmt, size, useData, useSmall } from "@/lib/hooks";
 
 type DupeFile = {
   id: number; path: string; name: string; folder: string; kind: "photo" | "video"; format: string; size: number;
@@ -110,17 +110,8 @@ function GroupCard({ tab, group, onDone }: { tab: string; group: Group; onDone: 
     } finally { setBusy(false); }
   };
   const shown = FACTS.filter((fact) => files.some((f) => fact.show(f)));
-  return (
-    <article className="card dupe" aria-label={`${files.length} copies of ${files[0].name}`}>
-      <div className="head" style={{ marginBottom: 12 }}>
-        <div>
-          <h3 style={{ margin: 0 }}>{files.length} copies · {group.kinds.join(", ")}</h3>
-          <div className="sub">Keeping only the best copy frees {size(group.spare)}.{group.gains.length > 0 && ` The best copy has no ${group.gains.join(" or ")}: ${group.gains.length === 1 ? "it gets it" : "it gets them"} from another copy before the others go.`}</div>
-        </div>
-      </div>
-      <div className="copies" style={{ gridTemplateColumns: `150px repeat(${files.length}, minmax(220px, 1fr))` }}>
-        <div />
-        {files.map((f, i) => (
+  const small = useSmall();
+  const copyCard = (f: (typeof files)[number], i: number) => (
           <div key={f.id} className={`copy ${keep.has(f.id) ? "kept" : "goes"}`}>
             <button className="shot" onClick={() => setPreview(i)} aria-label={`Look at ${f.name} larger`}>
               <img src={`/api/v1/files/${f.id}/thumb.jpg?big=true`} alt="" loading="lazy" />
@@ -143,20 +134,45 @@ function GroupCard({ tab, group, onDone }: { tab: string; group: Group; onDone: 
               {f.worse.map((r) => <span key={r} className="bad">{r}</span>)}
             </div>
           </div>
-        ))}
+  );
+  const factClass = (fact: (typeof shown)[number], f: (typeof files)[number]) => {
+    const good = !!fact.better && fact.better(f, files) && !files.every((g) => fact.better!(g, files)) && differs(fact);
+    return `fact ${differs(fact) ? "diff" : ""} ${good ? "good" : ""}`;
+  };
+  return (
+    <article className="card dupe" aria-label={`${files.length} copies of ${files[0].name}`}>
+      <div className="head" style={{ marginBottom: 12 }}>
+        <div>
+          <h3 style={{ margin: 0 }}>{files.length} copies · {group.kinds.join(", ")}</h3>
+          <div className="sub">Keeping only the best copy frees {size(group.spare)}.{group.gains.length > 0 && ` The best copy has no ${group.gains.join(" or ")}: ${group.gains.length === 1 ? "it gets it" : "it gets them"} from another copy before the others go.`}</div>
+        </div>
+      </div>
+      {small ? (
+        <div className="copies stacked">
+          {files.map((f, i) => (
+            <div key={f.id} className="copy-block">
+              {copyCard(f, i)}
+              <dl>
+                {shown.map((fact) => <div key={fact.label} style={{ display: "contents" }}><dt>{fact.label}</dt><dd className={factClass(fact, f)}>{fact.show(f) ?? <span className="none">None</span>}</dd></div>)}
+                <dt>Where</dt><dd className="mono path"><span className="with-copy">{f.path}<CopyPath path={f.path} root={root} /></span></dd>
+              </dl>
+            </div>
+          ))}
+        </div>
+      ) : (
+      <div className="copies" style={{ gridTemplateColumns: `150px repeat(${files.length}, minmax(220px, 1fr))` }}>
+        <div />
+        {files.map((f, i) => copyCard(f, i))}
         {shown.map((fact) => (
           <div key={fact.label} className="fact-row" style={{ display: "contents" }}>
             <div className="fact-name">{fact.label}</div>
-            {files.map((f) => {
-              const v = fact.show(f);
-              const good = !!fact.better && fact.better(f, files) && !files.every((g) => fact.better!(g, files)) && differs(fact);
-              return <div key={f.id} className={`fact ${differs(fact) ? "diff" : ""} ${good ? "good" : ""}`}>{v ?? <span className="none">None</span>}</div>;
-            })}
+            {files.map((f) => <div key={f.id} className={factClass(fact, f)}>{fact.show(f) ?? <span className="none">None</span>}</div>)}
           </div>
         ))}
         <div className="fact-name">Where</div>
         {files.map((f) => <div key={f.id} className="fact mono path" title={f.path}><span className="with-copy">{f.path}<CopyPath path={f.path} root={root} /></span></div>)}
       </div>
+      )}
       <div className="dupe-foot">
         {problem && <Problem text={problem} />}
         {decided ? (

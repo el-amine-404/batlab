@@ -9,6 +9,7 @@ import { ApiError, post } from "@/lib/api";
 import { useData } from "@/lib/hooks";
 
 const initials = (name: string) => name.replace(/[^\p{L}\s]/gu, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+const small = () => window.matchMedia("(max-width: 700px)").matches;
 const esc = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** #/tree: the family tree, drawn from the copy of Gramps Web; #/tree/<Gramps id>: centred on that person. */
@@ -41,7 +42,7 @@ export function FamilyPage({ path }: { path: string }) {
             <h1 id="fth" style={{ fontSize: 22, margin: 0 }}>Family tree</h1>
             <div className="sub" style={{ maxWidth: "80ch" }}>
               {data ? <>{data.people.length} people in the family tree, {withPhotos} of them with photos here. </> : null}
-              Click someone to put them in the middle. The tree is kept in Gramps Web; this is a copy, made again every 5 minutes
+              Click someone to put them in the middle; drag to move, pinch or scroll to zoom. The tree is kept in Gramps Web; this is a copy, made again every 5 minutes
               {data?.synced ? `, last at ${new Date(data.synced * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : ""}.
             </div>
           </div>
@@ -86,16 +87,20 @@ function Chart({ people, main, onPick }: { people: TreePerson[]; main: string; o
       .setShowSiblingsOfMain(true);
     made.setCardHtml()
       .setCardInnerHtmlCreator((d) => {
-        const p = d.data.data as unknown as { name: string; years: string; state: string; face: number | null };
+        const p = d.data.data as unknown as { name?: string; years?: string; state?: string; face?: number | null };
+        // The other parent of a family with one: a card the chart adds, not someone of the tree.
+        if (!p.name) return `<div class="card-inner tree-card tree-card-unknown"><span class="tree-card-none" aria-hidden="true">?</span><span class="tree-card-text"><b>Not in the tree</b><span>the other parent</span></span></div>`;
         const mark = p.state === "unsure" ? `<span class="name-mark">spelling not sure</span>` : p.state === "temporary" ? `<span class="name-mark">for now</span>` : "";
         return `<div class="card-inner tree-card">
           ${p.face ? `<img src="${faceSrc(p.face)}" alt="">` : `<span class="tree-card-none" aria-hidden="true">${esc(initials(p.name))}</span>`}
-          <span class="tree-card-text"><b>${esc(p.name)}</b><span>${esc(p.years) || "&nbsp;"}</span>${mark}</span>
+          <span class="tree-card-text"><b>${esc(p.name)}</b><span>${esc(p.years ?? "") || "&nbsp;"}</span>${mark}</span>
         </div>`;
       })
-      .setOnCardClick((_e: MouseEvent, d: { data: { id: string } }) => pickRef.current(d.data.id));
+      .setOnCardClick((_e: MouseEvent, d: { data: { id: string; data: { name?: string } } }) => { if (d.data.data.name) pickRef.current(d.data.id); });
     made.updateMainId(main);
+    // A phone: the person in the middle at a size to read, not the whole tree shrunk to fit.
     made.updateTree({ initial: true });
+    if (small()) made.updateTree({ tree_position: "main_to_middle", scale: 0.9, transition_time: 0 });
     chart.current = made;
     return () => { if (box.current) box.current.innerHTML = ""; chart.current = null; };
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -104,7 +109,7 @@ function Chart({ people, main, onPick }: { people: TreePerson[]; main: string; o
     if (!made || !main) return;
     if (made.getMainDatum()?.id === main) return;
     made.updateMainId(main);
-    made.updateTree({});
+    made.updateTree(small() ? { tree_position: "main_to_middle", scale: 0.9 } : {});
   }, [main]);
   return <div className="f3 tree-chart" ref={box} />;
 }
