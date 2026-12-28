@@ -21,7 +21,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import borders, changes, dashboard, db, dupes, faces, people, runner, surnames, thermal, tiles, tree
+from . import borders, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -420,6 +420,41 @@ def create_app(settings, schedule=True) -> FastAPI:
             return fn(client)
         finally:
             adding.release()
+
+    @api.get("/tree-missing", tags=["Family tree"])
+    def family_tree_missing():
+        """Who is named here but linked to no one in the tree, each with who of the tree they may be."""
+        return tree_call(notyet.overview)
+
+    @api.post("/tree-missing/link", tags=["Family tree"])
+    def family_tree_missing_link(body: dict, who=Depends(gate.principal)):
+        """{key, gramps_id, family, confirm, seen}: links a person named here to someone of the tree; with family,
+        the family name here is written in the tree for someone who has none there. Without confirm, says what
+        it would do; with it, does it if that is still what was seen."""
+        key, gramps_id, family = str(body.get("key") or ""), str(body.get("gramps_id") or ""), bool(body.get("family"))
+
+        def work(c):
+            planned = notyet.plan_link(c, key, gramps_id, family)
+            if not body.get("confirm"):
+                return {"steps": planned["steps"], "done": False, "family_name": planned["family_name"],
+                        "family_sure": planned["family_sure"]}
+
+            def save(client):
+                again = notyet.plan_link(c, key, gramps_id, family)
+                if again["steps"] != body.get("seen"):
+                    return {"steps": again["steps"], "done": False, "changed": True}
+                if again["rename"]:
+                    tree.rename(client, tree.Tree(c), [again["rename"]])
+                    tree.sync(c, client, log)
+                known = tree.Tree(c)
+                person = known.get(gramps_id)
+                if not person:
+                    raise tree.Refused(f"{gramps_id} is not in the family tree (any more): reload the page.")
+                done_key = people.name(c, key, again["name"], gramps_id, who.name, known.name(person))
+                log.info("family tree: %s linked %s to %s", who.name, key, gramps_id)
+                return {"steps": again["steps"], "done": True, **done(done_key)}
+            return _with_tree(c, save) if planned["rename"] else save(None)
+        return tree_call(work)
 
     @api.post("/family-names/spelling", tags=["People"])
     def family_names_spelling(body: dict, who=Depends(gate.principal)):

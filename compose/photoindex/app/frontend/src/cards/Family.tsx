@@ -5,6 +5,7 @@ import "family-chart/styles/family-chart.css";
 
 import { Modal, TreeCanvas, type Draw } from "@/components/TreeCanvas";
 import { AddToTree } from "@/components/TreeForm";
+import { NotInTree, type MissingData } from "@/components/NotInTree";
 import { TreeProfile, TreeSearch, faceSrc, years, type TreeData, type TreeDetail, type TreePerson } from "@/components/TreeBits";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post } from "@/lib/api";
@@ -18,6 +19,10 @@ const esc = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(
 export function FamilyPage({ path }: { path: string }) {
   const first = path.split("/")[2] || "";
   const { data, error, reload } = useData<TreeData>("/tree", 300_000);
+  const missing = useData<MissingData>("/tree-missing", 300_000);
+  const [openKey, setOpenKey] = useState("");
+  // From the search: that person's row, opened, in sight.
+  const toMissing = (key: string) => { setOpenKey(key); setTimeout(() => document.getElementById(`nt-${key}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50); };
   const [main, setMain] = useState(first);
   // Everyone on one canvas (and editing there), or the chart around one person.
   const [view, setView] = useState<"all" | "one">(() => (localStorage.getItem("tree-view") === "one" ? "one" : "all"));
@@ -59,7 +64,7 @@ export function FamilyPage({ path }: { path: string }) {
               <button aria-pressed={view === "all"} onClick={() => show("all")}><Network size={14} aria-hidden />Everyone</button>
               <button aria-pressed={view === "one"} onClick={() => show("one")}><GitFork size={14} aria-hidden />Around one person</button>
             </div>
-            {data && <TreeSearch people={data.people} onPick={(p) => pick(p.id)} placeholder="Find someone" />}
+            {data && <TreeSearch people={data.people} onPick={(p) => pick(p.id)} placeholder="Find someone" more={missing.data?.people} onMore={toMissing} />}
             <button className="btn" onClick={sync} disabled={busy || !data?.ready} title="Read the tree from Gramps Web again now (it is read every 5 minutes anyway)"><RefreshCw size={16} aria-hidden />{busy ? "Refreshing…" : "Refresh from Gramps"}</button>
             {data?.url && <a className="btn" href={data.url} target="_blank" rel="noreferrer noopener"><ExternalLink size={16} aria-hidden />Gramps Web</a>}
           </div>
@@ -83,6 +88,8 @@ export function FamilyPage({ path }: { path: string }) {
                 </aside>}
           </div>
         )}
+        {data && missing.data && <NotInTree data={missing.data} tree={data} openKey={openKey} setOpenKey={setOpenKey}
+          onChanged={async () => { await Promise.all([reload(), missing.reload()]); }} />}
       </section>
     </main>
   );

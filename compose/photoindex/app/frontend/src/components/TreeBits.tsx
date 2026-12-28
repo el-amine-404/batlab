@@ -56,8 +56,10 @@ export const years = (p: { birth_year: number | null; death_year?: number | null
   p.birth_year || p.death_year ? `${p.birth_year ?? "?"}${p.death_year ? `–${p.death_year}` : ""}` : "";
 
 /** Search the family tree's people: each with what tells them apart (born, parents). */
-export function TreeSearch({ people, onPick, placeholder = "Search the family tree", exclude, autoFocus }: {
+export function TreeSearch({ people, onPick, placeholder = "Search the family tree", exclude, autoFocus, more, onMore }: {
   people: TreePerson[] | TreeCard[]; onPick: (p: TreeCard) => void; placeholder?: string; exclude?: string[]; autoFocus?: boolean;
+  /** Also found: people named in the photos, not in the tree (the Family page). */
+  more?: { key: string; name: string; face: number | null; state?: NameState; faces: number }[]; onMore?: (key: string) => void;
 }) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
@@ -68,6 +70,7 @@ export function TreeSearch({ people, onPick, placeholder = "Search the family tr
     .filter((p) => !exclude?.includes(p.id))
     .filter((p) => words.every((w) => `${p.name} ${p.id}`.toLowerCase().includes(w)))
     .slice(0, 40), [people, exclude, words.join(" ")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const extra = words.length && more ? more.filter((p) => words.every((w) => p.name.toLowerCase().includes(w))).slice(0, 12) : [];
   return (
     <div className="tree-search" ref={box}>
       <label className="tree-search-box">
@@ -86,7 +89,17 @@ export function TreeSearch({ people, onPick, placeholder = "Search the family tr
               </button>
             </li>
           ))}
-          {shown.length === 0 && <li className="name-list-head">No one in the family tree is named so.</li>}
+          {shown.length === 0 && <li className="name-list-head">No one in the family tree is named so{extra.length ? "; named in the photos:" : "."}</li>}
+          {extra.length > 0 && shown.length > 0 && <li className="name-list-head">Named in the photos, not in the tree yet:</li>}
+          {extra.map((p) => (
+            <li key={p.key} role="option" aria-selected={false}>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onMore?.(p.key); setOpen(false); setText(""); }}>
+                <Avatar face={p.face} name={p.name} sex="U" />
+                <span><b>{p.name}</b> <NameMark state={p.state} />
+                  <span className="sub">not in the tree yet · {p.faces} faces · add or link them</span></span>
+              </button>
+            </li>
+          ))}
         </ul>
       )}
     </div>

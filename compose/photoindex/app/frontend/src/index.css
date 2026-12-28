@@ -707,3 +707,32 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
 .fn-all .sub { font-size: 12px; }
 .count-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--acc2); color: #fff; font-size: 12px; font-weight: 700; margin-left: 4px; }
 .tf-meant { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0 0; font-size: 13px; color: var(--ink); }
+
+/* Named in photos, not in the tree yet (NotInTree, on the Family page). */
+.nt { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.nt-head { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between; }
+.nt-head h2 { display: flex; align-items: center; gap: 8px; font-size: 18px; margin: 0 0 4px; }
+.nt-head .sub { max-width: 80ch; margin: 0; }
+.nt-filter { min-width: 220px; }
+.nt-group { font-size: 14px; margin: 18px 0 8px; }
+.nt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.nt-row { border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.nt-row.open { border-color: color-mix(in srgb, var(--acc) 55%, var(--line)); }
+.nt-who { display: flex; align-items: center; gap: 12px; padding: 8px 10px; flex-wrap: wrap; }
+.nt-name { display: grid; gap: 2px; flex: 1 1 220px; min-width: 0; line-height: 1.3; }
+.nt-name .sub { font-size: 12px; }
+.nt-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.nt-chev { transition: transform .15s; }
+.nt-row.open .nt-chev { transform: rotate(180deg); }
+.nt-body { display: grid; gap: 8px; padding: 4px 12px 12px; }
+.nt-match { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 12px; background: var(--soft); }
+.nt-why { font-size: 12px; font-weight: 600; color: var(--muted); }
+.nt-why.rank-0, .nt-why.rank-1 { color: var(--good); }
+.nt-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.nt-body .tree-search { max-width: 480px; }
+.nt-plan { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--soft); }
+.nt-plan ul { margin: 0; padding-left: 18px; }
+.nt-family { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; cursor: pointer; }
+.nt-family input { margin-top: 3px; width: 18px; height: 18px; flex: none; }
+.nt-family .sub { display: block; font-size: 12px; color: var(--muted); }
+@media (max-width: 600px) { .nt-who .btn.ghost { display: none; } .nt-filter { min-width: 0; flex: 1 1 100%; } }

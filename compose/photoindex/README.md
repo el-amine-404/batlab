@@ -119,6 +119,18 @@ it changed meanwhile): read again and checked again once. Renaming a person here
 (expect); changed since in another tab, it is refused. SQLite writes go one at a time (BEGIN IMMEDIATE, WAL:
 reading never waits).
 
+### Named in photos, not in the tree yet
+
+The Family page lists who is named on the People page but linked to no one in the tree (`GET
+/api/v1/tree-missing`, notyet.py), each with who of the tree they may be, best first: the same name; the same
+first name (as it sounds, in one word or two: Siomar, Si Omar) with no family name in the tree, with one
+that looks alike, or another; a first name a letter apart, but not at the end (Oussama and Osama; Mounia and Mounir
+are a woman and a man). Someone of the tree linked to photos already is not offered (that is a join, on People).
+Nothing is linked from a guess: "It's them" shows the plan first (`POST /api/v1/tree-missing/link`), and when the
+tree has only their first name it offers to write the family name of the name here in the tree too, ticked only
+when it is a family name the tree has (Nora Hassan: Hassan may be her father). Linking is a change of the History
+(Undo); the family name written in Gramps is undone in Gramps' Revisions. The Family search finds them too.
+
 ### Family names
 
 One spelling for each family name (surnames.py, the "Family names" panel on People). It lists the family names
