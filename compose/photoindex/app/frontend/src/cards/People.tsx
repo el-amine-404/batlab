@@ -425,7 +425,7 @@ function Person({ id }: { id: string }) {
             </div>
             {treeMode === "edit" && tree && (
               <div className="tree-offer-body tree-edit">
-                <AddToTree tree={tree} edit={data.gramps_id} name={data.name} onCancel={() => setTreeMode("")}
+                <AddToTree tree={tree} edit={data.gramps_id} name={data.name} onCancel={() => setTreeMode("")} onTreeChanged={() => family.reload()}
                   onDone={() => { setTreeMode(""); family.reload(); everyone.reload(); reload(); setLast({ text: `Saved ${data.name} in the family tree.`, change: null, key: id }); }} />
               </div>
             )}

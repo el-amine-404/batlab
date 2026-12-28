@@ -109,6 +109,10 @@ father or mother of, husband or wife of (married, not married, civil union), bro
 checked in plain words first, with warnings (born before a parent, someone of that name already there, a
 husband who would also be a brother), and added in one change, under the Gramps user photoindex.
 
+Editing someone (People → a person, or the Family page → a person → Edit) is the same form, filled from Gramps,
+with "In the family tree now": their parents, brothers and sisters, partners and children, from the copy of the
+tree. Each but the brothers and sisters can be taken away there (`POST /api/v1/tree-unlink`, its plan shown first).
+
 Two people at once: on Add the tree is copied again and planned again; a plan different from the one shown
 is shown again instead of added. A family already in Gramps is changed with If-Match (Gramps answers 412 when
 it changed meanwhile): read again and checked again once. Renaming a person here sends when the page read it
@@ -125,7 +129,10 @@ names (El Ammrani, El Amrani). Short names must match exactly (Bennani and Benal
 the spelling to keep (`POST /api/v1/family-names/spelling`: names here in one change of the History, family names
 in the tree person by person with If-Match), or "They are different names" (`family_names_distinct`). Names of
 the tree in capitals (EL AMRANI, as imported) are written the usual way with `POST /api/v1/family-names/cases`.
-The forms offer the tree's family names in a list, and say "The tree writes it …" for one that only looks like it.
+The forms offer the tree's family names in their own list (TreeForm `Combo`, not a datalist: a datalist shows
+only the names starting like what is typed, and nothing at all once the field holds one): all of them, most used
+first, when the field is empty or holds one; else the ones that start like, contain or look like what is typed.
+They say "The tree writes it …" for one that only looks like it.
 
 ### History and undo
 

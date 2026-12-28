@@ -149,10 +149,10 @@ function Side({ id, url, onPick, people, onDraw, onClose, tree, onSaved }: { id:
         {data.key
           ? <a className="btn primary" href={`#/people/${data.key}`}><Images size={16} aria-hidden />Their photos</a>
           : <span className="note"><UserRound size={14} aria-hidden /> No photos linked yet: on the People page, open their group of faces and link it to {data.id}.</span>}
-        {tree.ready && <button className="btn" onClick={() => setEditing(true)}><PenLine size={16} aria-hidden />Edit: names, dates, places</button>}
+        {tree.ready && <button className="btn" onClick={() => setEditing(true)}><PenLine size={16} aria-hidden />Edit: names, dates, family</button>}
         {editing && (
           <Modal title={`Edit ${data.name}`} onClose={() => setEditing(false)} wide>
-            <AddToTree tree={tree} edit={data.id} name={data.name} onCancel={() => setEditing(false)}
+            <AddToTree tree={tree} edit={data.id} name={data.name} onCancel={() => setEditing(false)} onTreeChanged={async () => { await onSaved(); reload(); }}
               onDone={async () => { setEditing(false); await onSaved(); reload(); }} />
           </Modal>
         )}

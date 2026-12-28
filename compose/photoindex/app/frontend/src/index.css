@@ -549,6 +549,28 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
 .tf-link-what { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 14px; min-height: 40px; }
 .tf-link-who { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .tf-link-who .tree-search { flex: 1 1 260px; }
+/* Someone's relations now, in the edit form (TreeForm NowFamily). */
+.tf-now { display: grid; gap: 6px; margin: 4px 0 14px; padding: 12px; border-radius: 12px; background: var(--soft); }
+.tf-now-head { font-size: 13px; }
+.tf-now-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+.tf-now-row:first-of-type { border-top: 0; }
+.tf-now-row .tf-link-what { min-width: 150px; }
+.tf-now-who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 240px; }
+.tf-now-who .tree-of { min-height: 32px; padding: 2px 10px 2px 3px; border-color: var(--line); background: var(--card); }
+.tf-now-row > .btn { margin-left: auto; }
+.tf-now-ask { flex: 1 1 100%; display: grid; gap: 6px; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); background: var(--card); }
+.tf-now-ask ul { margin: 0; padding-left: 18px; }
+.tf-now-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+/* A field with its own list (TreeForm Combo): family names, towns. */
+.tf-combo { position: relative; }
+.tf-combo-box { position: relative; }
+.tree-form .tf-combo-box input:not([type="radio"]) { padding-right: 38px; }
+.tf-combo-open { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+.tf-combo-open:hover { background: var(--card); color: var(--ink); }
+.tf-combo-list { right: 0; min-width: 240px; max-height: 280px; z-index: 30; }
+.tf-combo-list button { justify-content: space-between; }
+.tf-combo-list button.on { background: var(--soft); }
+.tf-combo-list svg { color: var(--acc); flex: none; }
 .tf-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
 .tf-inline { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .tree-form .tf-inline select { width: auto; min-height: 34px; }

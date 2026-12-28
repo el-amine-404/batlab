@@ -1,9 +1,10 @@
-import { Baby, Briefcase, Cake, Check, CircleHelp, Flower2, GitBranchPlus, Heart, Info, MapPin, Mars, Plus, StickyNote, Trash2, TriangleAlert, UserRound, Users, UsersRound, Venus, X } from "lucide-react";
+import { Baby, Briefcase, Cake, Check, ChevronDown, CircleHelp, Flower2, GitBranchPlus, Heart, Info, MapPin, Mars, Plus, StickyNote, Trash2, TriangleAlert, UserRound, Users, UsersRound, Venus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { alikeName } from "@/components/FamilyNames";
 import { Avatar, NameMark, TreeSearch, type TreeCard, type TreeData } from "@/components/TreeBits";
 import { ApiError, post, request } from "@/lib/api";
+import { useDismiss } from "@/lib/hooks";
 
 // The form to add someone to the family tree (photoindex/tree.py check, plan, add). Guidance followed:
 // GOV.UK Design System (labels above fields, a date as day, month and year fields rather than a calendar,
@@ -124,6 +125,64 @@ function DateFields({ id, value, onChange, onBlur, error, label, locked }: { id:
   );
 }
 
+/** A text field with its own list (a datalist shows only names starting like what is typed, and in some browsers
+ * nothing until you type): the whole list when the field is empty or holds one of them, else the ones that
+ * contain or look like what is typed, first those that start so. Arrows, Enter and Escape work as in a select. */
+function Combo({ id, value, onChange, onBlur, options, alike, describedBy, invalid, maxLength, placeholder }: {
+  id: string; value: string; onChange: (v: string) => void; onBlur?: () => void; options: [string, string][]; alike?: (a: string, b: string) => boolean;
+  describedBy?: string; invalid?: boolean; maxLength: number; placeholder?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [at, setAt] = useState(-1);
+  const box = useRef<HTMLDivElement>(null);
+  useDismiss(box, open, () => setOpen(false));
+  const shown = useMemo(() => {
+    const q = value.trim().toLowerCase();
+    if (!q || options.some(([v]) => v.toLowerCase() === q)) return options;
+    const starts = options.filter(([v]) => v.toLowerCase().startsWith(q));
+    const has = options.filter(([v]) => !v.toLowerCase().startsWith(q) && v.toLowerCase().includes(q));
+    const looks = alike ? options.filter(([v]) => !v.toLowerCase().includes(q) && alike(v, value.trim())) : [];
+    return [...starts, ...has, ...looks];
+  }, [value, options, alike]);
+  const pick = (v: string) => { onChange(v); setOpen(false); setAt(-1); };
+  const keys = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) { setOpen(true); return; }
+      const n = shown.length;
+      setAt((i) => (!n ? -1 : e.key === "ArrowDown" ? (i + 1) % n : i <= 0 ? n - 1 : i - 1));
+    } else if (e.key === "Enter" && open && at >= 0 && shown[at]) { e.preventDefault(); pick(shown[at][0]); }
+    else if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
+  };
+  useEffect(() => { if (open && at >= 0) document.getElementById(`${id}-opt-${at}`)?.scrollIntoView({ block: "nearest" }); }, [open, at, id]);
+  return (
+    <div className="tf-combo" ref={box}>
+      <div className="tf-combo-box">
+        <input id={id} value={value} onChange={(e) => { onChange(e.target.value); setOpen(true); setAt(-1); }} onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
+          onBlur={onBlur} onKeyDown={keys} maxLength={maxLength} autoComplete="off" spellCheck={false} placeholder={placeholder}
+          role="combobox" aria-expanded={open && shown.length > 0} aria-controls={`${id}-list`} aria-autocomplete="list"
+          aria-activedescendant={open && at >= 0 ? `${id}-opt-${at}` : undefined} aria-invalid={invalid} aria-describedby={describedBy} />
+        {options.length > 0 && (
+          <button type="button" className="tf-combo-open" tabIndex={-1} aria-label="Show the list" onMouseDown={(e) => e.preventDefault()}
+            onClick={() => { setOpen((o) => !o); document.getElementById(id)?.focus(); }}><ChevronDown size={16} aria-hidden /></button>
+        )}
+      </div>
+      {open && shown.length > 0 && (
+        <ul className="name-list tf-combo-list" role="listbox" id={`${id}-list`}>
+          {shown.map(([v, sub], i) => (
+            <li key={v} role="option" id={`${id}-opt-${i}`} aria-selected={i === at}>
+              <button type="button" className={i === at ? "on" : undefined} tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(v)}>
+                <span><b>{v}</b>{sub && <span className="sub">{sub}</span>}</span>
+                {v.toLowerCase() === value.trim().toLowerCase() && <Check size={14} aria-hidden />}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** One relation: who, and for a child how (by birth, adopted…), for a couple what kind. */
 function LinkRow({ link, sex, tree, onChange, onRemove, error }: { link: Link; sex: Sex; tree: TreeData; onChange: (l: Link) => void; onRemove: () => void; error?: string | null }) {
   const Icon = ICON[link.relation];
@@ -168,9 +227,82 @@ function LinkRow({ link, sex, tree, onChange, onRemove, error }: { link: Link; s
   );
 }
 
+/** Someone's relations in the tree now, each with a way to take it away (POST /tree-unlink, its plan shown
+ * first): their parents, partners and children; brothers and sisters are shown, they come with the parents. */
+function NowFamily({ gid, sex, tree, onChanged }: { gid: string; sex: Sex; tree: TreeData; onChanged?: () => Promise<unknown> | void }) {
+  const person = (id: string) => tree.people.find((p) => p.id === id);
+  const [asking, setAsking] = useState<{ person: string; family: string; steps: string[]; changed?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const w = words(sex);
+  const rows = useMemo(() => {
+    const out: { key: string; relation: Relation; who: string[]; more: string; family: string; cut?: string; what?: string }[] = [];
+    for (const f of tree.families ?? []) {
+      if (f.children.includes(gid)) {
+        const parents = [f.father, f.mother].filter(Boolean);
+        const kind = KINDS.find(([v]) => v === (f.kinds[gid] || "Birth"))?.[1] ?? f.kinds[gid];
+        out.push({ key: `c-${f.id}`, relation: "child", who: parents, more: parents.length < 2 ? `${kind}, ${f.father ? "mother" : "father"} not known` : kind, family: f.id, cut: gid, what: "these parents" });
+        const sibs = f.children.filter((c) => c !== gid);
+        if (sibs.length) out.push({ key: `s-${f.id}`, relation: "sibling", who: sibs, more: "same parents", family: f.id });
+      }
+    }
+    for (const f of tree.families ?? []) {
+      if (f.father !== gid && f.mother !== gid) continue;
+      const partner = f.father === gid ? f.mother : f.father;
+      if (partner) out.push({ key: `p-${f.id}`, relation: "spouse", who: [partner], more: f.type && f.type !== "Unknown" ? TYPES.find(([v]) => v === f.type)?.[1] ?? "" : "", family: f.id, cut: gid, what: "this couple" });
+      for (const c of f.children) out.push({ key: `k-${f.id}-${c}`, relation: "parent", who: [c], more: partner ? `with ${person(partner)?.name ?? partner}` : "other parent not known", family: f.id, cut: c, what: "this child" });
+    }
+    return out;
+  }, [tree.families, tree.people, gid]); // eslint-disable-line react-hooks/exhaustive-deps
+  const send = async (cut: string, family: string, confirm: boolean) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const answer = await post<Plan>("/tree-unlink", { person: cut, family, confirm, seen: confirm ? asking?.steps : undefined });
+      if (answer.done) { setAsking(null); await onChanged?.(); return; }
+      setAsking({ person: cut, family, steps: answer.steps, changed: answer.changed });
+    } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
+  };
+  if (!tree.families) return null;
+  return (
+    <div className="tf-now" aria-label="Their relations in the tree now">
+      <b className="tf-now-head">In the family tree now</b>
+      {rows.length === 0 && <p className="tf-note"><Info size={14} aria-hidden />No relation yet.</p>}
+      {rows.map((r) => {
+        const Icon = ICON[r.relation];
+        const open = asking && asking.person === r.cut && asking.family === r.family;
+        return (
+          <div key={r.key} className={`tf-now-row${open ? " asking" : ""}`}>
+            <span className="tf-link-what"><Icon size={16} aria-hidden />{w[r.relation]}</span>
+            <span className="tf-now-who">
+              {r.who.map((id) => { const p = person(id); return (
+                <span key={id} className="tree-of"><Avatar face={p?.face} name={p?.name ?? id} sex={p?.sex ?? "U"} size={24} /><b>{p?.name ?? id}</b>{p && <NameMark state={p.state} />}</span>
+              ); })}
+              <span className="sub">{r.more}{r.more ? " · " : ""}{r.family}</span>
+            </span>
+            {r.cut && !open && <button type="button" className="btn small ghost" disabled={busy} onClick={() => send(r.cut!, r.family, false)}><X size={14} aria-hidden />Take away</button>}
+            {open && (
+              <div className="tf-now-ask" role="status">
+                {asking.changed && <p className="tf-warn"><TriangleAlert size={15} aria-hidden />The family tree changed since: this is what it would do now.</p>}
+                <ul>{asking.steps.map((x) => <li key={x}>{x}</li>)}</ul>
+                <span className="tf-now-btns">
+                  <button type="button" className="btn small danger" disabled={busy} onClick={() => send(r.cut!, r.family, true)}><Trash2 size={14} aria-hidden />{busy ? "Taking away…" : `Take ${r.what} away`}</button>
+                  <button type="button" className="btn small" disabled={busy} onClick={() => setAsking(null)}>Keep</button>
+                </span>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {problem && <p className="tf-error" role="alert">{problem}</p>}
+      {rows.some((r) => r.relation === "sibling") && <p className="tf-hint">Brothers and sisters come with the parents: to change one, edit them.</p>}
+    </div>
+  );
+}
+
 /** A person added to the family tree in one go: who they are and where they go, checked in plain words first. */
-export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCancel }: {
-  tree: TreeData; link?: string; name?: string; edit?: string; relate?: { relation: Relation; of: TreeCard[] };
+export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCancel, onTreeChanged }: {
+  tree: TreeData; link?: string; name?: string; edit?: string; relate?: { relation: Relation; of: TreeCard[] }; onTreeChanged?: () => Promise<unknown> | void;
   onDone: (gramps_id: string, key: string | null) => void; onCancel: () => void;
 }) {
   const start = useMemo(() => fromName(name), [name]);
@@ -262,6 +394,7 @@ export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCance
     if (!typed || familyNames.some(([n]) => n.toLowerCase() === typed.toLowerCase())) return null;
     return familyNames.find(([n]) => alikeName(n, typed)) ?? null;
   }, [surname, familyNames]);
+  const placeOptions = useMemo(() => (tree.places ?? []).map((p): [string, string] => [p, ""]), [tree.places]);
   if (loading) return <p className="note">Reading {name || edit} from Gramps Web…</p>;
 
   return (
@@ -281,9 +414,9 @@ export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCance
               aria-invalid={!!shown("given")} aria-describedby={shown("given") ? "tf-given-error" : undefined} />
           </Field>
           <Field id="tf-surname" label="Family name (optional)" hint={familyNames.length ? "Pick one the tree has, or write a new one" : undefined} error={shown("surname")}>
-            <input id="tf-surname" list="tf-surnames" value={surname} onChange={(e) => changed(setSurname)(e.target.value)} onBlur={touch("surname")} maxLength={80} autoComplete="off" spellCheck={false}
-              aria-invalid={!!shown("surname")} aria-describedby={`${familyNames.length ? "tf-surname-hint" : ""}${shown("surname") ? " tf-surname-error" : ""}`.trim() || undefined} />
-            <datalist id="tf-surnames">{familyNames.map(([n, count]) => <option key={n} value={n}>{count} in the tree</option>)}</datalist>
+            <Combo id="tf-surname" value={surname} onChange={changed(setSurname)} onBlur={touch("surname")} maxLength={80} alike={alikeName}
+              options={familyNames.map(([n, count]) => [n, `${count} in the tree`])} invalid={!!shown("surname")}
+              describedBy={`${familyNames.length ? "tf-surname-hint" : ""}${shown("surname") ? " tf-surname-error" : ""}`.trim() || undefined} />
             {meant && (
               <p className="tf-meant"><Info size={14} aria-hidden />The tree writes it <b>{meant[0]}</b> ({meant[1]} {meant[1] === 1 ? "person" : "people"}).
                 <button type="button" className="btn small" onClick={() => changed(setSurname)(meant[0])}>Use {meant[0]}</button></p>
@@ -318,7 +451,7 @@ export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCance
         <div className="tf-row">
           <DateFields id="tf-birth" label="Born" value={birth} onChange={changed(setBirth)} onBlur={touch("birth")} error={shown("birth")} locked={locked.birth} />
           <Field id="tf-birth-place" label="Born in (optional)" hint="A town the tree has, or a new one" icon={MapPin}>
-            <input id="tf-birth-place" list="tf-places" value={birthPlace} onChange={(e) => changed(setBirthPlace)(e.target.value)} maxLength={120} autoComplete="off" />
+            <Combo id="tf-birth-place" value={birthPlace} onChange={changed(setBirthPlace)} maxLength={120} options={placeOptions} />
           </Field>
         </div>
         <div className="tf-segments small" role="radiogroup" aria-label="Living or died">
@@ -330,16 +463,16 @@ export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCance
           <div className="tf-row">
             <DateFields id="tf-death" label="Died" value={death} onChange={changed(setDeath)} onBlur={touch("death")} error={shown("death")} locked={locked.death} />
             <Field id="tf-death-place" label="Died in (optional)" icon={MapPin}>
-              <input id="tf-death-place" list="tf-places" value={deathPlace} onChange={(e) => changed(setDeathPlace)(e.target.value)} maxLength={120} autoComplete="off" />
+              <Combo id="tf-death-place" value={deathPlace} onChange={changed(setDeathPlace)} maxLength={120} options={placeOptions} />
             </Field>
           </div>
         )}
-        <datalist id="tf-places">{(tree.places ?? []).map((p) => <option key={p} value={p} />)}</datalist>
       </section>
 
       <section className="tf-section" aria-labelledby="tf-family">
         <h3 id="tf-family"><Users size={17} aria-hidden />Family</h3>
-        <p className="tf-hint">{edit ? "Their relations now are shown above. Add new ones here (to take one away: on the Family page, Edit, then click its line): " : "Add as many as you know: "} {w.child.toLowerCase()} two parents, {w.spouse.toLowerCase()} someone, {w.parent.toLowerCase()} someone… Each is checked against the tree before anything is added.</p>
+        {edit && <NowFamily gid={edit} sex={sex} tree={tree} onChanged={onTreeChanged} />}
+        <p className="tf-hint">{edit ? "Add new ones: " : "Add as many as you know: "} {w.child.toLowerCase()} two parents, {w.spouse.toLowerCase()} someone, {w.parent.toLowerCase()} someone… Each is checked against the tree before anything is added.</p>
         {links.map((l) => (
           <LinkRow key={l.id} link={l} sex={sex} tree={tree} error={shown(`link-${l.id}`)}
             onChange={(n) => setLinks((ls) => ls.map((x) => (x.id === l.id ? n : x)))} onRemove={() => setLinks((ls) => ls.filter((x) => x.id !== l.id))} />
@@ -350,7 +483,7 @@ export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCance
             return <button key={r} type="button" className="btn small" onClick={() => addLink(r)}><Plus size={13} aria-hidden /><Icon size={15} aria-hidden />{w[r]}…</button>;
           })}
         </div>
-        {links.length === 0 && <p className="tf-note"><Info size={14} aria-hidden />No relation yet: they are added on their own, to link later.</p>}
+        {links.length === 0 && !edit && <p className="tf-note"><Info size={14} aria-hidden />No relation yet: they are added on their own, to link later.</p>}
       </section>
 
       <details className="tf-section tf-more">
