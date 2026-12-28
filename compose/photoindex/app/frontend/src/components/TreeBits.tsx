@@ -1,4 +1,4 @@
-import { RefreshCw, Search } from "lucide-react";
+import { RefreshCw, Search, UserRound } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, post } from "@/lib/api";
@@ -21,6 +21,25 @@ export type TreeData = { synced: number | null; problem: string; ready: boolean;
 export const faceSrc = (id: number) => `/api/v1/faces/${id}.jpg?v=2`;
 
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
+
+/** Two letters for someone without a photo: first and last word, digits and * left out (Fatima El Amrani: FA). */
+export function initials(name: string) {
+  const words = name.replace(/\*/g, "").split(/\s+/).filter((w) => w && !/\d/.test(w) && /\p{L}/u.test(w));
+  if (!words.length) return "";
+  const first = (w: string) => [...w].find((ch) => /\p{L}/u.test(ch))!.toUpperCase();
+  return words.length === 1 ? first(words[0]) : first(words[0]) + first(words[words.length - 1]);
+}
+
+/** A face when the person has photos here; else their initials on a circle tinted for woman, man or not known. */
+export function Avatar({ face, name, sex, size = 32 }: { face?: number | null; name: string; sex: "M" | "F" | "U"; size?: number }) {
+  if (face) return <img className="avatar" src={faceSrc(face)} alt="" width={size} height={size} />;
+  const letters = initials(name);
+  return (
+    <span className={`avatar avatar-none sex-${sex}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.4) }} aria-hidden title="No photo here yet">
+      {letters || <UserRound size={Math.round(size * 0.55)} />}
+    </span>
+  );
+}
 
 export const SEX_WORD = { M: "man", F: "woman", U: "man or woman not known" } as const;
 
@@ -60,7 +79,7 @@ export function TreeSearch({ people, onPick, placeholder = "Search the family tr
           {shown.map((p) => (
             <li key={p.id} role="option" aria-selected={false}>
               <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onPick(p); setOpen(false); setText(""); }}>
-                {"face" in p && p.face ? <img src={faceSrc(p.face)} alt="" width={32} height={32} /> : <span className={`tree-dot sex-${p.sex}`} aria-hidden />}
+                <Avatar face={"face" in p ? p.face : null} name={p.name} sex={p.sex} />
                 <span><b>{p.name}</b> <NameMark state={p.state} />
                   <span className="sub">{p.hint || "nothing else known"} · {p.id}</span></span>
               </button>
@@ -80,7 +99,7 @@ function Who({ list, onPick, people }: { list: TreeCard[]; onPick: (id: string) 
         const face = people.find((x) => x.id === p.id)?.face;
         return (
           <button key={p.id} type="button" className="tree-chip" onClick={() => onPick(p.id)} title={p.hint || p.id}>
-            {face ? <img src={faceSrc(face)} alt="" width={22} height={22} /> : <span className={`tree-dot sex-${p.sex}`} aria-hidden />}{p.name}
+            <Avatar face={face} name={p.name} sex={p.sex} size={24} />{p.name}
           </button>
         );
       })}
@@ -94,7 +113,7 @@ export function TreeProfile({ p, people, onPick, url }: { p: TreeDetail; people:
   return (
     <div className="tree-profile">
       <div className="tree-profile-head">
-        {p.face ? <img src={faceSrc(p.face)} alt="" width={64} height={64} /> : <span className={`tree-dot big sex-${p.sex}`} aria-hidden />}
+        <Avatar face={p.face} name={p.name} sex={p.sex} size={64} />
         <div>
           <b className="tree-profile-name">{p.name}</b> <NameMark state={p.state} />
           <div className="sub">{SEX_WORD[p.sex]} · <a href={`${url}/person/${p.id}`} target="_blank" rel="noreferrer noopener">{p.id} in Gramps Web</a></div>

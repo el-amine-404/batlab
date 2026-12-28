@@ -380,11 +380,11 @@ button.primary:hover { background: var(--acc); filter: brightness(1.08); }
 .tree-search-box input { border: 0; background: none; color: var(--ink); font: inherit; outline: none; flex: 1; min-height: 38px; }
 .tree-search-box:focus-within { outline: 2px solid var(--acc); outline-offset: 1px; }
 .tree-search .name-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 300px; }
-.tree-dot { width: 32px; height: 32px; border-radius: 99px; flex: none; background: var(--soft); border: 2px solid var(--line); }
-.tree-dot.big { width: 64px; height: 64px; }
-.tree-dot.sex-M { border-color: #6f9fb0; }
-.tree-dot.sex-F { border-color: #c08a92; }
-.tree-chip .tree-dot { width: 22px; height: 22px; }
+.avatar { border-radius: 99px; flex: none; object-fit: cover; }
+.avatar-none { display: inline-grid; place-items: center; font-weight: 700; letter-spacing: .02em; line-height: 1; user-select: none;
+  background: color-mix(in srgb, var(--muted) 22%, var(--card)); color: color-mix(in srgb, var(--muted) 60%, var(--ink)); }
+.avatar-none.sex-F { background: color-mix(in srgb, #c86f97 32%, var(--card)); color: color-mix(in srgb, #c86f97 45%, var(--ink)); }
+.avatar-none.sex-M { background: color-mix(in srgb, #4f8fd6 30%, var(--card)); color: color-mix(in srgb, #4f8fd6 45%, var(--ink)); }
 .tree-profile { display: grid; gap: 12px; }
 .tree-profile-head { display: flex; gap: 12px; align-items: center; }
 .tree-profile-head img { border-radius: 99px; object-fit: cover; }

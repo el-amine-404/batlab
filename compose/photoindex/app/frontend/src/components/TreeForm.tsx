@@ -1,7 +1,7 @@
 import { Baby, Briefcase, Cake, Check, CircleHelp, Flower2, GitBranchPlus, Heart, Info, MapPin, Mars, Plus, StickyNote, Trash2, TriangleAlert, UserRound, Users, UsersRound, Venus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { NameMark, TreeSearch, type TreeCard, type TreeData } from "@/components/TreeBits";
+import { Avatar, NameMark, TreeSearch, type TreeCard, type TreeData } from "@/components/TreeBits";
 import { ApiError, post, request } from "@/lib/api";
 
 // The form to add someone to the family tree (photoindex/tree.py check, plan, add). Guidance followed:
@@ -134,7 +134,7 @@ function LinkRow({ link, sex, tree, onChange, onRemove, error }: { link: Link; s
     return (p?.spouses ?? []).map((id) => tree.people.find((x) => x.id === id)).filter((x): x is NonNullable<typeof x> => !!x);
   }, [link, first, tree.people]);
   const chip = (p: TreeCard, i: number) => (
-    <span key={p.id} className="tree-of"><span className={`tree-dot sex-${p.sex}`} aria-hidden /><b>{p.name}</b> <NameMark state={p.state} /><span className="sub">{p.hint || p.id}</span>
+    <span key={p.id} className="tree-of"><Avatar face={tree.people.find((x) => x.id === p.id)?.face} name={p.name} sex={p.sex} size={28} /><b>{p.name}</b> <NameMark state={p.state} /><span className="sub">{p.hint || p.id}</span>
       <button type="button" className="icon-btn" aria-label={`Not ${p.name}`} onClick={() => onChange({ ...link, of: link.of.filter((_, j) => j !== i) })}><X size={14} /></button></span>
   );
   return (
