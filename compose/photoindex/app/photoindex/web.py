@@ -21,7 +21,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import borders, changes, dashboard, db, dupes, faces, people, runner, thermal, tiles
+from . import borders, changes, dashboard, db, dupes, faces, people, runner, thermal, tiles, tree
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -71,6 +71,8 @@ def create_app(settings, schedule=True) -> FastAPI:
                 cache.made = 0.0  # the next page shows the edits
 
             changes.start(settings, stop, fresh)
+            if family:
+                threading.Thread(target=tree.loop, args=(settings, stop, family, log), name="tree", daemon=True).start()
             # Names every place once by its commune (about 10 s on lab2), so the first page doesn't wait for it.
             threading.Thread(target=lambda: cache.get().places(), name="names", daemon=True).start()
         yield
@@ -79,6 +81,10 @@ def create_app(settings, schedule=True) -> FastAPI:
             # A run stops between two files (compose gives 2 minutes).
             await run_in_threadpool(worker.join, 110)
         accounts_db.close()
+
+    # Gramps Web, as photoindex's own user there (tree.py); None without its password in compose/.env.
+    family = tree.client_from_env()
+    tree_url = os.environ.get("PHOTOINDEX_TREE_URL", "http://family.homelab.lan").rstrip("/")
 
     app = FastAPI(title="photoindex", docs_url="/docs", redoc_url=None, openapi_url="/api/v1/openapi.json",
                   lifespan=lifespan)
@@ -317,15 +323,40 @@ def create_app(settings, schedule=True) -> FastAPI:
         finally:
             c.close()
 
+    def with_tree(c, cards):
+        """Each card's name state (* or a digit), and for a linked person what the tree says of them."""
+        known = tree.Tree(c)
+        for card in cards:
+            card["state"] = tree.name_state(card.get("name", ""))
+            person = known.get(card.get("gramps_id") or "")
+            if person:
+                card["tree"] = known.card(person)
+            elif card.get("gramps_id"):
+                card["tree"] = None  # linked to someone the tree no longer has
+        return cards
+
     @api.get("/people", tags=["People"])
     def people_overview():
         """Every person (named faces, suggestions) and every unnamed group of faces."""
-        return people_call(people.overview)
+        def work(c):
+            tree.ensure(c)
+            out = people.overview(c)
+            with_tree(c, out["people"] + out["groups"] + out["aside"])
+            return out
+        return people_call(work)
 
     @api.get("/people/{key}", tags=["People"])
     def person_faces(key: str, offset: int = 0, limit: int = 96):
         key = person_key(key)
-        return people_call(lambda c: people.faces_of(c, key, max(offset, 0), min(max(limit, 1), 3000)))
+        def work(c):
+            tree.ensure(c)
+            out = people.faces_of(c, key, max(offset, 0), min(max(limit, 1), 3000))
+            with_tree(c, [out])
+            known = tree.Tree(c)
+            person = known.get(out["gramps_id"])
+            out["tree"] = known.detail(person) if person else None
+            return out
+        return people_call(work)
 
     @api.post("/changes", summary="Files just edited, to read again (the photo tools)")
     def edited(body: dict, who=gate.need("changes")):
@@ -350,8 +381,109 @@ def create_app(settings, schedule=True) -> FastAPI:
     def person_name(key: str, body: dict, who=Depends(gate.principal)):
         """Names a person or a group: {name, gramps_id}. A group becomes a person with all its faces."""
         key = person_key(key)
-        return {"key": people_call(lambda c: people.name(c, key, str(body.get("name") or ""),
-                                                         str(body.get("gramps_id") or ""), who.name))}
+        gramps_id = str(body.get("gramps_id") or "").strip()
+
+        def work(c):
+            tree.ensure(c)
+            known = tree.Tree(c)
+            person = known.get(gramps_id)
+            if gramps_id and known.by_id and not person:
+                raise people.Refused(f"There is no {gramps_id} in the family tree.")
+            return people.name(c, key, str(body.get("name") or ""), gramps_id, who.name,
+                               known.name(person) if person else None)
+        return {"key": people_call(work)}
+
+    @api.post("/people/{key}/aside", tags=["People"])
+    def person_aside(key: str, body: dict, who=Depends(gate.principal)):
+        """{back: bool}: not sure who this group is: to the Not sure list (or back from it)."""
+        key = person_key(key)
+        return {"key": people_call(lambda c: people.set_aside(c, key, who.name, bool(body.get("back"))))}
+
+    @api.get("/photos/{file_id}/faces", tags=["People"])
+    def photo_faces(file_id: int):
+        """One photo and its faces (boxes, who), for the page's whole-photo view."""
+        found = people_call(lambda c: people.in_photo(c, file_id))
+        if not found:
+            raise HTTPException(404, "No such photo.")
+        return found
+
+    def tree_call(work):
+        c = connection()
+        try:
+            tree.ensure(c)
+            people.ensure(c)
+            return work(c)
+        except (tree.Refused, people.Refused) as error:
+            raise HTTPException(409, str(error)) from error
+        except tree.Unreachable as error:
+            raise HTTPException(502, str(error)) from error
+        finally:
+            c.close()
+
+    def faces_by_tree_id(c):
+        """Gramps id: the linked person's key and clearest face."""
+        out = {}
+        for r in c.execute("SELECT p.id, p.gramps_id, (SELECT fa.id FROM faces fa WHERE fa.person_id = p.id "
+                           "ORDER BY fa.score * MIN(fa.size_px, 256) DESC LIMIT 1) AS face FROM people p "
+                           "WHERE p.gramps_id != ''"):
+            out[r["gramps_id"]] = {"key": f"p{r['id']}", "face": r["face"]}
+        return out
+
+    @api.get("/tree", tags=["Family tree"])
+    def family_tree():
+        """The copy of the family tree: everyone with their relations, and who of them has photos here."""
+        def work(c):
+            linked = faces_by_tree_id(c)
+            return {**tree.status(c), "ready": family is not None, "url": tree_url,
+                    "people": [{**p, **linked.get(p["id"], {})} for p in tree.Tree(c).chart()]}
+        return tree_call(work)
+
+    @api.get("/tree/{gramps_id}", tags=["Family tree"])
+    def family_tree_person(gramps_id: str):
+        """Everything the tree says of one person, and their photos' key here if linked."""
+        def work(c):
+            known = tree.Tree(c)
+            person = known.get(gramps_id)
+            if not person:
+                raise HTTPException(404, f"No {gramps_id} in the family tree.")
+            return {**known.detail(person), **faces_by_tree_id(c).get(gramps_id, {})}
+        return tree_call(work)
+
+    def need_family():
+        if family is None:
+            raise HTTPException(503, "photoindex has no account in the family tree (PHOTOINDEX_GRAMPS_PASSWORD).")
+        return family
+
+    @api.post("/tree-sync", tags=["Family tree"])
+    def family_tree_sync():
+        """Copies the family tree again now."""
+        client = need_family()
+        return tree_call(lambda c: tree.sync(c, client, log))
+
+    @api.post("/tree-add", tags=["Family tree"])
+    def family_tree_add(body: dict, who=Depends(gate.principal)):
+        """{given, surname, sex: M|F|U, birth: 1994 or 1994-06-21, relation: child|parent|spouse|sibling|none, of:
+        a Gramps id, family: the family picked when asked, confirm, link: a person or group key}. Without confirm,
+        only says what would be done (steps) or asks which family (question). With confirm, adds the person to
+        the family tree, copies the tree again, and links the group of faces (link) to them."""
+        client = need_family()
+        link = person_key(str(body["link"])) if body.get("link") else None
+
+        def work(c):
+            known = tree.Tree(c)
+            planned = tree.plan(known, body)
+            if not body.get("confirm") or planned["question"]:
+                return {"steps": planned["steps"], "question": planned["question"], "done": False}
+            gramps_id = tree.add(client, known, body)
+            log.info("family tree: %s added %s (%s of %s)", who.name, gramps_id, planned["work"]["spec"]["relation"],
+                     planned["work"]["spec"]["of"] or "nobody")
+            tree.sync(c, client, log)
+            key = None
+            if link:
+                fresh = tree.Tree(c)
+                key = people.name(c, link, "", gramps_id, who.name, fresh.name(fresh.get(gramps_id)))
+            return {"steps": planned["steps"], "question": None, "done": True, "gramps_id": gramps_id, "key": key}
+        return tree_call(work)
 
     @api.post("/people/{key}/confirm", tags=["People"])
     def person_confirm(key: str, who=Depends(gate.principal)):

@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS face_groups (
 CREATE INDEX IF NOT EXISTS face_groups_grp ON face_groups(grp);
 CREATE TABLE IF NOT EXISTS face_marks (
     face_id     INTEGER NOT NULL,
-    person_id   INTEGER NOT NULL DEFAULT 0,  -- 0: not a face at all; else: not this person
+    person_id   INTEGER NOT NULL DEFAULT 0,  -- 0: not a face at all; -1: not sure who; else: not this person
     at          TEXT NOT NULL,
     by_whom     TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (face_id, person_id)
@@ -51,6 +51,7 @@ MIN_SCORE = 0.6
 NEIGHBOURS = 20
 SIMILAR = 0.5
 ROUNDS = 25
+UNSURE = -1  # face_marks: who this is isn't known yet
 
 
 def ensure(connection):
@@ -197,15 +198,16 @@ def overview(connection):
     """Every person (named faces and suggestions) and every unnamed group of two or more."""
     groups, named, rejected, not_face, people = _state(connection)
     suggested = {}
-    unnamed = []
+    unnamed, aside = [], []
     for grp, members in groups.items():
         owner = _owner(members)
         loose = [f for f, p in members if p is None and f not in not_face]
         if owner:
             suggested.setdefault(owner, []).extend(f for f in loose if (f, owner) not in rejected)
         elif len(loose) >= 2:
-            unnamed.append({"key": f"g{grp}", "name": "", "gramps_id": "", "named": 0, "suggested": len(loose),
-                            "faces": loose[:8]})
+            card = {"key": f"g{grp}", "name": "", "gramps_id": "", "named": 0, "suggested": len(loose),
+                    "faces": loose[:8]}
+            (aside if all((f, UNSURE) in rejected for f in loose) else unnamed).append(card)
     persons = []
     for pid, person in people.items():
         mine = named.get(pid, [])
@@ -216,15 +218,16 @@ def overview(connection):
                         "suggested": len(extra), "faces": (mine + extra)[:8]})
     persons.sort(key=lambda p: (p["name"] == "", -(p["named"] + p["suggested"])))
     unnamed.sort(key=lambda g: -g["suggested"])
-    paths = _paths(connection, [f for card in persons + unnamed for f in card["faces"][:4]])
-    for card in persons + unnamed:
+    aside.sort(key=lambda g: -g["suggested"])
+    paths = _paths(connection, [f for card in persons + unnamed + aside for f in card["faces"][:4]])
+    for card in persons + unnamed + aside:
         card["paths"] = [paths.get(f, (None, ""))[1] for f in card["faces"][:4]]
     alone = sum(1 for members in groups.values() if len(members) == 1 and members[0][1] is None)
     found = connection.execute(f"""
         SELECT COUNT(*), COALESCE(SUM(fa.t >= 0 OR f.kind = 'video'), 0),
                COALESCE(SUM(fa.t = -1 AND f.kind = 'photo' AND (fa.size_px < {MIN_PX} OR fa.score < {MIN_SCORE})), 0)
         FROM faces fa JOIN files f ON f.id = fa.file_id WHERE f.present = 1""").fetchone()
-    return {"people": persons, "groups": unnamed, "alone": alone,
+    return {"people": persons, "groups": unnamed, "aside": aside, "alone": alone,
             "found": found[0], "in_videos": found[1], "too_small": found[2],
             "faces": sum(len(m) for m in groups.values()), "named": sum(len(v) for v in named.values())}
 
@@ -239,16 +242,37 @@ def faces_of(connection, key, offset=0, limit=96):
                  for f, p in members if p is None and f not in not_face and (f, pid) not in rejected]
         rows = [(f, True) for f in mine] + [(f, False) for f in extra]
         person = people.get(pid, {"name": "", "gramps_id": ""})
+        aside = False
     else:
         members = groups.get(int(key[1:]), [])
         rows = [(f, False) for f, p in members if p is None and f not in not_face]
         person = {"name": "", "gramps_id": ""}
+        aside = bool(rows) and all((f, UNSURE) in rejected for f, _ in rows)
     page = rows[offset:offset + limit]
     files = _paths(connection, [f for f, _ in page])
     return {"key": key, "name": person["name"], "gramps_id": person["gramps_id"], "total": len(rows), "offset": offset,
+            "aside": aside,
             "named": sum(1 for _, n in rows if n),
             "faces": [{"id": f, "file_id": files.get(f, (None, None))[0], "path": files.get(f, (None, None))[1], "named": n}
                       for f, n in page]}
+
+
+def in_photo(connection, file_id):
+    """One photo and every face in it: where (box, 0-1 of the picture as shown) and who, as far as known."""
+    row = connection.execute("SELECT id, path FROM files WHERE id = ? AND present = 1 AND kind = 'photo'",
+                             (int(file_id),)).fetchone()
+    if not row:
+        return None
+    groups = {r["face_id"]: r["grp"] for r in connection.execute(
+        "SELECT g.face_id, g.grp FROM face_groups g JOIN faces fa ON fa.id = g.face_id WHERE fa.file_id = ?", (row["id"],))}
+    out = []
+    for f in connection.execute("SELECT fa.id, fa.x1, fa.y1, fa.x2, fa.y2, fa.person_id, p.name FROM faces fa "
+                                "LEFT JOIN people p ON p.id = fa.person_id WHERE fa.file_id = ? AND fa.t = -1 "
+                                "ORDER BY fa.x1", (row["id"],)):
+        key = f"p{f['person_id']}" if f["person_id"] else (f"g{groups[f['id']]}" if f["id"] in groups else "")
+        out.append({"id": f["id"], "box": [round(f[k], 4) for k in ("x1", "y1", "x2", "y2")], "key": key,
+                    "name": f["name"] or ""})
+    return {"file_id": row["id"], "path": row["path"], "faces": out}
 
 
 def _paths(connection, face_ids):
@@ -292,21 +316,52 @@ def _person_for(connection, key, by):
     return pid
 
 
-def name(connection, key, new_name, gramps_id, by):
-    """Names a person or a group (which then becomes a person with all its faces). Returns the person's key."""
-    new_name = _clean(new_name, 120)
+def name(connection, key, new_name, gramps_id, by, tree_name=None):
+    """Names a person or a group (which then becomes a person with all its faces), and links them to the
+    family tree by their Gramps id. A linked person is named as the tree names them (tree_name). Returns the
+    person's key."""
     gramps_id = _clean(gramps_id, 40)
+    new_name = _clean(tree_name if gramps_id and tree_name else new_name, 120)
     with db.transaction(connection):
-        same = connection.execute("SELECT id FROM people WHERE name = ? COLLATE NOCASE AND name != ''",
+        if gramps_id:
+            linked = connection.execute("SELECT id, name FROM people WHERE gramps_id = ?", (gramps_id,)).fetchall()
+            if any(f"p{r['id']}" != key for r in linked):
+                raise Refused(f"{linked[0]['name'] or 'Someone'} is already linked to {gramps_id} in the family tree: "
+                              "join this group to them instead.")
+        same = connection.execute("SELECT id, gramps_id FROM people WHERE name = ? COLLATE NOCASE AND name != ''",
                                   (new_name,)).fetchall() if new_name else []
-        if any(f"p{r['id']}" != key for r in same):
-            # Two people with one name was always a person named twice by mistake (two groups of one face).
-            raise Refused(f"There is already a person called {new_name}: join this group to them instead "
-                          "(pick their name in the list).")
+        # Two people of one name are two only when the family tree says so: each linked to their own person
+        # there (two cousins named alike). Otherwise it was always one person named twice by mistake.
+        if any(f"p{r['id']}" != key and not (gramps_id and r["gramps_id"] and r["gramps_id"] != gramps_id)
+               for r in same):
+            raise Refused(f"There is already a person called {new_name}. The same person: join this group to them "
+                          "(pick their name in the list). Someone else of the same name: link each of them to their "
+                          "own person in the family tree, and they are told apart.")
         pid = _person_for(connection, key, by)
         connection.execute("UPDATE people SET name = ?, gramps_id = ?, changed = ?, by_whom = ? WHERE id = ?",
                            (new_name, gramps_id, db.now(), by, pid))
     return f"p{pid}"
+
+
+def set_aside(connection, key, by, back=False):
+    """Don't know who this is (yet): the group's faces go to the Not sure list, out of the way; back=True puts
+    them back. Kept as marks on the faces, so it holds when the faces are grouped again."""
+    if not key.startswith("g"):
+        raise Refused("Only a group not named yet can be put aside.")
+    groups, _, _, not_face, _ = _state(connection)
+    members = groups.get(int(key[1:]))
+    if not members:
+        raise Refused("That group is gone: the faces were grouped again. Reload the page.")
+    loose = [f for f, p in members if p is None and f not in not_face]
+    with db.transaction(connection):
+        if back:
+            connection.executemany("DELETE FROM face_marks WHERE face_id = ? AND person_id = ?",
+                                   [(f, UNSURE) for f in loose])
+        else:
+            now = db.now()
+            connection.executemany("INSERT OR REPLACE INTO face_marks (face_id, person_id, at, by_whom) VALUES (?, ?, ?, ?)",
+                                   [(f, UNSURE, now, by) for f in loose])
+    return key
 
 
 def confirm(connection, key, by):

@@ -34,6 +34,12 @@ services:
       - PHOTOINDEX_SHA_DETECTOR=5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91
       - PHOTOINDEX_SHA_RECOGNISER=4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43
       - BATLAB_NOTIFY_BASE=http://apprise:8000/notify
+      # The family tree (tree.py): photoindex's own user in Gramps Web, role Editor, made 2026-12-28. Without
+      # the password the People page works as before, with no family tree.
+      - PHOTOINDEX_GRAMPS_URL=http://grampsweb:5000
+      - PHOTOINDEX_GRAMPS_USER=${PHOTOINDEX_GRAMPS_USER:-photoindex}
+      - PHOTOINDEX_GRAMPS_PASSWORD=${PHOTOINDEX_GRAMPS_PASSWORD:-}
+      - PHOTOINDEX_TREE_URL=http://family.homelab.lan
     volumes:
       - ${VOLUMES_ROOT}/photoindex:/config
       - ${DATA_ROOT}/photos/library:/library:ro

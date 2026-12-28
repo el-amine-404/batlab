@@ -5,6 +5,8 @@ its frame decoded again."""
 
 import concurrent.futures
 import io
+import json
+import math
 import os
 
 from PIL import Image
@@ -12,6 +14,19 @@ from PIL import Image
 from . import media
 
 SIZE = 192
+# A face turned more than this (lying down, a photo held upside down) is cut turned back upright, along the
+# line of its eyes: the recognition already does so (models.Faces aligns on the landmarks), the picture too.
+UPRIGHT_FROM = 25
+CROPS = "2"  # settings 'face_crops': the crops kept were cut this way (2: upright)
+
+
+def roll(landmarks, width, height):
+    """How far the face is turned, in degrees (0: upright, 180: upside down), from its eyes; 0 if unknown."""
+    try:
+        (lx, ly), (rx, ry) = json.loads(landmarks)[:2] if isinstance(landmarks, str) else landmarks[:2]
+    except (TypeError, ValueError):
+        return 0.0
+    return math.degrees(math.atan2((ry - ly) * height, (rx - lx) * width))
 
 
 def best(connection, limit=36):
@@ -37,7 +52,7 @@ def crop(connection, library, cache, face_id):
     if os.path.isfile(path):
         with open(path, "rb") as file:
             return file.read()
-    row = connection.execute("SELECT fa.x1, fa.y1, fa.x2, fa.y2, f.path FROM faces fa JOIN files f ON f.id = fa.file_id "
+    row = connection.execute("SELECT fa.x1, fa.y1, fa.x2, fa.y2, fa.landmarks, f.path FROM faces fa JOIN files f ON f.id = fa.file_id "
                              "WHERE fa.id = ? AND f.present = 1 AND f.kind = 'photo' AND fa.t = -1",
                              (int(face_id),)).fetchone()
     if not row:
@@ -51,9 +66,19 @@ def _cut(image, row, path):
     x1, y1, x2, y2 = row["x1"] * width, row["y1"] * height, row["x2"] * width, row["y2"] * height
     side = max(x2 - x1, y2 - y1) * 1.5
     cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
-    box = [int(max(0, cx - side / 2)), int(max(0, cy - side / 2)), int(min(width, cx + side / 2)),
-           int(min(height, cy + side / 2))]
-    face = image.crop(box).resize((SIZE, SIZE), Image.LANCZOS)
+    turn = roll(row["landmarks"], width, height) if "landmarks" in row.keys() else 0.0
+    if abs(turn) > UPRIGHT_FROM:
+        # A wider square, turned about the face's middle, then its centre: no corner comes out empty.
+        reach = side * 0.75
+        wide = image.crop((int(cx - reach), int(cy - reach), int(cx + reach), int(cy + reach)))
+        turned = wide.convert("RGB").rotate(turn, resample=Image.BICUBIC)
+        middle = turned.size[0] / 2
+        face = turned.crop((int(middle - side / 2), int(middle - side / 2), int(middle + side / 2),
+                            int(middle + side / 2))).resize((SIZE, SIZE), Image.LANCZOS)
+    else:
+        box = [int(max(0, cx - side / 2)), int(max(0, cy - side / 2)), int(min(width, cx + side / 2)),
+               int(min(height, cy + side / 2))]
+        face = image.crop(box).resize((SIZE, SIZE), Image.LANCZOS)
     buffer = io.BytesIO()
     face.convert("RGB").save(buffer, "JPEG", quality=85)
     data = buffer.getvalue()
@@ -65,11 +90,32 @@ def _cut(image, row, path):
     return data
 
 
+def turn_back_upright(connection, cache, log=None):
+    """Once: the crops of turned faces, cut before they were turned upright, are thrown away to be cut again."""
+    row = connection.execute("SELECT value FROM settings WHERE key = 'face_crops'").fetchone()
+    if row and row["value"] == CROPS:
+        return 0
+    gone = 0
+    for r in connection.execute("SELECT fa.id, fa.landmarks, p.width, p.height FROM faces fa "
+                                "LEFT JOIN pictures p ON p.file_id = fa.file_id WHERE fa.t = -1 AND fa.landmarks IS NOT NULL"):
+        if abs(roll(r["landmarks"], r["width"] or 1, r["height"] or 1)) > UPRIGHT_FROM:
+            try:
+                os.remove(os.path.join(cache, f"{r['id']}.jpg"))
+                gone += 1
+            except FileNotFoundError:
+                pass
+    connection.execute("INSERT OR REPLACE INTO settings VALUES ('face_crops', ?)", (CROPS,))
+    if log and gone:
+        log.info("face pictures: %d turned faces to cut again upright", gone)
+    return gone
+
+
 def prepare_crops(connection, library, cache, gate=None, progress=None, should_stop=None, log=None, workers=3):
     """Cuts every face the People page shows (grouped or named) that has no picture yet, each photo read once
     for all its faces, so the page never waits for the disk (0.8 s a photo on lab2 when cut on demand)."""
+    turn_back_upright(connection, cache, log)
     rows = connection.execute("""
-        SELECT fa.id, fa.file_id, fa.x1, fa.y1, fa.x2, fa.y2, f.path FROM faces fa JOIN files f ON f.id = fa.file_id
+        SELECT fa.id, fa.file_id, fa.x1, fa.y1, fa.x2, fa.y2, fa.landmarks, f.path FROM faces fa JOIN files f ON f.id = fa.file_id
         WHERE f.present = 1 AND f.kind = 'photo' AND fa.t = -1
           AND (fa.person_id IS NOT NULL OR fa.id IN (SELECT face_id FROM face_groups))
         ORDER BY fa.file_id""").fetchall()

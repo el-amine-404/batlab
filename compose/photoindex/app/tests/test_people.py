@@ -158,3 +158,28 @@ class PeopleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NotSureTest(PeopleTest):
+    def test_a_group_put_aside_stays_aside_when_grouped_again_and_comes_back(self):
+        key = f"g{self.group_of(self.faces['C'][0])}"
+        people.set_aside(self.c, key, "me")
+        view = people.overview(self.c)
+        self.assertEqual([g["suggested"] for g in view["groups"]], [12, 8])
+        self.assertEqual([g["suggested"] for g in view["aside"]], [5])
+        people.cluster(self.c)
+        key = f"g{self.group_of(self.faces['C'][0])}"
+        self.assertTrue(people.faces_of(self.c, key)["aside"])
+        people.set_aside(self.c, key, "me", back=True)
+        self.assertEqual(people.overview(self.c)["aside"], [])
+        with self.assertRaises(people.Refused):
+            people.set_aside(self.c, "p1", "me")
+
+    def test_a_photo_lists_its_faces_with_who(self):
+        key = people.name(self.c, f"g{self.group_of(self.faces['A'][0])}", "Anna Test", "", "me")
+        file_id = self.c.execute("SELECT file_id FROM faces WHERE id = ?", (self.faces["A"][0],)).fetchone()[0]
+        found = people.in_photo(self.c, file_id)
+        self.assertEqual(found["faces"][0]["key"], key)
+        self.assertEqual(found["faces"][0]["name"], "Anna Test")
+        self.assertEqual(found["faces"][0]["box"], [0.1, 0.1, 0.3, 0.3])
+        self.assertIsNone(people.in_photo(self.c, 99999))

@@ -1,0 +1,128 @@
+import { ArrowLeft, ExternalLink, Images, RefreshCw, UserRound } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as f3 from "family-chart";
+import "family-chart/styles/family-chart.css";
+
+import { TreeProfile, TreeSearch, faceSrc, years, type TreeData, type TreeDetail, type TreePerson } from "@/components/TreeBits";
+import { Problem, Skeleton } from "@/components/ui";
+import { ApiError, post } from "@/lib/api";
+import { useData } from "@/lib/hooks";
+
+const initials = (name: string) => name.replace(/[^\p{L}\s]/gu, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+const esc = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** #/tree: the family tree, drawn from the copy of Gramps Web; #/tree/<Gramps id>: centred on that person. */
+export function FamilyPage({ path }: { path: string }) {
+  const first = path.split("/")[2] || "";
+  const { data, error, reload } = useData<TreeData>("/tree", 300_000);
+  const [main, setMain] = useState(first);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => { if (first) setMain(first); }, [first]);
+  // With no one asked for: the person with the most relations (the middle of the family).
+  const start = useMemo(() => {
+    if (!data?.people.length) return "";
+    if (main && data.people.some((p) => p.id === main)) return main;
+    return [...data.people].sort((a, b) => b.parents.length + b.spouses.length + b.children.length - (a.parents.length + a.spouses.length + a.children.length))[0].id;
+  }, [data, main]);
+  const pick = (id: string) => { setMain(id); history.replaceState(null, "", `#/tree/${id}`); };
+  const sync = async () => {
+    setBusy(true);
+    setProblem(null);
+    try { await post("/tree-sync", {}); await reload(); } catch (e) { setProblem(e instanceof ApiError ? e.message : "Something went wrong."); } finally { setBusy(false); }
+  };
+  const withPhotos = data?.people.filter((p) => p.key).length ?? 0;
+  return (
+    <main className="wrap">
+      <section className="card" aria-labelledby="fth">
+        <nav className="trail" style={{ marginBottom: 12 }}><a href="#/people"><ArrowLeft size={14} aria-hidden /> People</a></nav>
+        <div className="head">
+          <div>
+            <h1 id="fth" style={{ fontSize: 22, margin: 0 }}>Family tree</h1>
+            <div className="sub" style={{ maxWidth: "80ch" }}>
+              {data ? <>{data.people.length} people in the family tree, {withPhotos} of them with photos here. </> : null}
+              Click someone to put them in the middle. The tree is kept in Gramps Web; this is a copy, made again every 5 minutes
+              {data?.synced ? `, last at ${new Date(data.synced * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : ""}.
+            </div>
+          </div>
+          <div className="tools">
+            {data && <TreeSearch people={data.people} onPick={(p) => pick(p.id)} placeholder="Find someone" />}
+            <button className="btn" onClick={sync} disabled={busy || !data?.ready}><RefreshCw size={16} aria-hidden />Copy again</button>
+            {data?.url && <a className="btn" href={data.url} target="_blank" rel="noreferrer noopener"><ExternalLink size={16} aria-hidden />Gramps Web</a>}
+          </div>
+        </div>
+        {data?.problem && <Problem text={`The last copy failed: ${data.problem}`} />}
+        {problem && <Problem text={problem} />}
+        {error ? <Problem text={error} /> : !data ? <Skeleton height={560} /> : data.people.length === 0 ? (
+          <div className="empty">{data.ready ? "The family tree is empty, or not copied yet." : "photoindex has no account in the family tree yet."}</div>
+        ) : (
+          <div className="tree-layout">
+            <Chart people={data.people} main={start} onPick={pick} />
+            <Side id={start} url={data.url} onPick={pick} people={data.people} />
+          </div>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function Chart({ people, main, onPick }: { people: TreePerson[]; main: string; onPick: (id: string) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const chart = useRef<ReturnType<typeof f3.createChart> | null>(null);
+  const pickRef = useRef(onPick);
+  pickRef.current = onPick;
+  const data = useMemo(() => people.map((p) => ({
+    id: p.id,
+    data: { gender: p.sex as "M" | "F", name: p.name, years: years(p), state: p.state, face: p.face ?? null },
+    rels: { parents: p.parents, spouses: p.spouses, children: p.children },
+  })), [people]);
+  useEffect(() => {
+    if (!box.current) return;
+    box.current.innerHTML = "";
+    const made = f3.createChart(box.current, data)
+      .setTransitionTime(700)
+      .setCardXSpacing(230)
+      .setCardYSpacing(150)
+      .setShowSiblingsOfMain(true);
+    made.setCardHtml()
+      .setCardInnerHtmlCreator((d) => {
+        const p = d.data.data as unknown as { name: string; years: string; state: string; face: number | null };
+        const mark = p.state === "unsure" ? `<span class="name-mark">spelling not sure</span>` : p.state === "temporary" ? `<span class="name-mark">for now</span>` : "";
+        return `<div class="card-inner tree-card">
+          ${p.face ? `<img src="${faceSrc(p.face)}" alt="">` : `<span class="tree-card-none" aria-hidden="true">${esc(initials(p.name))}</span>`}
+          <span class="tree-card-text"><b>${esc(p.name)}</b><span>${esc(p.years) || "&nbsp;"}</span>${mark}</span>
+        </div>`;
+      })
+      .setOnCardClick((_e: MouseEvent, d: { data: { id: string } }) => pickRef.current(d.data.id));
+    made.updateMainId(main);
+    made.updateTree({ initial: true });
+    chart.current = made;
+    return () => { if (box.current) box.current.innerHTML = ""; chart.current = null; };
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const made = chart.current;
+    if (!made || !main) return;
+    if (made.getMainDatum()?.id === main) return;
+    made.updateMainId(main);
+    made.updateTree({});
+  }, [main]);
+  return <div className="f3 tree-chart" ref={box} />;
+}
+
+/** What the tree says about the person in the middle, and their photos. */
+function Side({ id, url, onPick, people }: { id: string; url: string; onPick: (id: string) => void; people: TreePerson[] }) {
+  const { data, error } = useData<TreeDetail>(id ? `/tree/${id}` : null, 300_000);
+  if (error) return <aside className="tree-side"><Problem text={error} /></aside>;
+  if (!data || data.id !== id) return <aside className="tree-side"><Skeleton height={300} /></aside>;
+  return (
+    <aside className="tree-side" aria-label={data.name}>
+      <TreeProfile p={data} people={people} onPick={onPick} url={url} />
+      <div className="tree-side-end">
+        {data.key
+          ? <a className="btn primary" href={`#/people/${data.key}`}><Images size={16} aria-hidden />Their photos</a>
+          : <span className="note"><UserRound size={14} aria-hidden /> No photos linked yet: on the People page, open their group of faces and link it to {data.id}.</span>}
+      </div>
+    </aside>
+  );
+}
+

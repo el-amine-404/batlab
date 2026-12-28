@@ -357,3 +357,96 @@ button.primary:hover { background: var(--acc); filter: brightness(1.08); }
 .add-to-pop input { height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: inherit; font: inherit; }
 .name-list.in-pop { position: static; box-shadow: none; border: 0; padding: 0; min-width: 0; max-height: 280px; margin: 0; }
 .done-note { display: flex; align-items: center; gap: 8px; color: var(--good); }
+
+/* Names marked as not final: a * (spelling not sure), a digit (3amti: for now). */
+.name-mark { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 600; line-height: 1.5; vertical-align: middle;
+  background: color-mix(in srgb, var(--acc2) 16%, transparent); color: color-mix(in srgb, var(--acc2) 70%, var(--ink)); white-space: nowrap; }
+.tree-hint { color: var(--ink); opacity: .8; }
+.aside-list { margin-top: 26px; }
+.aside-list summary { cursor: pointer; list-style: none; }
+.aside-list summary::-webkit-details-marker { display: none; }
+.aside-list summary h2::before { content: "▸ "; color: var(--muted); }
+.aside-list[open] summary h2::before { content: "▾ "; }
+.aside-back { width: 100%; justify-content: center; margin-top: 6px; }
+.add-to-pop > .btn.ghost { margin-top: 6px; width: 100%; justify-content: center; }
+
+/* The family tree: search, a person's facts, the form to add someone. */
+.tree-search { position: relative; min-width: 240px; }
+.tree-search-box { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--soft); color: var(--muted); }
+.tree-search-box input { border: 0; background: none; color: var(--ink); font: inherit; outline: none; flex: 1; min-height: 38px; }
+.tree-search-box:focus-within { outline: 2px solid var(--acc); outline-offset: 1px; }
+.tree-search .name-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 300px; }
+.tree-dot { width: 32px; height: 32px; border-radius: 99px; flex: none; background: var(--soft); border: 2px solid var(--line); }
+.tree-dot.big { width: 64px; height: 64px; }
+.tree-dot.sex-M { border-color: #6f9fb0; }
+.tree-dot.sex-F { border-color: #c08a92; }
+.tree-chip .tree-dot { width: 22px; height: 22px; }
+.tree-profile { display: grid; gap: 12px; }
+.tree-profile-head { display: flex; gap: 12px; align-items: center; }
+.tree-profile-head img { border-radius: 99px; object-fit: cover; }
+.tree-profile-name { font-size: 18px; }
+.tree-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; font-size: 14px; }
+.tree-facts dt { color: var(--muted); }
+.tree-facts dd { margin: 0; }
+.tree-fact-row { display: contents; }
+.tree-who { display: flex; flex-wrap: wrap; gap: 6px; }
+.tree-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 2px 10px 2px 3px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+.tree-chip:hover { border-color: var(--acc); }
+.tree-chip img { border-radius: 99px; object-fit: cover; }
+.tree-notes { font-size: 13px; color: var(--muted); display: grid; gap: 4px; }
+.tree-notes b { color: var(--ink); }
+.tree-notes p { margin: 0; }
+.tree-linked { display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: flex-start; border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin: 6px 0 16px; }
+.tree-linked .tree-profile { flex: 1 1 420px; }
+.tree-linked-end { display: grid; gap: 8px; flex: 0 1 260px; }
+.tree-offer { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; margin: 0 0 16px; }
+.tree-offer-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.tree-offer-body { padding-top: 6px; display: grid; gap: 6px; max-width: 640px; }
+.tree-add { display: grid; gap: 12px; }
+.tree-add-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.tree-add label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.tree-add input:not([type="radio"]), .tree-add select { min-height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--soft); color: inherit; font: inherit; font-weight: 400; }
+.tree-add fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; }
+.tree-add legend { font-size: 13px; font-weight: 600; padding: 0; margin-bottom: 4px; width: 100%; }
+.tree-add fieldset label { display: flex; align-items: center; gap: 6px; font-weight: 400; font-size: 14px; }
+.tree-of { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px 0 12px; border-radius: 12px; border: 1px solid var(--acc); }
+.tree-plan { border-radius: 12px; background: var(--accsoft); padding: 12px 14px; display: grid; gap: 6px; font-size: 14px; }
+.tree-plan ul { margin: 0; padding-left: 20px; }
+.tree-plan fieldset { flex-direction: column; }
+.tree-add-end { display: flex; gap: 8px; }
+
+/* The family tree page: the picture, and the person in the middle beside it. */
+.tree-layout { display: grid; grid-template-columns: 1fr 320px; gap: 16px; }
+@media (max-width: 900px) { .tree-layout { grid-template-columns: 1fr; } }
+.f3.tree-chart { height: max(520px, calc(100vh - 250px)); border-radius: 16px; overflow: hidden; position: relative;
+  --background-color: var(--soft); --text-color: var(--ink); --male-color: #6f9fb0; --female-color: #c08a92; --genderless-color: #8b8b95;
+  background: var(--soft); color: var(--ink); font-family: inherit; }
+.tree-side { border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: grid; gap: 14px; align-content: start; }
+.tree-side-end { display: grid; gap: 8px; }
+.tree-side-end .note { display: flex; gap: 6px; align-items: flex-start; }
+/* The page's own .card (a panel) is not the chart's card. */
+.f3 div.card { background: none; border: 0; padding: 0; border-radius: 0; }
+.f3 div.card .card-inner.tree-card { background-color: var(--card); }
+.f3 .tree-card { display: flex; align-items: center; gap: 10px; width: 200px; padding: 8px 10px 8px 8px; border-radius: 14px; background: var(--card); color: var(--ink);
+  border: 1px solid var(--line); border-left: 5px solid var(--genderless-color); box-shadow: 0 2px 10px rgba(0,0,0,.12); cursor: pointer; text-align: left; }
+.f3 .card-male .tree-card { border-left-color: var(--male-color); }
+.f3 .card-female .tree-card { border-left-color: var(--female-color); }
+.f3 .card-main .tree-card { outline: 2px solid var(--acc); outline-offset: 2px; }
+.f3 .tree-card img, .f3 .tree-card-none { width: 46px; height: 46px; border-radius: 99px; object-fit: cover; flex: none; background: var(--soft); }
+.f3 .tree-card-none { display: grid; place-items: center; font-weight: 700; font-size: 15px; color: var(--muted); border: 2px solid var(--line); }
+.f3 .card-male .tree-card-none { border-color: var(--male-color); }
+.f3 .card-female .tree-card-none { border-color: var(--female-color); }
+.f3 .tree-card-text { display: grid; gap: 1px; font-size: 13px; line-height: 1.3; min-width: 0; }
+.f3 .tree-card-text b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f3 .tree-card-text > span:not(.name-mark) { color: var(--muted); }
+.f3 .tree-card .name-mark { justify-self: start; }
+
+/* The whole photo: every face found framed, the one looked at in colour. */
+.photo-frame { position: relative; display: block; width: fit-content; margin: 0 auto; line-height: 0; }
+.photo-frame img { display: block; }
+.face-box { position: absolute; border: 2px solid rgba(255,255,255,.75); border-radius: 6px; box-shadow: 0 0 0 1px rgba(0,0,0,.4); line-height: 1.3; text-decoration: none; }
+.face-box.mine { border-color: var(--acc); border-width: 3px; }
+.face-box span { position: absolute; left: -2px; top: calc(100% + 3px); padding: 1px 6px; border-radius: 6px; background: rgba(0,0,0,.7); color: #fff; font-size: 12px; white-space: nowrap; }
+.face-box.mine span { background: var(--acc); color: #000; }
+a.face-box:hover { border-color: #fff; }
+.photo-toggle { display: inline-flex; gap: 6px; align-items: center; color: #eee; font-size: 14px; margin-left: auto; }

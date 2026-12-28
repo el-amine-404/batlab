@@ -99,6 +99,35 @@ pairs of different photos:
   into ONNX from Meta's TorchScript file, giving the same numbers (cosine 1.0);
   buffalo_l comes from Immich's copy on Hugging Face (`immich-app/buffalo_l`).
 
+## Family tree
+
+Gramps Web (compose/grampsweb) is the one place family facts live; photoindex reads it and adds to it as its own
+Gramps user, `photoindex` (role Editor, password `PHOTOINDEX_GRAMPS_PASSWORD` in compose/.env). Every change it
+makes shows under that name in Gramps Web's Revisions, where it can be undone.
+
+- **The copy** (tree.py): people, families and notes, copied into `tree_people` and `tree_families` at start and
+  every 5 minutes (or "Copy again" on the Family page). A problem is kept and shown; the last copy stays.
+- **Linking**: a group of faces is linked to a person of the tree by their Gramps id (`people.gramps_id`). The
+  linked person is named as the tree names them, and their card shows what tells namesakes apart ("born 1994 ·
+  son of Karim"). Two people of one name are allowed only when each is linked to their own person in the tree;
+  one person of the tree is linked to one group (linking a second joins them).
+- **Adding someone** (`POST /api/v1/tree-add`): first name, family name, man or woman, born (a year or a date), and
+  child, parent, spouse or brother or sister of someone (or no one yet). It is planned first in plain words, and
+  done only when confirmed. A relation is never guessed: when the person has two families the page asks which,
+  and a parent's place already taken is refused. The person (with their birth) and a new family go to Gramps in
+  one change (`POST /api/objects/`); joining a family already there is a second change to that family.
+- **Names not final**: a `*` (spelling not sure) or a digit (3amti, l7ala9: a word for the relation, for now) is
+  shown with a mark, and such names will not be written into the photos.
+- **Family page** (`#/tree`): the tree drawn with family-chart (d3), faces from the linked groups, the person in
+  the middle and their facts beside it.
+
+Not sure who a group is: "Not sure who" puts it aside (marks on its faces, `face_marks.person_id = -1`), under a
+list at the bottom of People, and it stays aside when the faces are grouped again. Under each face, the whole
+photo opens with every face found framed and named.
+
+Faces turned more than 25° (lying down, upside down) are cut upright along the line of their eyes, as the
+recognition already does; crops cut before were thrown away once (setting `face_crops` = 2) to be cut again.
+
 ## Bit rot
 
 A file counts as rotten only on two pieces of evidence: two reads from the

@@ -1,20 +1,21 @@
-import { ArrowLeft, Check, Combine, ExternalLink, ImageOff, PenLine, RefreshCw, Save, UserPlus, UserX, X } from "lucide-react";
+import { ArrowLeft, Check, CircleHelp, Combine, GitBranch, GitBranchPlus, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, Undo2, Unlink, UserPlus, UserX, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 import { Pager } from "@/components/Pager";
+import { PhotoView } from "@/components/PhotoView";
+import { AddToTree, NameMark, TreeProfile, TreeSearch, faceSrc, type NameState, type TreeCard, type TreeData, type TreeDetail } from "@/components/TreeBits";
 import { fmt, useData, useDismiss, usePersisted, useTabState } from "@/lib/hooks";
 
-type Card = { key: string; name: string; gramps_id: string; named: number; suggested: number; faces: number[]; paths: string[] };
-type Overview = { people: Card[]; groups: Card[]; alone: number; faces: number; named: number; found: number; in_videos: number; too_small: number };
+type Card = { key: string; name: string; gramps_id: string; named: number; suggested: number; faces: number[]; paths: string[]; state?: NameState; tree?: TreeCard | null };
+type Overview = { people: Card[]; groups: Card[]; aside: Card[]; alone: number; faces: number; named: number; found: number; in_videos: number; too_small: number };
 type Face = { id: number; file_id: number; path: string | null; named: boolean };
-type Detail = { key: string; name: string; gramps_id: string; total: number; offset: number; named: number; faces: Face[] };
+type Detail = { key: string; name: string; gramps_id: string; total: number; offset: number; named: number; faces: Face[]; aside: boolean; state?: NameState; tree: TreeDetail | null };
 
-// The family tree (Gramps Web) shows a person at /person/<their id>.
-const TREE = "https://family.homelab.lan";
-const GRAMPS_ID = /^I\d+$/;
+/** What tells two people of one name apart: the family tree's born and parents, else the faces. */
+const told = (c: Card) => c.tree?.hint || (c.gramps_id ? c.gramps_id : "");
 
 const GROUP_SIZES = ["24", "48", "96", "192"] as const;
 const FACE_SIZES = ["48", "96", "192", "480"] as const;
@@ -78,6 +79,18 @@ function Everyone() {
       setDone(`Named ${name}${c ? ` (${fmt(c.named + c.suggested)} faces)` : ""}. It is now under Named.`);
     } catch (e) { setProblem(said(e)); } finally { setBusy(null); }
   };
+  // Not sure who: the group goes to the list at the bottom, out of the way, and can come back.
+  const aside = async (key: string, back: boolean) => {
+    setBusy(back ? "Putting back…" : "Putting aside…");
+    setProblem(null);
+    setDone(null);
+    try {
+      await post(`/people/${key}/aside`, { back });
+      setPicked((p) => p.filter((k) => k !== key));
+      await reload();
+      setDone(back ? "Put back with the groups not named yet." : "Put aside under Not sure who, at the bottom of the page.");
+    } catch (e) { setProblem(said(e)); } finally { setBusy(null); }
+  };
   const merge = async (into: string) => {
     setBusy("Merging…");
     setProblem(null);
@@ -100,7 +113,10 @@ function Everyone() {
             Nothing is written to the photos from here: names go into their tags later, after you agree the plan.
           </div>
         </div>
-        <div className="tools"><button className="btn" onClick={regroup} disabled={!!busy}><RefreshCw size={16} aria-hidden />Group again</button></div>
+        <div className="tools">
+          <a className="btn" href="#/tree"><GitBranch size={16} aria-hidden />Family tree</a>
+          <button className="btn" onClick={regroup} disabled={!!busy}><RefreshCw size={16} aria-hidden />Group again</button>
+        </div>
       </div>
       {busy && <p className="note" role="status">{busy}</p>}
       {done && !busy && <p className="note done-note" role="status"><Check size={15} aria-hidden />{done}<button className="icon-btn" aria-label="Close" onClick={() => setDone(null)}><X size={14} /></button></p>}
@@ -116,8 +132,14 @@ function Everyone() {
           <div className="ppl">{data.people.map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
           <h2 className="ppl-h" id="not-named">Not named yet <span className="sub">{fmt(data.groups.length)} {data.groups.length === 1 ? "group" : "groups, biggest first"}{data.alone ? ` · ${fmt(data.alone)} faces alike no other` : ""}</span></h2>
           <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" sizes={GROUP_SIZES.map(Number)} onSize={resize} unit="groups a page" />
-          <div className="ppl">{data.groups.slice(shownPage * GROUPS_PAGE, (shownPage + 1) * GROUPS_PAGE).map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} people={data.people} onAdd={addTo} onName={nameGroup} busy={!!busy} />)}</div>
+          <div className="ppl">{data.groups.slice(shownPage * GROUPS_PAGE, (shownPage + 1) * GROUPS_PAGE).map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} people={data.people} onAdd={addTo} onName={nameGroup} onAside={() => aside(c.key, false)} busy={!!busy} />)}</div>
           <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" sizes={GROUP_SIZES.map(Number)} onSize={resize} unit="groups a page" />
+          {data.aside.length > 0 && (
+            <details className="aside-list">
+              <summary><h2 className="ppl-h">Not sure who <span className="sub">{fmt(data.aside.length)} {data.aside.length === 1 ? "group" : "groups"} put aside: open one to see the whole photos, or put it back</span></h2></summary>
+              <div className="ppl">{data.aside.map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} people={data.people} onAdd={addTo} onName={nameGroup} onBack={() => aside(c.key, true)} busy={!!busy} />)}</div>
+            </details>
+          )}
         </>
       )}
     </section>
@@ -146,7 +168,7 @@ function JoinPanel({ picked, busy, onJoin, onClear, onDrop, people, onAdd }: {
       <div className="join-list">
         {picked.map((c) => (
           <span key={c.key} className="join-item" title={`${fmt(c.named + c.suggested)} faces`}>
-            {c.faces[0] !== undefined && <img src={`/api/v1/faces/${c.faces[0]}.jpg`} alt="" width={26} height={26} />}
+            {c.faces[0] !== undefined && <img src={faceSrc(c.faces[0])} alt="" width={26} height={26} />}
             {c.name || "Not named"}
             <button className="icon-btn" aria-label={`Leave out ${c.name || "this group"}`} onClick={() => onDrop(c.key)}><X size={13} /></button>
           </span>
@@ -173,8 +195,8 @@ function JoinPanel({ picked, busy, onJoin, onClear, onDrop, people, onAdd }: {
 }
 
 /** A button that opens the people already named, searchable; picking one adds to them. */
-function AddTo({ people, busy, label, onPick, small, onNew }: {
-  people: Card[]; busy: boolean; label: string; onPick: (person: Card) => void; small?: boolean; onNew?: (name: string) => void;
+function AddTo({ people, busy, label, onPick, small, onNew, onAside }: {
+  people: Card[]; busy: boolean; label: string; onPick: (person: Card) => void; small?: boolean; onNew?: (name: string) => void; onAside?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
@@ -182,8 +204,10 @@ function AddTo({ people, busy, label, onPick, small, onNew }: {
   useDismiss(box, open, () => setOpen(false));
   const typed = text.trim().replace(/\s+/g, " ");
   const shown = people.filter((p) => p.name.toLowerCase().includes(typed.toLowerCase())).slice(0, 30);
-  const same = people.find((p) => p.name.trim().toLowerCase() === typed.toLowerCase());
-  const fresh = onNew && typed && !same ? typed : null;
+  // Two cousins of one name: neither is picked for you, each shows what tells them apart.
+  const namesakes = people.filter((p) => p.name.trim().toLowerCase() === typed.toLowerCase());
+  const same = namesakes.length === 1 ? namesakes[0] : undefined;
+  const fresh = onNew && typed && !namesakes.length ? typed : null;
   const enter = () => {
     if (same) onPick(same);
     else if (fresh) onNew!(fresh);
@@ -206,39 +230,43 @@ function AddTo({ people, busy, label, onPick, small, onNew }: {
               <PenLine size={14} aria-hidden />Name this group “{fresh}”
             </button>
           )}
-          {onNew && shown.length > 0 && <div className="name-list-head">{same ? `${same.name} is already named: pick to add this group to them` : typed ? "Or add to someone already named" : "Already named: pick one to add this group to them"}</div>}
+          {onNew && shown.length > 0 && <div className="name-list-head">{namesakes.length > 1 ? `${namesakes.length} people are named ${namesakes[0].name}: pick the right one` : same ? `${same.name} is already named: pick to add this group to them` : typed ? "Or add to someone already named" : "Already named: pick one to add this group to them"}</div>}
           <ul className="name-list in-pop" role="listbox">
             {shown.map((p) => (
               <li key={p.key} role="option" aria-selected={false}>
                 <button type="button" onClick={() => { onPick(p); setOpen(false); }}>
-                  {p.faces[0] !== undefined && <img src={`/api/v1/faces/${p.faces[0]}.jpg`} alt="" width={32} height={32} />}
-                  <span><b>{p.name}</b><span className="sub">{fmt(p.named + p.suggested)} faces{p.gramps_id ? ` · ${p.gramps_id}` : ""}</span></span>
+                  {p.faces[0] !== undefined && <img src={faceSrc(p.faces[0])} alt="" width={32} height={32} />}
+                  <span><b>{p.name}</b> <NameMark state={p.state} /><span className="sub">{fmt(p.named + p.suggested)} faces{told(p) ? ` · ${told(p)}` : ""}</span></span>
                 </button>
               </li>
             ))}
             {shown.length === 0 && !onNew && <li className="name-list-head">No one named so.</li>}
           </ul>
+          {onAside && <button type="button" className="btn small ghost" onClick={() => { onAside(); setOpen(false); }}><CircleHelp size={14} aria-hidden />Not sure who: put aside</button>}
         </div>
       )}
     </div>
   );
 }
 
-function PersonCard({ c, picked, onPick, people, onAdd, onName, busy }: {
+function PersonCard({ c, picked, onPick, people, onAdd, onName, onAside, onBack, busy }: {
   c: Card; picked: boolean; onPick: (k: string) => void; people?: Card[]; onAdd?: (keys: string[], person: Card) => void;
-  onName?: (key: string, name: string) => void; busy?: boolean;
+  onName?: (key: string, name: string) => void; onAside?: () => void; onBack?: () => void; busy?: boolean;
 }) {
   const total = c.named + c.suggested;
   return (
     <div className={`ppl-card${picked ? " picked" : ""}`}>
       <a href={`#/people/${c.key}`} className="ppl-faces" aria-label={`${c.name || "Unnamed group"}, ${total} faces`}>
-        {c.faces.slice(0, 4).map((f, i) => <img key={f} src={`/api/v1/faces/${f}.jpg`} alt="" title={c.paths?.[i] ?? ""} loading="lazy" width={96} height={96} />)}
+        {c.faces.slice(0, 4).map((f, i) => <img key={f} src={faceSrc(f)} alt="" title={c.paths?.[i] ?? ""} loading="lazy" width={96} height={96} />)}
       </a>
       <div className="ppl-text">
         <a href={`#/people/${c.key}`}><b>{c.name || "Who is this?"}</b></a>
-        <span className="sub">{fmt(total)} faces{c.named && c.suggested ? ` · ${fmt(c.suggested)} to check` : ""}{c.gramps_id ? ` · ${c.gramps_id}` : ""}</span>
+        {c.state && <span><NameMark state={c.state} /></span>}
+        {c.tree?.hint && <span className="sub tree-hint" title="From the family tree">{c.tree.hint}</span>}
+        <span className="sub">{fmt(total)} faces{c.named && c.suggested ? ` · ${fmt(c.suggested)} to check` : ""}{c.gramps_id ? ` · ${c.gramps_id}` : ""}{c.gramps_id && c.tree === null ? " (not in the tree any more)" : ""}</span>
       </div>
-      {people && onAdd && onName && <AddTo people={people} busy={!!busy} label="Name…" small onPick={(person) => onAdd([c.key], person)} onNew={(name) => onName(c.key, name)} />}
+      {people && onAdd && onName && <AddTo people={people} busy={!!busy} label="Name…" small onPick={(person) => onAdd([c.key], person)} onNew={(name) => onName(c.key, name)} onAside={onAside} />}
+      {onBack && <button className="btn small ghost aside-back" onClick={onBack} disabled={busy}><Undo2 size={14} aria-hidden />Put back</button>}
       <label className="ppl-pick" title="Tick to join with another group"><input type="checkbox" checked={picked} onChange={() => onPick(c.key)} /><span className="visually-hidden">Join {c.name || "this group"} with another group</span></label>
     </div>
   );
@@ -253,34 +281,56 @@ function Person({ id }: { id: string }) {
   const { data, error, reload } = useData<Detail>(`/people/${id}?offset=${page * FACES_PAGE}&limit=${FACES_PAGE}`, 300_000);
   const turn = (n: number) => { setPage(n); document.getElementById("faces-top")?.scrollIntoView({ block: "start", behavior: "smooth" }); };
   const everyone = useData<Overview>("/people", 120_000);
+  const family = useData<TreeData>("/tree", 300_000);
   const [listOpen, setListOpen] = useState(false);
   const [name, setName] = useState("");
-  const [tree, setTree] = useState("");
+  const [chosen, setChosen] = useState<string | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => { if (data) { setName(data.name); setTree(data.gramps_id); } }, [data?.key, data?.name, data?.gramps_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [treeMode, setTreeMode] = useState<"" | "link" | "add">("");
+  const [whole, setWhole] = useState<Face | null>(null);
+  useEffect(() => { if (data) { setName(data.name); setChosen(null); } }, [data?.key, data?.name]); // eslint-disable-line react-hooks/exhaustive-deps
   const act = async (work: () => Promise<{ key: string }>) => {
     setBusy(true);
     setProblem(null);
     try {
       const { key } = await work();
       setPicked([]);
+      setTreeMode("");
       if (key !== id) go(`#/people/${key}`);
       else await reload();
     } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
   };
+  const linked = !!data?.gramps_id;
   // Someone already named so (another person): saving joins this group to them instead of naming it twice.
+  // Two of that name (cousins, each linked to the tree): the one picked in the list.
   const others = (everyone.data?.people ?? []).filter((c) => c.key !== id && c.name);
-  const sameName = others.find((c) => c.name.trim().toLowerCase() === name.trim().replace(/\s+/g, " ").toLowerCase());
+  const typed = name.trim().replace(/\s+/g, " ").toLowerCase();
+  const namesakes = others.filter((c) => c.name.trim().toLowerCase() === typed);
+  const sameName = namesakes.length === 1 ? namesakes[0] : namesakes.find((c) => c.key === chosen);
   const matches = others.filter((c) => !name.trim() || c.name.toLowerCase().includes(name.trim().toLowerCase())).slice(0, 12);
   const save = () => sameName
     ? act(() => post<{ key: string }>("/people-merge", { keys: [id, sameName.key], into: sameName.key }))
-    : act(() => request<{ key: string }>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name, gramps_id: tree }) }));
+    : act(() => request<{ key: string }>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name, gramps_id: data?.gramps_id ?? "" }) }));
+  const link = (gramps_id: string, treeName: string) => {
+    // Linked already to a group here: this group joins it, rather than one person twice.
+    const holder = (everyone.data?.people ?? []).find((c) => c.key !== id && c.gramps_id === gramps_id);
+    return holder
+      ? act(() => post<{ key: string }>("/people-merge", { keys: [id, holder.key], into: holder.key }))
+      : act(() => request<{ key: string }>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: treeName, gramps_id }) }));
+  };
+  const unlink = () => act(() => request<{ key: string }>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: data?.name ?? "", gramps_id: "" }) }));
   const out = (notAFace: boolean) => act(() => post(`/people/${id}/remove`, { faces: picked, not_a_face: notAFace }));
   const confirm = () => act(() => post(`/people/${id}/confirm`, {}));
+  const aside = (back: boolean) => act(async () => { await post(`/people/${id}/aside`, { back }); if (!back) go("#/people"); return { key: id }; });
   const toggle = (f: number) => setPicked((p) => (p.includes(f) ? p.filter((x) => x !== f) : [...p, f]));
   const suggested = data ? data.total - data.named : 0;
+  const tree = family.data;
+  const openTree = (gid: string) => {
+    const holder = tree?.people.find((p) => p.id === gid)?.key;
+    go(holder ? `#/people/${holder}` : `#/tree/${gid}`);
+  };
   return (
     <section className="card" aria-labelledby="one">
       <nav className="trail" style={{ marginBottom: 12 }}><a href="#/people"><ArrowLeft size={14} aria-hidden /> People</a></nav>
@@ -288,39 +338,84 @@ function Person({ id }: { id: string }) {
         <>
           <div className="head">
             <div>
-              <h1 id="one" style={{ fontSize: 22, margin: 0 }}>{data.name || "Who is this?"}</h1>
-              <div className="sub">{fmt(data.total)} faces{data.named ? ` · ${fmt(data.named)} named` : ""}{suggested && data.named ? ` · ${fmt(suggested)} suggested, look alike` : ""}</div>
+              <h1 id="one" style={{ fontSize: 22, margin: 0 }}>{data.name || "Who is this?"} <NameMark state={data.state} /></h1>
+              <div className="sub">{fmt(data.total)} faces{data.named ? ` · ${fmt(data.named)} named` : ""}{suggested && data.named ? ` · ${fmt(suggested)} suggested, look alike` : ""}
+                {data.aside ? " · put aside: not sure who" : ""}</div>
+            </div>
+            <div className="tools">
+              {data.key.startsWith("g") && (data.aside
+                ? <button className="btn" onClick={() => aside(true)} disabled={busy}><Undo2 size={16} aria-hidden />Put back</button>
+                : <button className="btn" onClick={() => aside(false)} disabled={busy} title="Out of the way, under Not sure who at the bottom of People"><CircleHelp size={16} aria-hidden />Not sure who</button>)}
             </div>
           </div>
-          <form className="ppl-form" onSubmit={(e) => { e.preventDefault(); save(); }}>
-            <div className="name-pick">
-              <label>Name<input value={name} onChange={(e) => { setName(e.target.value); setListOpen(true); }} onFocus={() => setListOpen(true)}
-                onBlur={() => setTimeout(() => setListOpen(false), 150)} onKeyDown={(e) => { if (e.key === "Escape") setListOpen(false); }}
-                maxLength={120} placeholder="First name and family name" autoComplete="off" role="combobox" aria-expanded={listOpen && matches.length > 0} aria-controls="named-list" /></label>
-              {listOpen && matches.length > 0 && (
-                <ul id="named-list" className="name-list" role="listbox" aria-label="Already named">
-                  <li className="name-list-head" aria-hidden>Already named · pick one to join this group to them</li>
-                  {matches.map((c) => (
-                    <li key={c.key} role="option" aria-selected={sameName?.key === c.key}>
-                      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setName(c.name); setListOpen(false); }}>
-                        {c.faces[0] !== undefined && <img src={`/api/v1/faces/${c.faces[0]}.jpg`} alt="" width={32} height={32} />}
-                        <span><b>{c.name}</b><span className="sub">{fmt(c.named + c.suggested)} faces{c.gramps_id ? ` · ${c.gramps_id}` : ""}</span></span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+          {linked && data.tree ? (
+            <div className="tree-linked">
+              <TreeProfile p={{ ...data.tree, face: data.tree.face ?? data.faces[0]?.id }} people={tree?.people ?? []} onPick={openTree} url={tree?.url ?? ""} />
+              <div className="tree-linked-end">
+                <a className="btn" href={`#/tree/${data.gramps_id}`}><GitBranch size={16} aria-hidden />See in the family tree</a>
+                <button className="btn" onClick={unlink} disabled={busy}><Unlink size={16} aria-hidden />Unlink</button>
+                <p className="note">The name and the facts come from the family tree: change them there, and this page follows within 5 minutes.</p>
+              </div>
             </div>
-            <label>Family tree id<input value={tree} onChange={(e) => setTree(e.target.value.trim())} maxLength={40} placeholder="I0042" autoComplete="off" /></label>
-            {sameName
-              ? <button className="btn primary" disabled={busy}><Combine size={16} aria-hidden />Join to {sameName.name}</button>
-              : <button className="btn primary" disabled={busy || (name === data.name && tree === data.gramps_id)}><Save size={16} aria-hidden />Save</button>}
-            {GRAMPS_ID.test(data.gramps_id) && <a className="btn" href={`${TREE}/person/${data.gramps_id}`} target="_blank" rel="noreferrer noopener"><ExternalLink size={16} aria-hidden />Open in the family tree</a>}
-          </form>
-          <p className="note" style={{ margin: "6px 0 14px" }}>
-            {sameName ? <>{sameName.name} is already a person ({fmt(sameName.named + sameName.suggested)} faces): this group's {fmt(data.total)} faces join them.</>
-              : "The id is the one the family tree shows on the person's page (I followed by digits)."}
-          </p>
+          ) : (
+            <>
+              <form className="ppl-form" onSubmit={(e) => { e.preventDefault(); save(); }}>
+                <div className="name-pick">
+                  <label>Name<input value={name} onChange={(e) => { setName(e.target.value); setChosen(null); setListOpen(true); }} onFocus={() => setListOpen(true)}
+                    onBlur={() => setTimeout(() => setListOpen(false), 150)} onKeyDown={(e) => { if (e.key === "Escape") setListOpen(false); }}
+                    maxLength={120} placeholder="First name and family name" autoComplete="off" role="combobox" aria-expanded={listOpen && matches.length > 0} aria-controls="named-list" /></label>
+                  {listOpen && matches.length > 0 && (
+                    <ul id="named-list" className="name-list" role="listbox" aria-label="Already named">
+                      <li className="name-list-head" aria-hidden>Already named · pick one to join this group to them</li>
+                      {matches.map((c) => (
+                        <li key={c.key} role="option" aria-selected={sameName?.key === c.key}>
+                          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setName(c.name); setChosen(c.key); setListOpen(false); }}>
+                            {c.faces[0] !== undefined && <img src={faceSrc(c.faces[0])} alt="" width={32} height={32} />}
+                            <span><b>{c.name}</b> <NameMark state={c.state} /><span className="sub">{fmt(c.named + c.suggested)} faces{told(c) ? ` · ${told(c)}` : ""}</span></span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                {sameName
+                  ? <button className="btn primary" disabled={busy}><Combine size={16} aria-hidden />Join to {sameName.name}</button>
+                  : <button className="btn primary" disabled={busy || namesakes.length > 1 || name === data.name}><Save size={16} aria-hidden />Save</button>}
+              </form>
+              <p className="note" style={{ margin: "6px 0 14px" }}>
+                {sameName ? <>{sameName.name}{told(sameName) ? ` (${told(sameName)})` : ""} is already a person ({fmt(sameName.named + sameName.suggested)} faces): this group's {fmt(data.total)} faces join them.</>
+                  : namesakes.length > 1 ? <>{namesakes.length} people are named {namesakes[0].name}: pick the right one in the list, or link this group to the family tree below.</>
+                  : <>A * marks a spelling you aren't sure of, a word like 3amti a name for now: both are kept, shown, and not written into the photos.</>}
+              </p>
+              {linked && !data.tree && <Problem text={`${data.gramps_id} is linked, but the family tree doesn't have it any more (merged or deleted there). Link the right person below, or unlink.`} />}
+              <div className="tree-offer">
+                <b>Family tree</b>
+                {!tree ? <span className="sub">{family.error ?? "Loading…"}</span> : !tree.ready ? <span className="sub">photoindex has no account in the family tree.</span> : (
+                  <>
+                    <span className="sub">Link {data.name || "this person"} to the family tree, so their birth, parents and family show here, and two people of one name stay apart.</span>
+                    <span className="tree-offer-btns">
+                      <button className={`btn${treeMode === "link" ? " primary" : ""}`} onClick={() => setTreeMode(treeMode === "link" ? "" : "link")}><Link2 size={16} aria-hidden />Already in the tree</button>
+                      <button className={`btn${treeMode === "add" ? " primary" : ""}`} onClick={() => setTreeMode(treeMode === "add" ? "" : "add")}><GitBranchPlus size={16} aria-hidden />Add to the tree</button>
+                      {linked && <button className="btn" onClick={unlink} disabled={busy}><Unlink size={16} aria-hidden />Unlink</button>}
+                    </span>
+                    {treeMode === "link" && (
+                      <div className="tree-offer-body">
+                        <TreeSearch people={tree.people} autoFocus placeholder={`Search ${data.name ? data.name.split(" ")[0] : "a name"} in the family tree`}
+                          onPick={(p) => link(p.id, p.name)} />
+                        <p className="note">Each comes with what tells them apart: born, parents. Someone linked already to another group here: the two groups are joined.</p>
+                      </div>
+                    )}
+                    {treeMode === "add" && (
+                      <div className="tree-offer-body">
+                        <AddToTree tree={tree} link={id} name={data.name} onCancel={() => setTreeMode("")}
+                          onDone={(_gid, key) => { family.reload(); everyone.reload(); setTreeMode(""); if (key && key !== id) go(`#/people/${key}`); else reload(); }} />
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </>
+          )}
           {problem && <Problem text={problem} />}
           <div className="ppl-actions" aria-live="polite">
             {picked.length ? (
@@ -332,7 +427,7 @@ function Person({ id }: { id: string }) {
               </>
             ) : (
               <>
-                <span className="sub">Click faces that don't belong, then say why.</span>
+                <span className="sub">Click faces that don't belong, then say why. <Maximize2 size={13} aria-hidden /> under a face shows its whole photo.</span>
                 {data.key.startsWith("p") && suggested > 0 && <button className="btn" onClick={confirm} disabled={busy}><Check size={16} aria-hidden />The {fmt(suggested)} suggested are {data.name || "this person"} too</button>}
               </>
             )}
@@ -344,13 +439,18 @@ function Person({ id }: { id: string }) {
               <figure key={f.id} className="face-cell">
                 <button className={`face${picked.includes(f.id) ? " picked" : ""}${f.named ? "" : " guess"}`} onClick={() => toggle(f.id)}
                   aria-pressed={picked.includes(f.id)} aria-label={`${f.named ? "Named" : "Suggested"} face from ${f.path ?? "a photo"}`} title={`${root && f.path ? `${root}/` : ""}${f.path ?? ""}\n${f.named ? "Named" : "Suggested: looks alike"} · click to pick`}>
-                  <img src={`/api/v1/faces/${f.id}.jpg`} alt="" loading="lazy" decoding="async" width={192} height={192} />
+                  <img src={faceSrc(f.id)} alt="" loading="lazy" decoding="async" width={192} height={192} />
                 </button>
-                {f.path && <figcaption><span title={root ? `${root}/${f.path}` : f.path}>{f.path.split("/").pop()}</span><CopyPath path={f.path} root={root} /></figcaption>}
+                {f.path && <figcaption>
+                  <span title={root ? `${root}/${f.path}` : f.path}>{f.path.split("/").pop()}</span>
+                  <button className="icon-btn" aria-label="See the whole photo" title="See the whole photo" onClick={() => setWhole(f)}><Maximize2 size={14} /></button>
+                  <CopyPath path={f.path} root={root} />
+                </figcaption>}
               </figure>
             ))}
           </div>
           <Pager page={page} size={FACES_PAGE} total={data.total} onPage={turn} label="Pages of faces" sizes={FACE_SIZES.map(Number)} onSize={resize} unit="faces a page" />
+          {whole && <PhotoView fileId={whole.file_id} faceId={whole.id} onClose={() => setWhole(null)} />}
         </>
       )}
     </section>
