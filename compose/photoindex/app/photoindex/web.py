@@ -525,6 +525,42 @@ def create_app(settings, schedule=True) -> FastAPI:
                     "change": getattr(key, "change", None)}
         return tree_call(work)
 
+    @api.get("/tree-edit/{gramps_id}", tags=["Family tree"])
+    def family_tree_read(gramps_id: str):
+        """Someone as Gramps has them now, for the form."""
+        client = need_family()
+        return tree_call(lambda c: {"form": tree.read_person(client, gramps_id)["form"]})
+
+    @api.post("/tree-edit/{gramps_id}", tags=["Family tree"])
+    def family_tree_edit(gramps_id: str, body: dict, who=Depends(gate.principal)):
+        """The form of tree-add for someone already in the tree: their facts changed, relations added. Without
+        confirm, says what would change; with confirm (and seen: the steps the page showed), saves it, if the
+        plan made again from Gramps as it is now is still the same."""
+        client = need_family()
+
+        def answer(planned, **more):
+            return {"steps": planned["steps"], "warnings": planned["warnings"], "question": planned["question"],
+                    "done": False, **more}
+
+        def work(c):
+            if not body.get("confirm"):
+                return answer(tree.plan_edit(client, tree.Tree(c), gramps_id, body))
+            if not adding.acquire(timeout=30):
+                raise tree.Refused("Someone else is changing the family tree right now: try again in a moment.")
+            try:
+                tree.sync(c, client, log)
+                known = tree.Tree(c)
+                planned = tree.plan_edit(client, known, gramps_id, body)
+                if planned["question"] or planned["steps"] != body.get("seen"):
+                    return answer(planned, changed=not planned["question"])
+                tree.edit(client, known, gramps_id, body, tree.places(c))
+                log.info("family tree: %s changed %s (%d changes)", who.name, gramps_id, len(planned["steps"]))
+                tree.sync(c, client, log)
+            finally:
+                adding.release()
+            return {**answer(planned), "done": True, "gramps_id": gramps_id}
+        return tree_call(work)
+
     @api.post("/people/{key}/confirm", tags=["People"])
     def person_confirm(key: str, who=Depends(gate.principal)):
         """Makes every suggested face of the person theirs."""

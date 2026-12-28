@@ -566,3 +566,5 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
   .tf-link { grid-template-columns: 1fr auto; }
   .tf-link-who { grid-column: 1 / -1; grid-row: 2; }
 }
+.tree-edit { margin-top: 12px; }
+.tf-field-label { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }

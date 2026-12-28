@@ -529,11 +529,15 @@ def _gap(tree, older, younger_year, words):
     return None
 
 
-def plan(tree, spec):
+def plan(tree, spec, existing=None):
     """What adding the person would do: {steps (plain words), warnings, question (a choice to make first, or
-    None: its link is question["link"]), work (what add() sends)}. Nothing is sent from here."""
+    None: its link is question["link"]), work (what add() sends)}. Nothing is sent from here. existing: the Gramps
+    id of someone already in the tree, to add relations to them (edit) rather than add a new person."""
     spec = check(spec)
     new = display(spec["given"], spec["surname"])
+    mine = tree.get(existing) if existing else None
+    if existing and not mine:
+        raise Refused(f"{existing} is not in the family tree (any more): reload the page.")
     sex_word = {"M": "a man", "F": "a woman"}.get(spec["sex"], "man or woman not known")
     facts = [sex_word]
     if spec["birth"]:
@@ -547,10 +551,10 @@ def plan(tree, spec):
         facts.append(f"also called {spec['nickname']}")
     if spec["occupation"]:
         facts.append(spec["occupation"])
-    steps = [f"New person {new}: {', '.join(facts)}."]
+    steps = [] if mine else [f"New person {new}: {', '.join(facts)}."]
     warnings = []
-    born = spec["birth"]["year"] if spec["birth"] else None
-    namesakes = [p for p in tree.people.values() if tree.name(p).lower() == new.lower()]
+    born = spec["birth"]["year"] if spec["birth"] else (_year(mine["birth"]) if mine else None)
+    namesakes = [] if mine else [p for p in tree.people.values() if tree.name(p).lower() == new.lower()]
     for p in namesakes:
         warnings.append(f"{tree.name(p)} is in the tree already ({tree.hint(p) or p['gramps_id']}). If it is them, "
                         "use “Already in the tree” instead of adding them twice.")
@@ -559,7 +563,13 @@ def plan(tree, spec):
         spec["sex"], ("child", "parent", "spouse", "brother or sister"))
     # Where the new person ends up: (family handle or ("new", n)), as "child" or "parent"; partners met.
     member, partners = set(), set()
-    if not spec["links"]:
+    if mine:  # what they are already: said once, not made twice
+        member.update((f, "child") for f in mine["parent_families"])
+        member.update((f, "parent") for f in mine["families"])
+        partners.update(tree.spouses(mine))
+        if any(existing in (link["of"] if isinstance(link["of"], list) else [link["of"]]) for link in spec["links"]):
+            raise Refused(f"{new} can't be related to themselves: pick someone else.")
+    elif not spec["links"]:
         steps.append("Not linked to anyone yet: add the relation here again, or in the family tree.")
 
     def person(gid):
@@ -600,6 +610,9 @@ def plan(tree, spec):
                 a, b = ps
                 both = [f for f in a["families"] if f in tree.families
                         and {tree.families[f]["father"], tree.families[f]["mother"]} == {a["handle"], b["handle"]}]
+                if both and (both[0], "child") in member:
+                    steps.append(f"{new} is already the {word[0]} of {tree.name(a)} and {tree.name(b)}.")
+                    continue
                 if both:
                     family = tree.families[both[0]]
                     join(both[0], "child", kind=link["kind"])
@@ -625,6 +638,8 @@ def plan(tree, spec):
                 new_family({slot: me, "children": ["NEW"]}, link["kind"])
                 steps.append(f"{new} is the {kind_word}{word[0]} of {tree.name(of)}. A new family is made for them, "
                              "the other parent not known.")
+            elif (picked, "child") in member:
+                steps.append(f"{new} is already the {word[0]} of {tree.name(of)}.")
             else:
                 family = tree.families[picked]
                 join(picked, "child", kind=link["kind"])
@@ -650,7 +665,8 @@ def plan(tree, spec):
                 new_family({slot: "NEW", "children": [of["handle"]]})
                 steps.append(f"{new} is the {word[1]} of {tree.name(of)}. A new family is made for them.")
             elif (picked, "parent") in member:
-                steps.append(f"{new} is the {word[1]} of {tree.name(of)} too, in the same family.")
+                steps.append(f"{new} is {'already ' if mine and not work['joins'] else ''}the {word[1]} of "
+                             f"{tree.name(of)}{'' if mine else ' too, in the same family'}.")
             else:
                 family = tree.families[picked]
                 if family[slot]:
@@ -665,7 +681,8 @@ def plan(tree, spec):
         elif link["relation"] == "spouse":
             of, me = person(link["of"]), person(link["of"])["handle"]
             if me in partners:
-                steps.append(f"{new} is already the {word[2]} of {tree.name(of)}, through the family above.")
+                steps.append(f"{new} is already the {word[2]} of {tree.name(of)}"
+                             + (", through the family above." if not mine or me not in tree.spouses(mine) else "."))
                 continue
             single = [f for f in of["families"] if f in tree.families
                       and not (tree.families[f]["father"] and tree.families[f]["mother"])]
@@ -799,33 +816,223 @@ def add(client, tree, spec, known_places=None):
         person["note_list"] = [note["handle"]]
     objects.append(person)
 
-    def who(h):
-        return person["handle"] if h == "NEW" else h
+    objects += _new_families(work, person["handle"])
+    answer = client.call("POST", "/api/objects/", objects)
+    made = next((o["new"] for o in answer or [] if o.get("_class") == "Person"), None)
+    gramps_id = (made or client.call("GET", f"/api/people/{person['handle']}"))["gramps_id"]
+    _join(client, work["joins"], person["handle"], f"{gramps_id} was added but not linked there")
+    return gramps_id
+
+
+def _new_families(work, handle):
+    out = []
     for shape in work["new_families"]:
+        def who(h):
+            return handle if h == "NEW" else h
         family = {"_class": "Family", "handle": _handle(), "father_handle": who(shape.get("father", "")),
                   "mother_handle": who(shape.get("mother", "")),
                   "child_ref_list": [_child_ref(who(h), shape["kind"] if h == "NEW" else "Birth") for h in shape["children"]]}
         if shape.get("type"):
             family["type"] = {"_class": "FamilyRelType", "string": shape["type"]}
-        objects.append(family)
-    answer = client.call("POST", "/api/objects/", objects)
-    made = next((o["new"] for o in answer or [] if o.get("_class") == "Person"), None)
-    gramps_id = (made or client.call("GET", f"/api/people/{person['handle']}"))["gramps_id"]
-    for j in work["joins"]:
+        out.append(family)
+    return out
+
+
+def _join(client, joins, handle, what):
+    """Puts the person in families already in Gramps, each changed with If-Match (read again once if changed)."""
+    for j in joins:
         for attempt in (1, 2):
             family, etag = client.call("GET", f"/api/families/{j['family']}", etag=True)
             if j["slot"]:
-                if family.get(f"{j['slot']}_handle"):
-                    raise Refused(f"Someone was put in that family meanwhile: {gramps_id} was added but not linked "
-                                  "there. Link them in the family tree.")
-                family[f"{j['slot']}_handle"] = person["handle"]
-            elif not any(c.get("ref") == person["handle"] for c in family.get("child_ref_list", [])):
-                family.setdefault("child_ref_list", []).append(_child_ref(person["handle"], j["kind"]))
+                if family.get(f"{j['slot']}_handle") not in (None, "", handle):
+                    raise Refused(f"Someone was put in that family meanwhile: {what}. Link them in the family tree.")
+                family[f"{j['slot']}_handle"] = handle
+            elif not any(c.get("ref") == handle for c in family.get("child_ref_list", [])):
+                family.setdefault("child_ref_list", []).append(_child_ref(handle, j["kind"]))
             try:
                 client.call("PUT", f"/api/families/{j['family']}", family, if_match=etag)
                 break
             except Changed:
                 if attempt == 2:
-                    raise Refused(f"That family keeps changing in Gramps right now: {gramps_id} was added but not "
-                                  "linked there. Try again in a minute, or link them in the family tree.") from None
-    return gramps_id
+                    raise Refused(f"That family keeps changing in Gramps right now: {what}. Try again in a minute, "
+                                  "or do it in the family tree.") from None
+
+
+# ---- changing someone already in the tree ------------------------------------------------------------------
+#
+# The same form, filled from Gramps as it is now (read_person). Saving changes the facts the form has and
+# adds the relations given; what the form doesn't hold (other events, other names, sources) is kept as it is.
+# Removing a relation, or a death, is left to Gramps: those are not undone from here.
+
+LOCKED_DATE = "a date this form can't show (between, from–to…): change it in Gramps"
+
+
+def _read_date(date):
+    if not date or not (date.get("dateval") or [0, 0, 0])[2]:
+        return None
+    mods = {v: k for k, v in MODIFIERS.items()}
+    if date.get("modifier", 0) not in mods or date.get("quality", 0):
+        return {"locked": True, "text": date.get("text") or LOCKED_DATE}
+    day, month, year = date["dateval"][:3]
+    return {"year": str(year), "month": str(month or ""), "day": str(day or ""), "mod": mods[date.get("modifier", 0)]}
+
+
+def _surname(person):
+    names = (person.get("primary_name") or {}).get("surname_list") or []
+    primary = next((n for n in names if n.get("primary")), names[0] if names else None)
+    return primary
+
+
+def read_person(client, gramps_id):
+    """Someone as Gramps has them now, as the form takes it, with what saving needs (handles, ETags)."""
+    found = client.call("GET", f"/api/people/?gramps_id={gramps_id}&keys=handle")
+    if not found:
+        raise Refused(f"{gramps_id} is not in the family tree (any more): reload the page.")
+    person, etag = client.call("GET", f"/api/people/{found[0]['handle']}", etag=True)
+    events = {}
+    for kind, index in (("birth", person.get("birth_ref_index", -1)), ("death", person.get("death_ref_index", -1))):
+        refs = person.get("event_ref_list") or []
+        if 0 <= index < len(refs):
+            event, tag = client.call("GET", f"/api/events/{refs[index]['ref']}", etag=True)
+            place = ""
+            if event.get("place"):
+                place = " ".join(str((client.call("GET", f"/api/places/{event['place']}").get("name") or {})
+                                     .get("value", "")).split())
+            events[kind] = {"event": event, "etag": tag, "place": place}
+    name = person.get("primary_name") or {}
+    surname = _surname(person)
+    form = {"given": name.get("first_name", ""), "surname": (surname or {}).get("surname", ""),
+            "nickname": name.get("nick", ""), "sex": SEX.get(person.get("gender"), "U"),
+            "birth": _read_date(events.get("birth", {}).get("event", {}).get("date")),
+            "birth_place": events.get("birth", {}).get("place", ""),
+            "alive": "death" not in events,
+            "death": _read_date(events.get("death", {}).get("event", {}).get("date")),
+            "death_place": events.get("death", {}).get("place", "")}
+    return {"form": form, "person": person, "etag": etag, "events": events}
+
+
+def _changes(old, spec):
+    """What saving changes, in plain words: [(what, before, after)]."""
+    def date(w):
+        return "" if not w else (w.get("text") if w.get("locked") else say_date(_when(w, "date")))
+    out = []
+    for key, label in (("given", "First name"), ("surname", "Family name"), ("nickname", "Also called"),
+                       ("birth_place", "Born in"), ("death_place", "Died in")):
+        if (old[key] or "") != (spec[key] or "") and not (key == "death_place" and spec["alive"]):
+            out.append((label, old[key] or "—", spec[key] or "—"))
+    if old["sex"] != spec["sex"]:
+        words = {"F": "woman", "M": "man", "U": "not known"}
+        out.append(("Woman or man", words[old["sex"]], words[spec["sex"]]))
+    if not (old["birth"] or {}).get("locked") and date(old["birth"]) != (say_date(spec["birth"]) if spec["birth"] else ""):
+        out.append(("Born", date(old["birth"]) or "not known", say_date(spec["birth"]) if spec["birth"] else "not known"))
+    if not spec["alive"] and not (old["death"] or {}).get("locked") and (
+            old["alive"] or date(old["death"]) != (say_date(spec["death"]) if spec["death"] else "")):
+        out.append(("Died", "living" if old["alive"] else (date(old["death"]) or "date not known"),
+                    say_date(spec["death"]) if spec["death"] else "date not known"))
+    if spec["note"]:
+        out.append(("New note", "", spec["note"][:80] + ("…" if len(spec["note"]) > 80 else "")))
+    return out
+
+
+def plan_edit(client, tree, gramps_id, spec):
+    """What saving would change: the facts (from Gramps as it is now) and the relations (plan)."""
+    live = read_person(client, gramps_id)
+    spec = {**spec, "alive": False if not live["form"]["alive"] else spec.get("alive", True),
+            "birth": live["form"]["birth"] if (live["form"]["birth"] or {}).get("locked") else spec.get("birth"),
+            "death": live["form"]["death"] if (live["form"]["death"] or {}).get("locked") else spec.get("death")}
+    locked = {k: spec[k] for k in ("birth", "death") if (spec.get(k) or {}).get("locked")}
+    planned = plan(tree, {**spec, **{k: None for k in locked}}, existing=gramps_id)
+    planned["work"]["spec"].update(locked)
+    changes = _changes(live["form"], planned["work"]["spec"])
+    steps = [f"{label}: {before} → {after}" if before else f"{label}: {after}" for label, before, after in changes]
+    if not steps and not planned["steps"] and not planned["question"]:
+        steps = ["Nothing to change."]
+    planned["steps"] = steps + planned["steps"]
+    planned["live"] = live
+    return planned
+
+
+def edit(client, tree, gramps_id, spec, known_places=None):
+    """Saves the changes plan_edit says. The person is changed with If-Match: changed in Gramps meanwhile,
+    nothing is saved and the page is told to check again."""
+    planned = plan_edit(client, tree, gramps_id, spec)
+    if planned["question"]:
+        raise Refused(planned["question"]["text"])
+    live, spec, work = planned["live"], planned["work"]["spec"], planned["work"]
+    person, objects = live["person"], []
+    known_places = known_places or {}
+
+    def place(name):
+        if not name:
+            return None
+        if name.lower() in known_places:
+            return known_places[name.lower()][0]
+        handle = _handle()
+        objects.append({"_class": "Place", "handle": handle, "name": {"_class": "PlaceName", "value": name},
+                        "place_type": {"_class": "PlaceType", "string": "Unknown"}})
+        known_places[name.lower()] = (handle, name)
+        return handle
+
+    changed_events = []
+    for kind, label in (("birth", "Birth"), ("death", "Death")):
+        when, where = spec[kind], spec[f"{kind}_place"]
+        if kind == "death" and spec["alive"]:
+            continue
+        old = live["events"].get(kind)
+        if old:
+            event = old["event"]
+            before = (json.dumps(event.get("date"), sort_keys=True), event.get("place") or "")
+            if not (when or {}).get("locked"):
+                event["date"] = _date(when) if when else {"_class": "Date", "dateval": [0, 0, 0, False], "modifier": 0,
+                                                          "quality": 0, "calendar": 0, "newyear": 0, "text": "",
+                                                          "sortval": 0}
+            event["place"] = place(where) or ""
+            if (json.dumps(event.get("date"), sort_keys=True), event.get("place") or "") != before:
+                changed_events.append((event, old["etag"]))
+        elif when or where:
+            event = {"_class": "Event", "handle": _handle(), "type": {"_class": "EventType", "string": label}}
+            if when:
+                event["date"] = _date(when)
+            if where:
+                event["place"] = place(where)
+            objects.append(event)
+            person.setdefault("event_ref_list", []).append(
+                {"_class": "EventRef", "ref": event["handle"], "role": {"_class": "EventRoleType", "string": "Primary"}})
+            person[f"{kind}_ref_index"] = len(person["event_ref_list"]) - 1
+    if spec["note"]:
+        note = {"_class": "Note", "handle": _handle(), "text": {"_class": "StyledText", "string": spec["note"]},
+                "type": {"_class": "NoteType", "string": "Person Note"}}
+        objects.append(note)
+        person.setdefault("note_list", []).append(note["handle"])
+    name = person.setdefault("primary_name", {"_class": "Name"})
+    name["first_name"], name["nick"] = spec["given"], spec["nickname"]
+    surname = _surname(person)
+    if surname is None:
+        name["surname_list"] = [{"_class": "Surname", "surname": spec["surname"], "primary": True}]
+    else:
+        surname["surname"] = spec["surname"]
+    person["gender"] = GENDER[spec["sex"]]
+    # First what the person will point to (places, events, a note); then the person, with If-Match; then the
+    # families, which Gramps updates the person for itself. Refused meanwhile: what was made is taken back.
+    if objects:
+        client.call("POST", "/api/objects/", objects)
+    try:
+        client.call("PUT", f"/api/people/{person['handle']}", person, if_match=live["etag"])
+    except Changed:
+        for o in reversed(objects):
+            try:
+                client.call("DELETE", f"/api/{o['_class'].lower()}s/{o['handle']}")
+            except Unreachable:  # noqa: PERF203 - left over in Gramps, unused: harmless
+                pass
+        raise Refused(f"{gramps_id} was changed in Gramps meanwhile: nothing was saved. Check again.") from None
+    for event, etag in changed_events:
+        try:
+            client.call("PUT", f"/api/events/{event['handle']}", event, if_match=etag)
+        except Changed:
+            raise Refused(f"{gramps_id}'s birth or death was changed in Gramps meanwhile: the rest was saved, "
+                          "not that. Check again.") from None
+    families = _new_families(work, person["handle"])
+    if families:
+        client.call("POST", "/api/objects/", families)
+    _join(client, work["joins"], person["handle"], f"{gramps_id}'s other changes were saved, not that relation")
+    return planned

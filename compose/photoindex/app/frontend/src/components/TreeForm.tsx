@@ -2,7 +2,7 @@ import { Baby, Briefcase, Cake, Check, CircleHelp, Flower2, GitBranchPlus, Heart
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { NameMark, TreeSearch, type TreeCard, type TreeData } from "@/components/TreeBits";
-import { ApiError, post } from "@/lib/api";
+import { ApiError, post, request } from "@/lib/api";
 
 // The form to add someone to the family tree (photoindex/tree.py check, plan, add). Guidance followed:
 // GOV.UK Design System (labels above fields, a date as day, month and year fields rather than a calendar,
@@ -12,6 +12,8 @@ import { ApiError, post } from "@/lib/api";
 type Sex = "" | "F" | "M" | "U";
 type Mod = "" | "about" | "before" | "after";
 type When = { day: string; month: string; year: string; mod: Mod };
+type Live = { given: string; surname: string; nickname: string; sex: "F" | "M" | "U"; birth: (When & { locked?: boolean; text?: string }) | null;
+  birth_place: string; alive: boolean; death: (When & { locked?: boolean; text?: string }) | null; death_place: string };
 type Relation = "child" | "parent" | "spouse" | "sibling";
 type Link = { id: number; relation: Relation; of: TreeCard[]; kind: string; type: string };
 type Plan = {
@@ -98,7 +100,11 @@ function Field({ id, label, hint, error, children, icon: Icon }: { id: string; l
   );
 }
 
-function DateFields({ id, value, onChange, onBlur, error, label }: { id: string; value: When; onChange: (w: When) => void; onBlur: () => void; error?: string | null; label: string }) {
+function DateFields({ id, value, onChange, onBlur, error, label, locked }: { id: string; value: When; onChange: (w: When) => void; onBlur: () => void; error?: string | null; label: string; locked?: string }) {
+  if (locked) return (
+    <div className="tf-date"><span className="tf-field-label">{label === "Born" ? <Cake size={15} aria-hidden /> : <Flower2 size={15} aria-hidden />}{label}</span>
+      <span className="tf-hint">{locked}: change it in Gramps Web</span></div>
+  );
   const set = (k: keyof When) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => onChange({ ...value, [k]: e.target.value });
   const days = value.year && value.month ? new Date(Number(value.year), Number(value.month), 0).getDate() : 31;
   return (
@@ -162,8 +168,8 @@ function LinkRow({ link, sex, tree, onChange, onRemove, error }: { link: Link; s
 }
 
 /** A person added to the family tree in one go: who they are and where they go, checked in plain words first. */
-export function AddToTree({ tree, link, name = "", onDone, onCancel }: {
-  tree: TreeData; link?: string; name?: string; onDone: (gramps_id: string, key: string | null) => void; onCancel: () => void;
+export function AddToTree({ tree, link, name = "", edit, onDone, onCancel }: {
+  tree: TreeData; link?: string; name?: string; edit?: string; onDone: (gramps_id: string, key: string | null) => void; onCancel: () => void;
 }) {
   const start = useMemo(() => fromName(name), [name]);
   const [given, setGiven] = useState(start.given);
@@ -186,9 +192,23 @@ export function AddToTree({ tree, link, name = "", onDone, onCancel }: {
   const [showAll, setShowAll] = useState(false);
   const summary = useRef<HTMLDivElement>(null);
   const nextId = useRef(1);
+  // Changing someone already in the tree: the form starts as Gramps has them now.
+  const [loading, setLoading] = useState(!!edit);
+  const [locked, setLocked] = useState<{ birth?: string; death?: string }>({});
+  const [died, setDied] = useState(false);
+  useEffect(() => {
+    if (!edit) return;
+    request<{ form: Live }>(`/tree-edit/${edit}`).then(({ form }) => {
+      const when = (w: Live["birth"]) => (w && !w.locked ? { day: w.day, month: w.month, year: w.year, mod: w.mod } : EMPTY);
+      setGiven(form.given); setSurname(form.surname); setNickname(form.nickname); setSex(form.sex);
+      setBirth(when(form.birth)); setBirthPlace(form.birth_place); setAlive(form.alive); setDied(!form.alive);
+      setDeath(when(form.death)); setDeathPlace(form.death_place); setNote("");
+      setLocked({ birth: form.birth?.locked ? form.birth.text : undefined, death: form.death?.locked ? form.death.text : undefined });
+    }, (e) => setProblem(said(e))).finally(() => setLoading(false));
+  }, [edit]);
   const touch = (k: string) => () => setTouched((t) => ({ ...t, [k]: true }));
   // Anything changed: the plan is checked again before adding.
-  const edit = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPlan(null); setProblem(null); };
+  const changed = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPlan(null); setProblem(null); };
   useEffect(() => { setPlan(null); setAnswers({}); }, [links]);
 
   const errors = useMemo(() => {
@@ -216,7 +236,7 @@ export function AddToTree({ tree, link, name = "", onDone, onCancel }: {
     setBusy(true);
     setProblem(null);
     try {
-      const answer = await post<Plan>("/tree-add", { ...body, answers: more, confirm, seen: plan?.steps });
+      const answer = await post<Plan>(edit ? `/tree-edit/${edit}` : "/tree-add", { ...body, answers: more, confirm, seen: plan?.steps });
       if (answer.done && answer.gramps_id) onDone(answer.gramps_id, answer.key ?? null);
       else setPlan(answer);
     } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
@@ -229,6 +249,7 @@ export function AddToTree({ tree, link, name = "", onDone, onCancel }: {
   const w = words(sex);
   const shownName = proper(`${given} ${surname}`.trim());
   const typedName = `${given} ${surname}`.trim().replace(/\s+/g, " ");
+  if (loading) return <p className="note">Reading {name || edit} from Gramps Web…</p>;
 
   return (
     <form className="tree-form" noValidate onSubmit={(e) => { e.preventDefault(); if (plan && !plan.question) send(true); else check(); }}>
@@ -243,15 +264,15 @@ export function AddToTree({ tree, link, name = "", onDone, onCancel }: {
         <h3 id="tf-who"><UserRound size={17} aria-hidden />Who</h3>
         <div className="tf-row">
           <Field id="tf-given" label="First name" error={shown("given")}>
-            <input id="tf-given" value={given} onChange={(e) => edit(setGiven)(e.target.value)} onBlur={touch("given")} maxLength={80} autoComplete="off" spellCheck={false}
+            <input id="tf-given" value={given} onChange={(e) => changed(setGiven)(e.target.value)} onBlur={touch("given")} maxLength={80} autoComplete="off" spellCheck={false}
               aria-invalid={!!shown("given")} aria-describedby={shown("given") ? "tf-given-error" : undefined} />
           </Field>
           <Field id="tf-surname" label="Family name (optional)" error={shown("surname")}>
-            <input id="tf-surname" value={surname} onChange={(e) => edit(setSurname)(e.target.value)} onBlur={touch("surname")} maxLength={80} autoComplete="off" spellCheck={false}
+            <input id="tf-surname" value={surname} onChange={(e) => changed(setSurname)(e.target.value)} onBlur={touch("surname")} maxLength={80} autoComplete="off" spellCheck={false}
               aria-invalid={!!shown("surname")} aria-describedby={shown("surname") ? "tf-surname-error" : undefined} />
           </Field>
           <Field id="tf-nickname" label="Also called (optional)" hint="What the family calls them, like 3amti" error={shown("nickname")}>
-            <input id="tf-nickname" value={nickname} onChange={(e) => edit(setNickname)(e.target.value)} onBlur={touch("nickname")} maxLength={40} autoComplete="off" spellCheck={false}
+            <input id="tf-nickname" value={nickname} onChange={(e) => changed(setNickname)(e.target.value)} onBlur={touch("nickname")} maxLength={40} autoComplete="off" spellCheck={false}
               aria-invalid={!!shown("nickname")} aria-describedby={`tf-nickname-hint${shown("nickname") ? " tf-nickname-error" : ""}`} />
           </Field>
         </div>
@@ -266,7 +287,7 @@ export function AddToTree({ tree, link, name = "", onDone, onCancel }: {
           <div className="tf-segments" role="radiogroup">
             {([["F", "Woman", Venus], ["M", "Man", Mars], ["U", "Not known", CircleHelp]] as const).map(([v, label, Icon]) => (
               <label key={v} className={`tf-segment sex-${v}${sex === v ? " on" : ""}`}>
-                <input type="radio" id={`tf-sex-${v}`} name="tf-sex" checked={sex === v} onChange={() => { edit(setSex)(v); touch("sex")(); }} />
+                <input type="radio" id={`tf-sex-${v}`} name="tf-sex" checked={sex === v} onChange={() => { changed(setSex)(v); touch("sex")(); }} />
                 <Icon size={18} aria-hidden />{label}
               </label>
             ))}
@@ -277,20 +298,21 @@ export function AddToTree({ tree, link, name = "", onDone, onCancel }: {
       <section className="tf-section" aria-labelledby="tf-life">
         <h3 id="tf-life"><Cake size={17} aria-hidden />Life</h3>
         <div className="tf-row">
-          <DateFields id="tf-birth" label="Born" value={birth} onChange={edit(setBirth)} onBlur={touch("birth")} error={shown("birth")} />
+          <DateFields id="tf-birth" label="Born" value={birth} onChange={changed(setBirth)} onBlur={touch("birth")} error={shown("birth")} locked={locked.birth} />
           <Field id="tf-birth-place" label="Born in (optional)" hint="A town the tree has, or a new one" icon={MapPin}>
-            <input id="tf-birth-place" list="tf-places" value={birthPlace} onChange={(e) => edit(setBirthPlace)(e.target.value)} maxLength={120} autoComplete="off" />
+            <input id="tf-birth-place" list="tf-places" value={birthPlace} onChange={(e) => changed(setBirthPlace)(e.target.value)} maxLength={120} autoComplete="off" />
           </Field>
         </div>
         <div className="tf-segments small" role="radiogroup" aria-label="Living or died">
-          <label className={`tf-segment${alive ? " on" : ""}`}><input type="radio" name="tf-alive" checked={alive} onChange={() => edit(setAlive)(true)} />Living</label>
-          <label className={`tf-segment${!alive ? " on" : ""}`}><input type="radio" name="tf-alive" checked={!alive} onChange={() => edit(setAlive)(false)} /><Flower2 size={15} aria-hidden />Died</label>
+          {!died && <label className={`tf-segment${alive ? " on" : ""}`}><input type="radio" name="tf-alive" checked={alive} onChange={() => changed(setAlive)(true)} />Living</label>}
+          <label className={`tf-segment${!alive ? " on" : ""}`}><input type="radio" name="tf-alive" checked={!alive} onChange={() => changed(setAlive)(false)} /><Flower2 size={15} aria-hidden />Died</label>
         </div>
+        {died && <p className="tf-note"><Info size={14} aria-hidden />The tree says they died: to undo that, change it in Gramps Web.</p>}
         {!alive && (
           <div className="tf-row">
-            <DateFields id="tf-death" label="Died" value={death} onChange={edit(setDeath)} onBlur={touch("death")} error={shown("death")} />
+            <DateFields id="tf-death" label="Died" value={death} onChange={changed(setDeath)} onBlur={touch("death")} error={shown("death")} locked={locked.death} />
             <Field id="tf-death-place" label="Died in (optional)" icon={MapPin}>
-              <input id="tf-death-place" list="tf-places" value={deathPlace} onChange={(e) => edit(setDeathPlace)(e.target.value)} maxLength={120} autoComplete="off" />
+              <input id="tf-death-place" list="tf-places" value={deathPlace} onChange={(e) => changed(setDeathPlace)(e.target.value)} maxLength={120} autoComplete="off" />
             </Field>
           </div>
         )}
@@ -299,7 +321,7 @@ export function AddToTree({ tree, link, name = "", onDone, onCancel }: {
 
       <section className="tf-section" aria-labelledby="tf-family">
         <h3 id="tf-family"><Users size={17} aria-hidden />Family</h3>
-        <p className="tf-hint">Add as many as you know: {w.child.toLowerCase()} two parents, {w.spouse.toLowerCase()} someone, {w.parent.toLowerCase()} someone… Each is checked against the tree before anything is added.</p>
+        <p className="tf-hint">{edit ? "Their relations now are shown above. Add new ones here (to take one away, do it in Gramps Web): " : "Add as many as you know: "} {w.child.toLowerCase()} two parents, {w.spouse.toLowerCase()} someone, {w.parent.toLowerCase()} someone… Each is checked against the tree before anything is added.</p>
         {links.map((l) => (
           <LinkRow key={l.id} link={l} sex={sex} tree={tree} error={shown(`link-${l.id}`)}
             onChange={(n) => setLinks((ls) => ls.map((x) => (x.id === l.id ? n : x)))} onRemove={() => setLinks((ls) => ls.filter((x) => x.id !== l.id))} />
@@ -317,11 +339,11 @@ export function AddToTree({ tree, link, name = "", onDone, onCancel }: {
         <summary><h3><StickyNote size={17} aria-hidden />More <span className="sub">work, a note</span></h3></summary>
         <div className="tf-row">
           <Field id="tf-occupation" label="Work (optional)" icon={Briefcase}>
-            <input id="tf-occupation" value={occupation} onChange={(e) => edit(setOccupation)(e.target.value)} maxLength={80} autoComplete="off" />
+            <input id="tf-occupation" value={occupation} onChange={(e) => changed(setOccupation)(e.target.value)} maxLength={80} autoComplete="off" />
           </Field>
         </div>
-        <Field id="tf-note" label="Note (optional)" hint="Who told you, what isn't sure" icon={StickyNote}>
-          <textarea id="tf-note" value={note} onChange={(e) => edit(setNote)(e.target.value)} maxLength={2000} rows={3} />
+        <Field id="tf-note" label={edit ? "Add a note (optional)" : "Note (optional)"} hint={edit ? "Added beside the notes they have" : "Who told you, what isn't sure"} icon={StickyNote}>
+          <textarea id="tf-note" value={note} onChange={(e) => changed(setNote)(e.target.value)} maxLength={2000} rows={3} />
         </Field>
       </details>
 
@@ -329,7 +351,7 @@ export function AddToTree({ tree, link, name = "", onDone, onCancel }: {
       {plan && (
         <div className="tree-plan" role="status">
           {plan.changed && <p className="tf-warn"><TriangleAlert size={15} aria-hidden />The family tree changed since you checked (someone edited it): this is the plan now. Check it again.</p>}
-          <b>{plan.question ? "One question first" : "This is what will be added"}</b>
+          <b>{plan.question ? "One question first" : edit ? "This is what will change" : "This is what will be added"}</b>
           <ul>{plan.steps.map((s) => <li key={s}>{s}</li>)}</ul>
           {plan.warnings.map((x) => <p key={x} className="tf-warn"><TriangleAlert size={15} aria-hidden />{x}</p>)}
           {plan.question && (
@@ -341,12 +363,12 @@ export function AddToTree({ tree, link, name = "", onDone, onCancel }: {
               ))}
             </fieldset>
           )}
-          {!plan.question && <p className="note">It is added in Gramps under the user photoindex: see it, or undo it, in the family tree's Revisions.</p>}
+          {!plan.question && <p className="note">It is {edit ? "saved" : "added"} in Gramps under the user photoindex: see it, or undo it, in the family tree's Revisions.</p>}
         </div>
       )}
       <div className="tree-add-end">
         {plan && !plan.question
-          ? <button className="btn primary" disabled={busy}><GitBranchPlus size={16} aria-hidden />{busy ? "Adding…" : "Add to the family tree"}</button>
+          ? <button className="btn primary" disabled={busy || plan.steps[0] === "Nothing to change."}><GitBranchPlus size={16} aria-hidden />{busy ? (edit ? "Saving…" : "Adding…") : edit ? "Save in the family tree" : "Add to the family tree"}</button>
           : <button className="btn primary" disabled={busy}><Check size={16} aria-hidden />{busy ? "Checking…" : "Check"}</button>}
         <button className="btn" type="button" onClick={onCancel}>Cancel</button>
       </div>

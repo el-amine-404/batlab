@@ -32,7 +32,29 @@ class Fake:
         answer = self._answer(method, path, body)
         return (answer, "etag1") if etag else answer
 
+    refuse = ()  # paths whose PUT answers 412, as when changed in Gramps meanwhile
+
     def _answer(self, method, path, body):
+        if method == "PUT" and path in self.refuse:
+            raise tree.Changed("412")
+        if path.startswith("/api/people/?gramps_id="):
+            gid = path.split("=")[1].split("&")[0]
+            return [{"handle": h} for h, i, *_ in PEOPLE if i == gid]
+        if method == "GET" and path.startswith("/api/people/h"):
+            h = path.rsplit("/", 1)[1]
+            _, i, given, surname, g, born, fams, parents = next(p for p in PEOPLE if p[0] == h)
+            return {"handle": h, "gramps_id": i, "gender": g, "family_list": fams, "parent_family_list": parents,
+                    "primary_name": {"first_name": given, "nick": "", "surname_list": [{"surname": surname, "primary": True}]},
+                    "event_ref_list": [{"ref": f"e{h}"}] if born else [], "birth_ref_index": 0 if born else -1,
+                    "death_ref_index": -1}
+        if method == "GET" and path.startswith("/api/events/"):
+            h = path.rsplit("/", 1)[1][1:]
+            born = next(p for p in PEOPLE if p[0] == h)[5]
+            y, m, d = (born.split("-") + ["0", "0"])[:3]
+            return {"handle": f"e{h}", "type": {"string": "Birth"}, "place": "pl1" if h == "h2" else "",
+                    "date": {"dateval": [int(d), int(m), int(y), False], "modifier": 0, "quality": 0}}
+        if method == "GET" and path.startswith("/api/places/pl"):
+            return {"handle": "pl1", "name": {"value": "Testville"}}
         if path.startswith("/api/places/"):
             return [{"handle": "pl1", "gramps_id": "P0001", "name": {"value": "Testville"}}]
         if path.startswith("/api/people/?"):
@@ -253,6 +275,52 @@ class TreeTest(unittest.TestCase):
         self.assertEqual([o["_class"] for o in objects], ["Person", "Family"])
         self.assertEqual([c["ref"] for c in objects[1]["child_ref_list"]], ["h6", objects[0]["handle"]])
         self.assertFalse(any(m == "PUT" for m, p, b in self.fake.sent))
+
+
+class EditTest(TreeTest):
+    def test_the_form_is_filled_from_gramps_as_it_is(self):
+        form = tree.read_person(self.fake, "I0002")["form"]
+        self.assertEqual((form["given"], form["surname"], form["sex"], form["birth_place"], form["alive"]),
+                         ("Fatima", "TESTB", "F", "Testville", True))
+        self.assertEqual(form["birth"], {"year": "1955", "month": "10", "day": "4", "mod": ""})
+
+    def test_saying_what_changes_then_saving_it(self):
+        spec = {**tree.read_person(self.fake, "I0003")["form"], "surname": "testa", "nickname": "Kiki",
+                "birth": {"year": "1980", "mod": "about"}, "birth_place": "testville",
+                "links": [{"relation": "spouse", "of": "I0007", "type": "Married"}], "answers": {"0": "f3"}}
+        planned = tree.plan_edit(self.fake, self.tree, "I0003", spec)
+        self.assertEqual(planned["steps"][:4], ["Family name: TESTA → Testa", "Also called: — → Kiki",
+                                                "Born in: — → Testville", "Born: 1980 → about 1980"])
+        self.assertIn("Karim Testa is the husband of Nadia Testc, and the father of Rami.", planned["steps"])
+        tree.edit(self.fake, self.tree, "I0003", spec, tree.places(self.c))
+        puts = {p: b for m, p, b in self.fake.sent if m == "PUT"}
+        person = puts["/api/people/h3"]
+        self.assertEqual((person["primary_name"]["surname_list"][0]["surname"], person["primary_name"]["nick"]), ("Testa", "Kiki"))
+        self.assertEqual((puts["/api/events/eh3"]["date"]["modifier"], puts["/api/events/eh3"]["place"]), (3, "pl1"))
+        self.assertEqual(puts["/api/families/f3"]["father_handle"], "h3")
+
+    def test_what_they_are_already_is_not_made_twice(self):
+        spec = {**tree.read_person(self.fake, "I0003")["form"],
+                "links": [{"relation": "child", "of": ["I0001", "I0002"]}, {"relation": "sibling", "of": "I0004"},
+                          {"relation": "parent", "of": "I0005"}]}
+        planned = tree.plan_edit(self.fake, self.tree, "I0003", spec)
+        self.assertEqual((planned["work"]["joins"], planned["work"]["new_families"]), ([], []))
+        self.assertIn("Karim Testa is already the son of Ahmed Testa and Fatima Testb.", planned["steps"])
+        same = tree.plan_edit(self.fake, self.tree, "I0003", tree.read_person(self.fake, "I0003")["form"])
+        self.assertEqual(same["steps"], ["Family name: TESTA → Testa"])  # written the usual way, said so
+        same = tree.plan_edit(self.fake, self.tree, "I0003", {**tree.read_person(self.fake, "I0003")["form"], "surname": "Testa"})
+        self.assertEqual(same["steps"], ["Family name: TESTA → Testa"])
+        with self.assertRaises(tree.Refused):
+            tree.plan_edit(self.fake, self.tree, "I0003", {**spec, "links": [{"relation": "spouse", "of": "I0003"}]})
+
+    def test_changed_in_gramps_meanwhile_saves_nothing(self):
+        self.fake.refuse = ("/api/people/h3",)
+        spec = {**tree.read_person(self.fake, "I0003")["form"], "nickname": "Kiki", "note": "A note."}
+        with self.assertRaises(tree.Refused) as refused:
+            tree.edit(self.fake, self.tree, "I0003", spec)
+        self.assertIn("nothing was saved", str(refused.exception))
+        made = next(b for m, p, b in self.fake.sent if p == "/api/objects/")
+        self.assertEqual([p for m, p, b in self.fake.sent if m == "DELETE"], [f"/api/notes/{made[0]['handle']}"])
 
 
 class UprightTest(unittest.TestCase):

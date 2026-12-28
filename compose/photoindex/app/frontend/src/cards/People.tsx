@@ -330,7 +330,7 @@ function Person({ id }: { id: string }) {
   const [picked, setPicked] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [treeMode, setTreeMode] = useState<"" | "link" | "add">("");
+  const [treeMode, setTreeMode] = useState<"" | "link" | "add" | "edit">("");
   const [whole, setWhole] = useState<Face | null>(null);
   useEffect(() => { if (data) { setName(data.name); setChosen(null); } }, [data?.key, data?.name]); // eslint-disable-line react-hooks/exhaustive-deps
   const [last, setLast] = useTabState<Last | null>("people:last", null);
@@ -402,17 +402,25 @@ function Person({ id }: { id: string }) {
                 : <button className="btn" onClick={() => aside(false)} disabled={busy} title="Out of the way, under Not sure who at the bottom of People"><CircleHelp size={16} aria-hidden />Not sure who</button>)}
             </div>
           </div>
-          {linked && data.tree ? (
+          {linked && data.tree ? (<>
             <div className="tree-linked">
               <TreeProfile p={{ ...data.tree, face: data.tree.face ?? data.faces[0]?.id }} people={tree?.people ?? []} onPick={openTree} url={tree?.url ?? ""} />
               <div className="tree-linked-end">
+                {tree?.ready && <button className={`btn${treeMode === "edit" ? " primary" : ""}`} onClick={() => setTreeMode(treeMode === "edit" ? "" : "edit")} aria-expanded={treeMode === "edit"}>
+                  <PenLine size={16} aria-hidden />Edit, or add relations</button>}
                 <a className="btn" href={`#/tree/${data.gramps_id}`}><GitBranch size={16} aria-hidden />See in the family tree</a>
                 <button className="btn" onClick={unlink} disabled={busy}><Unlink size={16} aria-hidden />Unlink</button>
-                <p className="note">The name and the facts come from the family tree: change them there, and this page follows within 5 minutes.</p>
+                <p className="note">The name and the facts come from the family tree: change them with Edit (saved in Gramps), or in Gramps Web, and this page follows.</p>
                 {tree && <TreeFreshness tree={tree} onSynced={() => { family.reload(); reload(); }} />}
               </div>
             </div>
-          ) : (
+            {treeMode === "edit" && tree && (
+              <div className="tree-offer-body tree-edit">
+                <AddToTree tree={tree} edit={data.gramps_id} name={data.name} onCancel={() => setTreeMode("")}
+                  onDone={() => { setTreeMode(""); family.reload(); everyone.reload(); reload(); setLast({ text: `Saved ${data.name} in the family tree.`, change: null, key: id }); }} />
+              </div>
+            )}
+          </>) : (
             <>
               <form className="ppl-form" onSubmit={(e) => { e.preventDefault(); save(); }}>
                 <div className="name-pick">
