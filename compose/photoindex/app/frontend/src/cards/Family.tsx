@@ -1,4 +1,4 @@
-import { ArrowLeft, ExternalLink, GitFork, PenLine, X, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
+import { ArrowLeft, ExternalLink, GitFork, GitMerge, PenLine, Trash2, X, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as f3 from "family-chart";
 import "family-chart/styles/family-chart.css";
@@ -6,6 +6,7 @@ import "family-chart/styles/family-chart.css";
 import { Modal, TreeCanvas, type Draw } from "@/components/TreeCanvas";
 import { AddToTree } from "@/components/TreeForm";
 import { NotInTree, type MissingData } from "@/components/NotInTree";
+import { DeleteDialog, MergeDialog } from "@/components/TreeFix";
 import { TreeProfile, TreeSearch, faceSrc, years, type TreeData, type TreeDetail, type TreePerson } from "@/components/TreeBits";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post } from "@/lib/api";
@@ -146,6 +147,7 @@ function Chart({ people, main, onPick }: { people: TreePerson[]; main: string; o
 function Side({ id, url, onPick, people, onDraw, onClose, tree, onSaved }: { id: string; url: string; onPick: (id: string) => void; people: TreePerson[]; onDraw?: (d: Draw) => void; onClose?: () => void; tree: TreeData; onSaved: () => Promise<unknown> | void }) {
   const { data, error, reload } = useData<TreeDetail>(id ? `/tree/${id}` : null, 300_000);
   const [editing, setEditing] = useState(false);
+  const [fixing, setFixing] = useState<"" | "merge" | "delete">("");
   if (error) return <aside className="tree-side"><Problem text={error} /></aside>;
   if (!data || data.id !== id) return <aside className="tree-side"><Skeleton height={300} /></aside>;
   return (
@@ -165,6 +167,16 @@ function Side({ id, url, onPick, people, onDraw, onClose, tree, onSaved }: { id:
         )}
         {onDraw && <button className="btn" onClick={() => onDraw({ from: data.id, to: "" })}><Link2 size={16} aria-hidden />Link to someone in the tree</button>}
         {onDraw && <button className="btn" onClick={() => onDraw({ from: data.id })}><UserPlus size={16} aria-hidden />Add someone new related to them</button>}
+        {tree.ready && (
+          <div className="fx-side">
+            <button className="btn small" onClick={() => setFixing("merge")}><GitMerge size={15} aria-hidden />Same person as…</button>
+            <button className="btn small danger" onClick={() => setFixing("delete")}><Trash2 size={15} aria-hidden />Delete from the tree</button>
+          </div>
+        )}
+        {fixing === "merge" && <MergeDialog tree={tree} person={data.id} onClose={() => setFixing("")}
+          onDone={async (kept) => { setFixing(""); await onSaved(); onPick(kept); }} />}
+        {fixing === "delete" && <DeleteDialog tree={tree} person={data.id} onClose={() => setFixing("")}
+          onDone={async () => { setFixing(""); await onSaved(); onClose ? onClose() : onPick(""); }} />}
       </div>
     </aside>
   );

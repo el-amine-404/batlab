@@ -21,7 +21,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import borders, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree
+from . import borders, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -420,6 +420,41 @@ def create_app(settings, schedule=True) -> FastAPI:
             return fn(client)
         finally:
             adding.release()
+
+    def _tree_change(body, plan, do, what):
+        """A change of the tree planned first: without confirm the plan; with it, done if the plan made again now
+        (on a fresh copy) is what was seen."""
+        def work(c):
+            planned = plan(c)
+            if not body.get("confirm"):
+                return {"steps": planned["steps"], "warnings": planned["warnings"], "done": False}
+
+            def save(client):
+                again = plan(c)
+                if again["steps"] != body.get("seen"):
+                    return {"steps": again["steps"], "warnings": again["warnings"], "done": False, "changed": True}
+                do(client, c)
+                log.info("family tree: %s", what)
+                return {"steps": again["steps"], "warnings": [], "done": True}
+            return _with_tree(c, save)
+        return tree_call(work)
+
+    @api.post("/tree-merge", tags=["Family tree"])
+    def family_tree_merge(body: dict, who=Depends(gate.principal)):
+        """{keep, drop: Gramps ids, name: keep|drop, confirm, seen}: two people of the tree made one (Gramps'
+        merge); their photos here follow."""
+        keep, drop, name = str(body.get("keep") or ""), str(body.get("drop") or ""), "drop" if body.get("name") == "drop" else "keep"
+        return _tree_change(body, lambda c: treefix.plan_merge(c, keep, drop, name),
+                            lambda client, c: treefix.merge(client, c, keep, drop, name, who.name, log),
+                            f"{who.name} merged {drop} into {keep}")
+
+    @api.post("/tree-delete", tags=["Family tree"])
+    def family_tree_delete(body: dict, who=Depends(gate.principal)):
+        """{person: a Gramps id, confirm, seen}: someone deleted from the tree; their faces here stay, unlinked."""
+        person = str(body.get("person") or "")
+        return _tree_change(body, lambda c: treefix.plan_delete(c, person),
+                            lambda client, c: treefix.delete(client, c, person, who.name, log),
+                            f"{who.name} deleted {person}")
 
     @api.get("/tree-missing", tags=["Family tree"])
     def family_tree_missing():

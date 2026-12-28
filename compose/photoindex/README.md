@@ -119,6 +119,18 @@ it changed meanwhile): read again and checked again once. Renaming a person here
 (expect); changed since in another tab, it is refused. SQLite writes go one at a time (BEGIN IMMEDIATE, WAL:
 reading never waits).
 
+### Someone twice, or someone to delete
+
+On the Family page, a person → **Same person as…** makes two people of the tree one, with Gramps' own merge
+(`POST /api/people/<kept>/merge/<removed>`, Gramps Web 26.12; the Editor role may): the one with more (relations,
+a birth date, photos here) keeps its Gramps id; the name to keep is chosen, the other stays as another name of
+theirs. Families that become the same (both children of one couple) are made one. A man and a woman, or a parent
+and child, are refused. The photos follow: the faces of the removed one are linked to the kept one, or joined to
+theirs (one change of the History). **Delete from the tree** deletes someone (`DELETE /api/people/<handle>`) and a
+family left linking no one; their faces here stay named, unlinked. Both are planned first (`POST /api/v1/tree-merge`,
+`/tree-delete`) and done only if the plan made again on a fresh copy is the one seen; Gramps keeps them in its
+history.
+
 ### Named in photos, not in the tree yet
 
 The Family page lists who is named on the People page but linked to no one in the tree (`GET
