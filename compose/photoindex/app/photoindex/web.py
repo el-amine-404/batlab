@@ -21,7 +21,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import borders, changes, dashboard, db, dupes, faces, people, runner, thermal, tiles, tree
+from . import borders, changes, dashboard, db, dupes, faces, people, runner, surnames, thermal, tiles, tree
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -399,6 +399,82 @@ def create_app(settings, schedule=True) -> FastAPI:
                                known.name(person) if person else None,
                                expect=str(body["expect"]) if body.get("expect") is not None else None)
         return done(people_call(work))
+
+    @api.get("/family-names", tags=["People"])
+    def family_names():
+        """Every family name of the tree and of the names here, the ones that look alike, and the names of
+        the tree not written the usual way (EL AMRANI)."""
+        return tree_call(surnames.overview)
+
+    @api.post("/family-names/different", tags=["People"])
+    def family_names_different(body: dict):
+        """{names}: they look alike but are different family names (Hamrani, El Amrani): kept apart."""
+        return tree_call(lambda c: surnames.different(c, [str(n) for n in body.get("names") or []]))
+
+    def _with_tree(c, fn):
+        client = need_family()
+        if not adding.acquire(timeout=30):
+            raise tree.Refused("Someone else is changing the family tree right now: try again in a moment.")
+        try:
+            tree.sync(c, client, log)
+            return fn(client)
+        finally:
+            adding.release()
+
+    @api.post("/family-names/spelling", tags=["People"])
+    def family_names_spelling(body: dict, who=Depends(gate.principal)):
+        """{names, to, confirm, seen}: one spelling for these family names, here and in the tree. Without
+        confirm, says what would change; with it, does it if that is still what was seen."""
+        names, to = [str(n) for n in body.get("names") or []], str(body.get("to") or "")
+
+        def work(c):
+            try:
+                planned = surnames.plan_spelling(c, names, to)
+            except ValueError as e:
+                raise tree.Refused(str(e))
+            if not body.get("confirm"):
+                return {"steps": planned["steps"], "done": False}
+
+            def save(client):
+                again = surnames.plan_spelling(c, names, to)
+                if again["steps"] != body.get("seen"):
+                    return {"steps": again["steps"], "done": False, "changed": True}
+                if again["tree"]:
+                    tree.rename(client, tree.Tree(c), again["tree"])
+                    tree.sync(c, client, log)
+                change = None
+                if again["photos"]:
+                    change = people.rename_many(c, again["photos"], who.name,
+                                                f"Wrote {', '.join(n for n in names if n.lower() != again['to'].lower())}"
+                                                f" as {again['to']} ({len(again['photos'])} names)")["change"]
+                log.info("family names: %s wrote %s as %s", who.name, names, again["to"])
+                return {"steps": again["steps"], "done": True, "change": change}
+            return _with_tree(c, save) if planned["tree"] else save(None)
+        return tree_call(work)
+
+    @api.post("/family-names/cases", tags=["People"])
+    def family_names_cases(body: dict, who=Depends(gate.principal)):
+        """{confirm, seen}: the names of the tree written the usual way (EL AMRANI: El Amrani)."""
+        def work(c):
+            cases = surnames.overview(c)["cases"]
+            steps = [f"{x['name']} → {x['proper']} ({x['gramps_id']})" for x in cases] or ["Nothing to change."]
+            if not body.get("confirm"):
+                return {"steps": steps, "done": False}
+
+            def save(client):
+                now = surnames.overview(c)["cases"]
+                again = [f"{x['name']} → {x['proper']} ({x['gramps_id']})" for x in now] or ["Nothing to change."]
+                if again != body.get("seen"):
+                    return {"steps": again, "done": False, "changed": True}
+                known = tree.Tree(c)
+                rows = [(x["gramps_id"], tree.proper(known.get(x["gramps_id"])["given"]),
+                         tree.proper(known.get(x["gramps_id"])["surname"])) for x in now]
+                tree.rename(client, known, rows)
+                tree.sync(c, client, log)
+                log.info("family names: %s wrote %d names of the tree the usual way", who.name, len(rows))
+                return {"steps": again, "done": True}
+            return _with_tree(c, save)
+        return tree_call(work)
 
     @api.get("/people-tidy", tags=["People"])
     def people_tidy_preview():

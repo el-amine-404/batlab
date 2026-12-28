@@ -421,7 +421,7 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw }: { tree: TreeDa
 }
 
 /** A dialog over the page: Escape or the cross closes it. */
-function Modal({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: React.ReactNode }) {
+export function Modal({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
   return (

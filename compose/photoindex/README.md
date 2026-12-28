@@ -115,6 +115,18 @@ it changed meanwhile): read again and checked again once. Renaming a person here
 (expect); changed since in another tab, it is refused. SQLite writes go one at a time (BEGIN IMMEDIATE, WAL:
 reading never waits).
 
+### Family names
+
+One spelling for each family name (surnames.py, the "Family names" panel on People). It lists the family names
+of the tree and of the names given here (the last part of a name, or a part starting with el, al, ben, bou, ait;
+never the word after bnt or wld) and puts together the ones that look alike: the same once ou/u, w/u, y/i,
+ch/sh, dj/j, q/k, doubled letters, a final e, spaces and el- are set aside, or a letter or two apart for long
+names (El Ammrani, El Amrani). Short names must match exactly (Bennani and Benali stay apart). For each group:
+the spelling to keep (`POST /api/v1/family-names/spelling`: names here in one change of the History, family names
+in the tree person by person with If-Match), or "They are different names" (`family_names_distinct`). Names of
+the tree in capitals (EL AMRANI, as imported) are written the usual way with `POST /api/v1/family-names/cases`.
+The forms offer the tree's family names in a list, and say "The tree writes it …" for one that only looks like it.
+
 ### History and undo
 
 Every change to people (name, join, take faces out, not a face, put aside, link to the tree) is kept in

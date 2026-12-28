@@ -1002,6 +1002,33 @@ def _surname(person):
     return primary
 
 
+def rename(client, tree, rows):
+    """rows: [(gramps_id, first name, family name)]: each person's name in Gramps, with If-Match (read again
+    once if changed meanwhile). Returns how many were changed."""
+    changed = 0
+    for gramps_id, given, surname in rows:
+        p = tree.get(gramps_id)
+        if not p:
+            raise Refused(f"{gramps_id} is not in the family tree (any more): reload the page.")
+        for attempt in (1, 2):
+            person, etag = client.call("GET", f"/api/people/{p['handle']}", etag=True)
+            name = person.setdefault("primary_name", {"_class": "Name"})
+            name["first_name"] = given
+            primary = _surname(person)
+            if primary is None:
+                name["surname_list"] = [{"_class": "Surname", "surname": surname, "primary": True}]
+            else:
+                primary["surname"] = surname
+            try:
+                client.call("PUT", f"/api/people/{p['handle']}", person, if_match=etag)
+                changed += 1
+                break
+            except Changed:
+                if attempt == 2:
+                    raise Refused(f"{gramps_id} is being changed in Gramps right now: {changed} done, try again.")
+    return changed
+
+
 def read_person(client, gramps_id):
     """Someone as Gramps has them now, as the form takes it, with what saving needs (handles, ETags)."""
     found = client.call("GET", f"/api/people/?gramps_id={gramps_id}&keys=handle")

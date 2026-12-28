@@ -1,9 +1,10 @@
-import { ArrowLeft, ExternalLink, GitFork, X, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
+import { ArrowLeft, ExternalLink, GitFork, PenLine, X, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as f3 from "family-chart";
 import "family-chart/styles/family-chart.css";
 
-import { TreeCanvas, type Draw } from "@/components/TreeCanvas";
+import { Modal, TreeCanvas, type Draw } from "@/components/TreeCanvas";
+import { AddToTree } from "@/components/TreeForm";
 import { TreeProfile, TreeSearch, faceSrc, years, type TreeData, type TreeDetail, type TreePerson } from "@/components/TreeBits";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post } from "@/lib/api";
@@ -73,7 +74,7 @@ export function FamilyPage({ path }: { path: string }) {
               ? <TreeCanvas tree={data} main={start} onPick={pick} onChanged={reload} draw={draw} setDraw={setDraw} />
               : <Chart people={data.people} main={start} onPick={pick} />}
             {start
-              ? <Side id={start} url={data.url} onPick={pick} people={data.people} onClose={view === "all" ? () => pick("") : undefined} onDraw={data.ready ? (d) => { show("all"); setDraw(d); } : undefined} />
+              ? <Side id={start} url={data.url} onPick={pick} people={data.people} tree={data} onSaved={reload} onClose={view === "all" ? () => pick("") : undefined} onDraw={data.ready ? (d) => { show("all"); setDraw(d); } : undefined} />
               : <aside className="tree-side tree-help">
                   <b>Nobody picked yet</b>
                   <p className="note">Click someone on the canvas, or find them with the search, to see what the tree says about them here.</p>
@@ -135,8 +136,9 @@ function Chart({ people, main, onPick }: { people: TreePerson[]; main: string; o
 }
 
 /** What the tree says about the person in the middle, and their photos. */
-function Side({ id, url, onPick, people, onDraw, onClose }: { id: string; url: string; onPick: (id: string) => void; people: TreePerson[]; onDraw?: (d: Draw) => void; onClose?: () => void }) {
-  const { data, error } = useData<TreeDetail>(id ? `/tree/${id}` : null, 300_000);
+function Side({ id, url, onPick, people, onDraw, onClose, tree, onSaved }: { id: string; url: string; onPick: (id: string) => void; people: TreePerson[]; onDraw?: (d: Draw) => void; onClose?: () => void; tree: TreeData; onSaved: () => Promise<unknown> | void }) {
+  const { data, error, reload } = useData<TreeDetail>(id ? `/tree/${id}` : null, 300_000);
+  const [editing, setEditing] = useState(false);
   if (error) return <aside className="tree-side"><Problem text={error} /></aside>;
   if (!data || data.id !== id) return <aside className="tree-side"><Skeleton height={300} /></aside>;
   return (
@@ -147,6 +149,13 @@ function Side({ id, url, onPick, people, onDraw, onClose }: { id: string; url: s
         {data.key
           ? <a className="btn primary" href={`#/people/${data.key}`}><Images size={16} aria-hidden />Their photos</a>
           : <span className="note"><UserRound size={14} aria-hidden /> No photos linked yet: on the People page, open their group of faces and link it to {data.id}.</span>}
+        {tree.ready && <button className="btn" onClick={() => setEditing(true)}><PenLine size={16} aria-hidden />Edit: names, dates, places</button>}
+        {editing && (
+          <Modal title={`Edit ${data.name}`} onClose={() => setEditing(false)} wide>
+            <AddToTree tree={tree} edit={data.id} name={data.name} onCancel={() => setEditing(false)}
+              onDone={async () => { setEditing(false); await onSaved(); reload(); }} />
+          </Modal>
+        )}
         {onDraw && <button className="btn" onClick={() => onDraw({ from: data.id, to: "" })}><Link2 size={16} aria-hidden />Link to someone in the tree</button>}
         {onDraw && <button className="btn" onClick={() => onDraw({ from: data.id })}><UserPlus size={16} aria-hidden />Add someone new related to them</button>}
       </div>

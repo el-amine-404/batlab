@@ -1,8 +1,9 @@
-import { ArrowLeft, Check, CircleHelp, Info, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, Undo2, Unlink, UserPlus, UserX, X } from "lucide-react";
+import { ArrowLeft, Check, CircleHelp, SpellCheck, Info, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, Undo2, Unlink, UserPlus, UserX, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
 import { SpellingCheck } from "@/components/Spelling";
+import { FamilyNamesPanel, type FamilyNamesData } from "@/components/FamilyNames";
 import { HistoryPanel, LastNote, joinPeople, useAsk, type Done, type Last } from "@/components/History";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
@@ -61,6 +62,9 @@ function Everyone() {
   const [history, setHistory] = useState(false);
   const tidy = useData<{ names: { key: string; name: string; proper: string }[] }>("/people-tidy", 300_000);
   const [tidyOpen, setTidyOpen] = useState(false);
+  const familyNames = useData<FamilyNamesData>("/family-names", 300_000);
+  const [namesOpen, setNamesOpen] = useState(false);
+  const toFix = (familyNames.data?.alike.length ?? 0) + (familyNames.data?.cases.length ? 1 : 0);
   const tidyAll = async () => {
     setBusy("Writing the names the usual way…");
     setProblem(null);
@@ -139,6 +143,8 @@ function Everyone() {
         </div>
         <div className="tools">
           <a className="btn" href="#/tree"><GitBranch size={16} aria-hidden />Family tree</a>
+          <button className={`btn${namesOpen ? " primary" : ""}`} onClick={() => setNamesOpen(!namesOpen)} aria-expanded={namesOpen}>
+            <SpellCheck size={16} aria-hidden />Family names{toFix > 0 && <span className="count-badge" aria-label={`${toFix} to check`}>{toFix}</span>}</button>
           <button className={`btn${history ? " primary" : ""}`} onClick={() => setHistory(!history)} aria-expanded={history}><HistoryIcon size={16} aria-hidden />History</button>
           <button className="btn" onClick={regroup} disabled={!!busy}><RefreshCw size={16} aria-hidden />Group again</button>
         </div>
@@ -147,6 +153,9 @@ function Everyone() {
       {last && !busy && <LastNote last={last} onClose={() => setLast(null)}
         onUndone={(next) => { setLast(next); setHistoryRound((n) => n + 1); reload(); }} />}
       {problem && <Problem text={problem} />}
+      {namesOpen && familyNames.data && (
+        <FamilyNamesPanel data={familyNames.data} onChanged={(text, change) => { setLast({ text, change }); reload(); tidy.reload(); familyNames.reload(); }} />
+      )}
       {history && <HistoryPanel key={historyRound} onUndone={() => { setLast(null); reload(); tidy.reload(); }} />}
       {!!tidy.data?.names.length && (
         <div className="tidy">

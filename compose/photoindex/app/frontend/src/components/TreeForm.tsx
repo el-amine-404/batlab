@@ -1,6 +1,7 @@
 import { Baby, Briefcase, Cake, Check, CircleHelp, Flower2, GitBranchPlus, Heart, Info, MapPin, Mars, Plus, StickyNote, Trash2, TriangleAlert, UserRound, Users, UsersRound, Venus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { alikeName } from "@/components/FamilyNames";
 import { Avatar, NameMark, TreeSearch, type TreeCard, type TreeData } from "@/components/TreeBits";
 import { ApiError, post, request } from "@/lib/api";
 
@@ -250,6 +251,17 @@ export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCance
   const w = words(sex);
   const shownName = proper(`${given} ${surname}`.trim());
   const typedName = `${given} ${surname}`.trim().replace(/\s+/g, " ");
+  // The family names of the tree, most used first; and the one meant, when what is typed only looks like it.
+  const familyNames = useMemo(() => {
+    const count = new Map<string, number>();
+    for (const p of tree.people) if (p.surname.trim()) { const n = proper(p.surname.trim()); count.set(n, (count.get(n) ?? 0) + 1); }
+    return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [tree.people]);
+  const meant = useMemo(() => {
+    const typed = proper(surname.trim());
+    if (!typed || familyNames.some(([n]) => n.toLowerCase() === typed.toLowerCase())) return null;
+    return familyNames.find(([n]) => alikeName(n, typed)) ?? null;
+  }, [surname, familyNames]);
   if (loading) return <p className="note">Reading {name || edit} from Gramps Web…</p>;
 
   return (
@@ -268,9 +280,14 @@ export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCance
             <input id="tf-given" value={given} onChange={(e) => changed(setGiven)(e.target.value)} onBlur={touch("given")} maxLength={80} autoComplete="off" spellCheck={false}
               aria-invalid={!!shown("given")} aria-describedby={shown("given") ? "tf-given-error" : undefined} />
           </Field>
-          <Field id="tf-surname" label="Family name (optional)" error={shown("surname")}>
-            <input id="tf-surname" value={surname} onChange={(e) => changed(setSurname)(e.target.value)} onBlur={touch("surname")} maxLength={80} autoComplete="off" spellCheck={false}
-              aria-invalid={!!shown("surname")} aria-describedby={shown("surname") ? "tf-surname-error" : undefined} />
+          <Field id="tf-surname" label="Family name (optional)" hint={familyNames.length ? "Pick one the tree has, or write a new one" : undefined} error={shown("surname")}>
+            <input id="tf-surname" list="tf-surnames" value={surname} onChange={(e) => changed(setSurname)(e.target.value)} onBlur={touch("surname")} maxLength={80} autoComplete="off" spellCheck={false}
+              aria-invalid={!!shown("surname")} aria-describedby={`${familyNames.length ? "tf-surname-hint" : ""}${shown("surname") ? " tf-surname-error" : ""}`.trim() || undefined} />
+            <datalist id="tf-surnames">{familyNames.map(([n, count]) => <option key={n} value={n}>{count} in the tree</option>)}</datalist>
+            {meant && (
+              <p className="tf-meant"><Info size={14} aria-hidden />The tree writes it <b>{meant[0]}</b> ({meant[1]} {meant[1] === 1 ? "person" : "people"}).
+                <button type="button" className="btn small" onClick={() => changed(setSurname)(meant[0])}>Use {meant[0]}</button></p>
+            )}
           </Field>
           <Field id="tf-nickname" label="Also called (optional)" hint="What the family calls them, like 3amti" error={shown("nickname")}>
             <input id="tf-nickname" value={nickname} onChange={(e) => changed(setNickname)(e.target.value)} onBlur={touch("nickname")} maxLength={40} autoComplete="off" spellCheck={false}
@@ -322,7 +339,7 @@ export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCance
 
       <section className="tf-section" aria-labelledby="tf-family">
         <h3 id="tf-family"><Users size={17} aria-hidden />Family</h3>
-        <p className="tf-hint">{edit ? "Their relations now are shown above. Add new ones here (to take one away, do it in Gramps Web): " : "Add as many as you know: "} {w.child.toLowerCase()} two parents, {w.spouse.toLowerCase()} someone, {w.parent.toLowerCase()} someone… Each is checked against the tree before anything is added.</p>
+        <p className="tf-hint">{edit ? "Their relations now are shown above. Add new ones here (to take one away: on the Family page, Edit, then click its line): " : "Add as many as you know: "} {w.child.toLowerCase()} two parents, {w.spouse.toLowerCase()} someone, {w.parent.toLowerCase()} someone… Each is checked against the tree before anything is added.</p>
         {links.map((l) => (
           <LinkRow key={l.id} link={l} sex={sex} tree={tree} error={shown(`link-${l.id}`)}
             onChange={(n) => setLinks((ls) => ls.map((x) => (x.id === l.id ? n : x)))} onRemove={() => setLinks((ls) => ls.filter((x) => x.id !== l.id))} />

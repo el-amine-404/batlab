@@ -493,6 +493,23 @@ def tidy(connection, by):
     return {"changed": len(rows), "change": done.change}
 
 
+def rename_many(connection, rows, by, what):
+    """rows: [(id, name as read, new name)], in one change (one Undo). A name changed meanwhile is refused, not
+    written over."""
+    with db.transaction(connection):
+        for pid, old, _new in rows:
+            row = connection.execute("SELECT name FROM people WHERE id = ?", (pid,)).fetchone()
+            if not row or row["name"] != old:
+                raise Refused(f"{old} was changed meanwhile: reload and check again.")
+        people, faces = _scope(connection, [f"p{pid}" for pid, _, _ in rows])
+        before = _snap(connection, people, faces)
+        now = db.now()
+        connection.executemany("UPDATE people SET name = ?, changed = ?, by_whom = ? WHERE id = ?",
+                               [(new, now, by, pid) for pid, _, new in rows])
+        done = _record(connection, what, by, people, faces, before, key="")
+    return {"changed": len(rows), "change": done.change}
+
+
 class Sure(Refused):
     """Asks first: the page shows the question and sends sure=True."""
 

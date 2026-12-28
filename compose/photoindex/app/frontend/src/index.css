@@ -664,3 +664,24 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
 .fc-gen > span { display: grid; gap: 2px; width: 112px; padding: 10px 0 0 12px; font-size: 12px; color: var(--muted); line-height: 1.25; }
 .fc-gen b { color: var(--ink); font-size: 12.5px; }
 .react-flow__node-gen { pointer-events: none !important; }
+
+/* Family names (FamilyNames.tsx) */
+.fn { border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin: 0 0 16px; display: grid; gap: 12px; }
+.fn h2 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+.fn > .note { margin: 0; }
+.fn-cases { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--accsoft); }
+.fn-cases p { margin: 0; display: flex; gap: 8px; align-items: flex-start; }
+.fn-cases .btn { justify-self: start; }
+.fn-groups { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.fn-group { border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 10px; }
+.fn-group fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fn-group legend { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.fn-group .tf-segment .sub { margin-left: 6px; font-size: 12px; }
+.fn-own { min-height: 38px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; }
+.fn-plan ul { max-height: 240px; overflow: auto; }
+.fn-all summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.fn-all ul { list-style: none; padding: 0; margin: 8px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 16px; }
+.fn-all li { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }
+.fn-all .sub { font-size: 12px; }
+.count-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--acc2); color: #fff; font-size: 12px; font-weight: 700; margin-left: 4px; }
+.tf-meant { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0 0; font-size: 13px; color: var(--ink); }
