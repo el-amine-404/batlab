@@ -505,7 +505,7 @@ def name(connection, key, new_name, gramps_id, by, tree_name=None):
             what = (f"Linked {old['name'] or 'someone'} to {gramps_id} in the family tree" if gramps_id
                     else f"Unlinked {old['name'] or 'someone'} from {old['gramps_id']} in the family tree")
         else:
-            what = f"Renamed {old['name'] or 'someone'} {new_name or '(no name)'}"
+            what = f"Renamed {old['name'] or 'someone'} to {new_name or '(no name)'}"
         return _record(connection, what, by, people, faces, before, key=f"p{pid}")
 
 

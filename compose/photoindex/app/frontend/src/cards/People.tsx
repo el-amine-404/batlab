@@ -2,6 +2,7 @@ import { ArrowLeft, Check, CircleHelp, Combine, GitBranch, GitBranchPlus, Histor
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
+import { SpellingCheck } from "@/components/Spelling";
 import { HistoryPanel, LastNote, joinPeople, useAsk, type Done, type Last } from "@/components/History";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
@@ -441,6 +442,9 @@ function Person({ id }: { id: string }) {
               </div>
             </>
           )}
+          {data.key.startsWith("p") && data.name && <SpellingCheck name={data.name} busy={busy}
+            linkedTo={data.gramps_id || undefined} treeUrl={data.gramps_id && tree?.url ? `${tree.url}/person/${data.gramps_id}` : undefined}
+            onUse={(spelling) => act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: spelling, gramps_id: data.gramps_id }) }))} />}
           {last && !busy && (!last.key || last.key === id) && <LastNote last={last} onClose={() => setLast(null)} onUndone={(next) => { setLast(next); undone(); }} />}
           {problem && <Problem text={problem} />}
           {dialog}

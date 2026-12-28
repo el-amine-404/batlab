@@ -485,3 +485,21 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
   .history-list li { grid-template-columns: 1fr auto; }
   .history-list time { grid-column: 1 / -1; }
 }
+
+/* Check the spelling on the web: each spelling with its searches. */
+.spelling { margin: 14px 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.spelling summary { cursor: pointer; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.spelling .note { margin: 10px 0; }
+.spelling-list { list-style: none; margin: 0; padding: 0; }
+.spelling-list li { display: grid; grid-template-columns: minmax(10em, 15em) 1fr auto; gap: 6px 12px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); }
+.spelling-name { font-weight: 600; overflow-wrap: anywhere; }
+.spelling-name .sub { font-weight: 400; }
+.spelling-engines { display: flex; flex-wrap: wrap; gap: 4px; }
+.spelling-engines .btn { min-height: 28px; padding: 0 8px; font-size: 12px; gap: 4px; }
+.spelling-end { display: flex; gap: 4px; align-items: center; justify-content: flex-end; }
+.spelling-add { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.spelling-add input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: inherit; font: inherit; font-size: 16px; }
+@media (max-width: 700px) {
+  .spelling-list li { grid-template-columns: 1fr auto; }
+  .spelling-engines { grid-column: 1 / -1; grid-row: 2; }
+}

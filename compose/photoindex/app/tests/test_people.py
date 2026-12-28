@@ -227,7 +227,7 @@ class HistoryTest(PeopleTest):
         first = people.history(self.c)[-1]["id"]  # naming Anna
         with self.assertRaises(people.Refused) as refused:
             people.undo(self.c, first, "me")
-        self.assertIn("Renamed Anna Test Anna Tester", str(refused.exception))
+        self.assertIn("Renamed Anna Test to Anna Tester", str(refused.exception))
         people.undo(self.c, renamed.change, "me")
         people.undo(self.c, first, "me")  # the aside, other faces, is no matter
         self.assertEqual(people.faces_of(self.c, a)["total"], 0)
