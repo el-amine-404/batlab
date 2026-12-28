@@ -151,11 +151,11 @@ export function TreeFreshness({ tree, onSynced }: { tree: TreeData; onSynced: ()
   const stale = tree.synced ? now - tree.synced > 3 * (tree.every ?? 300) : true;
   return (
     <span className={`tree-fresh${stale || tree.problem ? " stale" : ""}`} title={at ? `Copied ${at.toLocaleString()}` : "Not copied yet"}>
-      {at ? <>Copied from Gramps Web {ago(Math.max(0, now - tree.synced!))}</> : "Not copied from Gramps Web yet"}
+      {at ? <>Read from Gramps Web {ago(Math.max(0, now - tree.synced!))}</> : "Not read from Gramps Web yet"}
       {` · every ${Math.round((tree.every ?? 300) / 60)} min`}
       {tree.problem && <> · last try failed: {tree.problem}</>}
       {problem && <> · {problem}</>}
-      <button type="button" className="btn small ghost" onClick={copy} disabled={busy}><RefreshCw size={13} aria-hidden />{busy ? "Copying…" : "Copy now"}</button>
+      <button type="button" className="btn small ghost" onClick={copy} disabled={busy}><RefreshCw size={13} aria-hidden />{busy ? "Refreshing…" : "Refresh now"}</button>
     </span>
   );
 }

@@ -146,8 +146,12 @@ makes shows under that name in Gramps Web's Revisions, where it can be undone.
 - **Names not final**: a `*` (spelling not sure) or a digit (3amti, l7ala9: a word for the relation, for now) is
   shown with a mark, and such names will not be written into the photos.
 - **Family page** (`#/tree`), two views:
-  - **Everyone** (the default; TreeCanvas.tsx, React Flow + dagre): every person of the tree, by generation, with
-    a dot for each family (a heart when married); people linked to no one are in rows under it. Clicking someone
+  - **Everyone** (the default; TreeCanvas.tsx, React Flow, its own layout): each generation a row (a child one
+    row under their parents, a couple on one row); a couple side by side, their children in a row under them,
+    oldest first, each child's family under that child, so branches never cross; someone married in beside their
+    partner. A dot for each family (a heart when married); people linked to no one in rows under it.
+    "Generations" shows bands with each one's number and birth years; "Tidy up" puts cards moved by hand back
+    (moved cards otherwise stay where they were put when the tree is read again). Clicking someone
     names the lines from where they stand (mother, father, sister, adopted son, wife…) and fades the others;
     "Name every line" names them all. **Edit** puts a knob under each card: a line dragged from it to someone else
     opens "Link two people" (what one is to the other, guessed from where they stand, then checked with

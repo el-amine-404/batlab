@@ -658,3 +658,9 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
 .editing .react-flow__edge { cursor: pointer; }
 .editing .react-flow__edge:hover .fc-line { stroke: var(--bad) !important; stroke-width: 3; }
 .btn.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+.fc-gen { height: 98px; box-sizing: border-box; border-top: 1.5px dashed color-mix(in srgb, var(--muted) 35%, transparent);
+  border-bottom: 1.5px dashed color-mix(in srgb, var(--muted) 35%, transparent); background: color-mix(in srgb, var(--muted) 5%, transparent); pointer-events: none; }
+.fc-gen.odd { background: color-mix(in srgb, var(--acc) 6%, transparent); }
+.fc-gen > span { display: grid; gap: 2px; width: 112px; padding: 10px 0 0 12px; font-size: 12px; color: var(--muted); line-height: 1.25; }
+.fc-gen b { color: var(--ink); font-size: 12.5px; }
+.react-flow__node-gen { pointer-events: none !important; }

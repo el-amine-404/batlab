@@ -49,7 +49,7 @@ export function FamilyPage({ path }: { path: string }) {
             <div className="sub" style={{ maxWidth: "80ch" }}>
               {data ? <>{data.people.length} people in the family tree, {withPhotos} of them with photos here. </> : null}
               {view === "all" ? "Everyone, by generation: click someone to see them and their close family; Edit to draw new links. " : "Click someone to put them in the middle. "}
-              Drag to move, pinch or scroll to zoom. The tree is kept in Gramps Web; this is a copy, made again every 5 minutes
+              Drag to move, pinch or scroll to zoom. The tree is kept in Gramps Web; this page shows a copy, read again every 5 minutes
               {data?.synced ? `, last at ${new Date(data.synced * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : ""}.
             </div>
           </div>
@@ -59,7 +59,7 @@ export function FamilyPage({ path }: { path: string }) {
               <button aria-pressed={view === "one"} onClick={() => show("one")}><GitFork size={14} aria-hidden />Around one person</button>
             </div>
             {data && <TreeSearch people={data.people} onPick={(p) => pick(p.id)} placeholder="Find someone" />}
-            <button className="btn" onClick={sync} disabled={busy || !data?.ready}><RefreshCw size={16} aria-hidden />Copy again</button>
+            <button className="btn" onClick={sync} disabled={busy || !data?.ready} title="Read the tree from Gramps Web again now (it is read every 5 minutes anyway)"><RefreshCw size={16} aria-hidden />{busy ? "Refreshing…" : "Refresh from Gramps"}</button>
             {data?.url && <a className="btn" href={data.url} target="_blank" rel="noreferrer noopener"><ExternalLink size={16} aria-hidden />Gramps Web</a>}
           </div>
         </div>
