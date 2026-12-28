@@ -216,7 +216,7 @@ def sync(connection, client, log=None):
     ensure(connection)
     people = client.call("GET", "/api/people/?profile=self&keys=handle,gramps_id,gender,family_list,"
                                 "parent_family_list,note_list,profile")
-    families = client.call("GET", "/api/families/?keys=handle,gramps_id,father_handle,mother_handle,child_ref_list")
+    families = client.call("GET", "/api/families/?keys=handle,gramps_id,father_handle,mother_handle,child_ref_list,type")
     notes = {n["handle"]: _note_text(n) for n in client.call("GET", "/api/notes/?keys=handle,text")}
     places = [(pl["handle"], pl.get("gramps_id", ""), " ".join(str((pl.get("name") or {}).get("value", "")).split()))
               for pl in client.call("GET", "/api/places/?keys=handle,gramps_id,name") or []]
