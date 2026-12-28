@@ -91,6 +91,12 @@ def ensure(connection):
             connection.execute("ALTER TABLE tree_families ADD COLUMN rel TEXT NOT NULL DEFAULT ''")
         if "kinds" not in have:
             connection.execute("ALTER TABLE tree_families ADD COLUMN kinds TEXT NOT NULL DEFAULT '{}'")
+        # Also called (Gramps' nickname), and died without a date known.
+        have = {r[1] for r in connection.execute("PRAGMA table_info(tree_people)")}
+        if "nick" not in have:
+            connection.execute("ALTER TABLE tree_people ADD COLUMN nick TEXT NOT NULL DEFAULT ''")
+        if "died" not in have:
+            connection.execute("ALTER TABLE tree_people ADD COLUMN died INTEGER NOT NULL DEFAULT 0")
 
 
 # ---- names ------------------------------------------------------------------------------------------------
@@ -223,7 +229,7 @@ def sync(connection, client, log=None):
     """Copies the tree's people and families, and gives linked people their name from the tree."""
     ensure(connection)
     people = client.call("GET", "/api/people/?profile=self&keys=handle,gramps_id,gender,family_list,"
-                                "parent_family_list,note_list,profile")
+                                "parent_family_list,note_list,primary_name,profile")
     families = client.call("GET", "/api/families/?keys=handle,gramps_id,father_handle,mother_handle,child_ref_list,type")
     notes = {n["handle"]: _note_text(n) for n in client.call("GET", "/api/notes/?keys=handle,text")}
     places = [(pl["handle"], pl.get("gramps_id", ""), " ".join(str((pl.get("name") or {}).get("value", "")).split()))
@@ -236,13 +242,16 @@ def sync(connection, client, log=None):
                      SEX.get(p.get("gender"), "U"), birth.get("date", ""), birth.get("place_name") or birth.get("place", ""),
                      death.get("date", ""), death.get("place_name") or death.get("place", ""),
                      json.dumps([notes[h] for h in p.get("note_list", []) if notes.get(h)]),
-                     json.dumps(p.get("parent_family_list", [])), json.dumps(p.get("family_list", []))))
+                     json.dumps(p.get("parent_family_list", [])), json.dumps(p.get("family_list", [])),
+                     str((p.get("primary_name") or {}).get("nick") or "").strip(), int(bool(death))))
     with db.transaction(connection):
         connection.execute("DELETE FROM tree_people")
         connection.execute("DELETE FROM tree_families")
         connection.execute("DELETE FROM tree_places")
         connection.executemany("INSERT OR REPLACE INTO tree_places VALUES (?,?,?)", [r for r in places if r[2]])
-        connection.executemany("INSERT OR REPLACE INTO tree_people VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        connection.executemany(
+            "INSERT OR REPLACE INTO tree_people (handle, gramps_id, given, surname, sex, birth, birth_place, death,"
+            " death_place, notes, parent_families, families, nick, died) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
         connection.executemany(
             "INSERT OR REPLACE INTO tree_families (handle, gramps_id, father, mother, children, rel, kinds)"
             " VALUES (?,?,?,?,?,?,?)", [
@@ -315,6 +324,9 @@ def _year(date):
     return int(found.group(1)) if found else None
 
 
+BIRTH_KINDS = ("Birth", "Unknown", "")
+
+
 class Tree:
     """The copy, with each person's relations worked out."""
 
@@ -328,11 +340,12 @@ class Tree:
     def name(self, p):
         return display(p["given"], p["surname"])
 
-    def parents(self, p):
+    def parents(self, p, birth=None):
+        """Their parents; birth=True only by birth, False only the others (who raised, adopted them)."""
         out = []
         for f in p["parent_families"]:
             family = self.families.get(f)
-            if family:
+            if family and (birth is None or (family["kinds"].get(p["handle"], "Birth") in BIRTH_KINDS) == birth):
                 out += [h for h in (family["father"], family["mother"]) if h and h in self.people]
         return list(dict.fromkeys(out))
 
@@ -348,9 +361,22 @@ class Tree:
         return list(dict.fromkeys(c for f in p["families"] for c in self.families.get(f, {}).get("children", [])
                                   if c in self.people))
 
-    def siblings(self, p):
-        return list(dict.fromkeys(c for f in p["parent_families"] for c in self.families.get(f, {}).get("children", [])
-                                  if c != p["handle"] and c in self.people))
+    def children_by_kind(self, p):
+        """(Their children, by birth or adopted; the children they raised or of their husband or wife only)."""
+        def own(c):
+            return any(c in self.families[f]["children"] and self.families[f]["kinds"].get(c, "Birth")
+                       in (*BIRTH_KINDS, "Adopted") for f in p["families"] if f in self.families)
+        kids = self.children(p)
+        return [c for c in kids if own(c)], [c for c in kids if not own(c)]
+
+    def siblings(self, p, birth=False):
+        """Brothers and sisters; birth=True only of the families they were born in (not those who raised them,
+        nor those they raised)."""
+        def theirs(f, h):
+            return not birth or self.families[f]["kinds"].get(h, "Birth") in BIRTH_KINDS
+        return list(dict.fromkeys(c for f in p["parent_families"] if f in self.families and theirs(f, p["handle"])
+                                  for c in self.families[f]["children"]
+                                  if c != p["handle"] and c in self.people and theirs(f, c)))
 
     def hint(self, p):
         """What tells a person apart from another of the same name: born 1994 · son of Karim."""
@@ -358,24 +384,42 @@ class Tree:
         year = _year(p["birth"])
         if year:
             bits.append(f"born {year}")
-        parents = [self.people[h]["given"] or self.name(self.people[h]) for h in self.parents(p)]
+        parents = [self.people[h]["given"] or self.name(self.people[h]) for h in self.parents(p, birth=True)]
         if parents:
             word = {"M": "son", "F": "daughter"}.get(p["sex"], "child")
             bits.append(f"{word} of {' and '.join(parents)}")
+        if not parents:  # only adopted, raised by someone, or a stepchild: said so, not "son of"
+            for f in p["parent_families"]:
+                family, kind = self.families.get(f), None
+                if family:
+                    kind = family["kinds"].get(p["handle"], "Birth")
+                who = [self.people[h]["given"] or self.name(self.people[h])
+                       for h in ((family["father"], family["mother"]) if family else ()) if h in self.people]
+                if who and kind not in BIRTH_KINDS:
+                    word = {"M": "son", "F": "daughter"}.get(p["sex"], "child")
+                    lead = {"Foster": "raised by", "Adopted": f"adopted {word} of", "Stepchild": f"step{word} of"}
+                    bits.append(f"{lead.get(kind, 'raised by')} {' and '.join(who)}")
+                    break
         if not bits:
-            # Nothing else to tell them apart (Grandfather, a name for now): their children, or partner.
-            kids = [self.people[h] for h in self.children(p)]
-            if kids:
-                kids.sort(key=lambda k: _year(k["birth"]) or 9999)
-                named = [self.name(k) + (f" ({_year(k['birth'])})" if _year(k["birth"]) else "") for k in kids[:3]]
-                word = {"M": "father", "F": "mother"}.get(p["sex"], "parent")
-                bits.append(f"{word} of {', '.join(named)}{'…' if len(kids) > 3 else ''}")
+            # Nothing else to tell them apart (Grandfather, a name for now): their children, those they raised,
+            # their partner, or a brother or sister.
+            theirs, raised = self.children_by_kind(p)
+            for kids, word in ((theirs, {"M": "father", "F": "mother"}.get(p["sex"], "parent") + " of"), (raised, "raised")):
+                if kids:
+                    kids = sorted((self.people[h] for h in kids), key=lambda k: _year(k["birth"]) or 9999)
+                    named = [self.name(k) + (f" ({_year(k['birth'])})" if _year(k["birth"]) else "") for k in kids[:3]]
+                    bits.append(f"{word} {', '.join(named)}{'…' if len(kids) > 3 else ''}")
+                    break
             else:
                 partners = [self.name(self.people[h]) for h in self.spouses(p)]
+                others = [self.name(self.people[h]) for h in self.siblings(p, birth=True)]
+                partner = {"M": "husband", "F": "wife"}.get(p["sex"], "partner")
+                sibling = {"M": "brother", "F": "sister"}.get(p["sex"], "brother or sister")
                 if partners:
-                    word = {"M": "husband", "F": "wife"}.get(p["sex"], "partner")
-                    bits.append(f"{word} of {partners[0]}")
-        return " · ".join(bits)
+                    bits.append(f"{partner} of {partners[0]}")
+                elif others:
+                    bits.append(f"{sibling} of {', '.join(others[:2])}{'…' if len(others) > 2 else ''}")
+        return " · ".join(([f"called {p['nick']}"] if p.get("nick") else []) + bits)
 
     def card(self, p):
         """A person as the page lists them."""
@@ -386,10 +430,22 @@ class Tree:
         """Everything the tree says about one person."""
         def short(handles):
             return [self.card(self.people[h]) for h in handles]
-        return {**self.card(p), "given": p["given"], "surname": p["surname"], "birth": p["birth"],
-                "birth_place": p["birth_place"], "death": p["death"], "death_place": p["death_place"],
-                "notes": p["notes"], "parents": short(self.parents(p)), "siblings": short(self.siblings(p)),
-                "spouses": short(self.spouses(p)), "children": short(self.children(p))}
+        raised_kids = self.children_by_kind(p)[1]
+        raised = []  # who adopted them, raised them, or are their step-parents: by kind
+        for f in p["parent_families"]:
+            family = self.families.get(f)
+            kind = family["kinds"].get(p["handle"], "Birth") if family else "Birth"
+            if kind not in BIRTH_KINDS:
+                who = [h for h in (family["father"], family["mother"]) if h and h in self.people]
+                if who:
+                    raised.append({"kind": kind, "people": short(who)})
+        return {**self.card(p), "given": p["given"], "surname": p["surname"], "nick": p.get("nick", ""),
+                "birth": p["birth"], "birth_place": p["birth_place"], "death": p["death"],
+                "death_place": p["death_place"], "died": bool(p.get("died")) or bool(p["death"] or p["death_place"]),
+                "notes": p["notes"], "parents": short(self.parents(p, birth=True)), "raised": raised,
+                "siblings": short(self.siblings(p, birth=True)),
+                "spouses": short(self.spouses(p)),
+                "children": short([c for c in self.children(p) if c not in raised_kids]), "raised_kids": short(raised_kids)}
 
     def family_list(self):
         """Every family as Gramps ids: father, mother, children (for the drawing of everyone)."""
@@ -946,8 +1002,7 @@ def _date(when):
 
 
 def _child_ref(handle, kind="Birth"):
-    rel = {"_class": "ChildRefType", "string": kind}
-    return {"_class": "ChildRef", "ref": handle, "frel": rel, "mrel": dict(rel)}
+    return {"_class": "ChildRef", "ref": handle, "frel": kind, "mrel": kind}
 
 
 def add(client, tree, spec, known_places=None):
@@ -968,12 +1023,12 @@ def add(client, tree, spec, known_places=None):
             return known_places[name.lower()][0]
         handle = _handle()
         objects.append({"_class": "Place", "handle": handle, "name": {"_class": "PlaceName", "value": name},
-                        "place_type": {"_class": "PlaceType", "string": "Unknown"}})
+                        "place_type": "Unknown"})
         known_places[name.lower()] = (handle, name)
         return handle
 
     def event(kind, when=None, where="", description=""):
-        e = {"_class": "Event", "handle": _handle(), "type": {"_class": "EventType", "string": kind},
+        e = {"_class": "Event", "handle": _handle(), "type": kind,
              "description": description}
         if when:
             e["date"] = _date(when)
@@ -993,11 +1048,11 @@ def add(client, tree, spec, known_places=None):
     if spec["occupation"]:
         event("Occupation", description=spec["occupation"])
     if events:
-        person["event_ref_list"] = [{"_class": "EventRef", "ref": h, "role": {"_class": "EventRoleType", "string": "Primary"}}
+        person["event_ref_list"] = [{"_class": "EventRef", "ref": h, "role": "Primary"}
                                     for h in events]
     if spec["note"]:
         note = {"_class": "Note", "handle": _handle(), "text": {"_class": "StyledText", "string": spec["note"]},
-                "type": {"_class": "NoteType", "string": "Person Note"}}
+                "type": "Person Note"}
         objects.append(note)
         person["note_list"] = [note["handle"]]
     objects.append(person)
@@ -1019,7 +1074,7 @@ def _new_families(work, handle):
                   "mother_handle": who(shape.get("mother", "")),
                   "child_ref_list": [_child_ref(who(h), shape["kind"] if h == "NEW" else "Birth") for h in shape["children"]]}
         if shape.get("type"):
-            family["type"] = {"_class": "FamilyRelType", "string": shape["type"]}
+            family["type"] = shape["type"]
         out.append(family)
     return out
 
@@ -1182,7 +1237,7 @@ def edit(client, tree, gramps_id, spec, known_places=None):
             return known_places[name.lower()][0]
         handle = _handle()
         objects.append({"_class": "Place", "handle": handle, "name": {"_class": "PlaceName", "value": name},
-                        "place_type": {"_class": "PlaceType", "string": "Unknown"}})
+                        "place_type": "Unknown"})
         known_places[name.lower()] = (handle, name)
         return handle
 
@@ -1203,18 +1258,18 @@ def edit(client, tree, gramps_id, spec, known_places=None):
             if (json.dumps(event.get("date"), sort_keys=True), event.get("place") or "") != before:
                 changed_events.append((event, old["etag"]))
         elif when or where:
-            event = {"_class": "Event", "handle": _handle(), "type": {"_class": "EventType", "string": label}}
+            event = {"_class": "Event", "handle": _handle(), "type": label}
             if when:
                 event["date"] = _date(when)
             if where:
                 event["place"] = place(where)
             objects.append(event)
             person.setdefault("event_ref_list", []).append(
-                {"_class": "EventRef", "ref": event["handle"], "role": {"_class": "EventRoleType", "string": "Primary"}})
+                {"_class": "EventRef", "ref": event["handle"], "role": "Primary"})
             person[f"{kind}_ref_index"] = len(person["event_ref_list"]) - 1
     if spec["note"]:
         note = {"_class": "Note", "handle": _handle(), "text": {"_class": "StyledText", "string": spec["note"]},
-                "type": {"_class": "NoteType", "string": "Person Note"}}
+                "type": "Person Note"}
         objects.append(note)
         person.setdefault("note_list", []).append(note["handle"])
     name = person.setdefault("primary_name", {"_class": "Name"})

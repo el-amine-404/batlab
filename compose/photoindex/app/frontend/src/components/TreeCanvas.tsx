@@ -57,34 +57,60 @@ function layout(people: TreePerson[], families: TreeFamily[]) {
   const linked = new Set(used.flatMap((f) => [f.father, f.mother, ...f.children]).filter(has));
 
   // Generations: a child one row under their parents, a couple on one row (pushed down, never up, to agree).
-  // A family that can't agree (someone the child of their own brother, or of their grandchild) would push for
-  // ever: it is left out of the rows, and said (conflicts), so that its wrong line can be taken away.
+  // Families that married across generations (a man and his wife's aunt's line) can't all agree so: then a
+  // child is only somewhere under their parents (loose), and parents come down to just above their children,
+  // a couple side by side where that still holds. A family that can't agree even so (someone the child of their
+  // own brother, or of their grandchild) would push for ever: it is left out of the rows, and said (conflicts),
+  // so that its wrong line can be taken away.
   const gen = new Map<string, number>();
   const g = (id: string) => gen.get(id) ?? 0;
   const conflicts: TreeFamily[] = [];
-  const settle = (fams: TreeFamily[]) => {
+  const settle = (fams: TreeFamily[], loose: boolean) => {
     gen.clear();
     for (const id of linked) gen.set(id, 0);
     for (let round = 0; round < linked.size + 2; round++) {
       let moved = false;
       for (const f of fams) {
         const parents = [f.father, f.mother].filter(has), kids = f.children.filter(has);
-        const row = Math.max(...parents.map(g), ...kids.map((k) => g(k) - 1), parents.length ? 0 : -Infinity);
-        for (const p of parents) if (g(p) < row) { gen.set(p, row); moved = true; }
+        const row = loose && parents.length ? Math.max(...parents.map(g))
+          : Math.max(...parents.map(g), ...kids.map((k) => g(k) - 1), parents.length ? 0 : -Infinity);
+        if (!loose) for (const p of parents) if (g(p) < row) { gen.set(p, row); moved = true; }
         for (const k of kids) if (g(k) < row + 1) { gen.set(k, row + 1); moved = true; }
       }
       if (!moved) return true;
     }
     return false;
   };
-  if (!settle(used)) {
-    // Oldest families first (F0001, F0002…): the one that makes it loop is the newer line, most likely the slip.
-    const kept: TreeFamily[] = [];
-    for (const f of [...used].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))) {
-      if (settle([...kept, f])) kept.push(f);
-      else conflicts.push(f);
+  const lower = (fams: TreeFamily[]) => {
+    const kidsOf = new Map<string, string[]>(), partnersOf = new Map<string, string[]>();
+    for (const f of fams) {
+      const parents = [f.father, f.mother].filter(has), kids = f.children.filter(has);
+      for (const p of parents) {
+        kidsOf.set(p, [...(kidsOf.get(p) ?? []), ...kids]);
+        partnersOf.set(p, [...(partnersOf.get(p) ?? []), ...parents.filter((o) => o !== p)]);
+      }
     }
-    settle(kept);
+    for (let round = 0; round < linked.size + 2; round++) {
+      let moved = false;
+      for (const [p, kids] of kidsOf) {
+        const to = kids.length ? Math.min(...kids.map(g)) - 1 : Math.max(g(p), ...(partnersOf.get(p) ?? []).map(g));
+        if (to > g(p)) { gen.set(p, to); moved = true; }
+      }
+      if (!moved) return;
+    }
+  };
+  if (!settle(used, false)) {
+    if (settle(used, true)) lower(used);
+    else {
+      // Oldest families first (F0001, F0002…): the one that makes it loop is the newer line, most likely the slip.
+      const kept: TreeFamily[] = [];
+      for (const f of [...used].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))) {
+        if (settle([...kept, f], true)) kept.push(f);
+        else conflicts.push(f);
+      }
+      settle(kept, true);
+      lower(kept);
+    }
   }
   const lowest = Math.min(0, ...gen.values());
   for (const [id, v] of gen) gen.set(id, v - lowest);

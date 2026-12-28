@@ -208,7 +208,18 @@ makes shows under that name in Gramps Web's Revisions, where it can be undone.
     Gramps. A click on an empty spot, or Escape, unselects. Cards moved by hand go back at the next copy.
   - **Around one person**: family-chart (d3), the person in the middle and their close family.
   The copy keeps each family's kind (`tree_families.rel`: Married…) and how each child is theirs (`kinds`:
-  Adopted…), for the names of the lines.
+  Adopted…), for the names of the lines, and each person's "also called" (Gramps' nickname, `tree_people.nick`)
+  and whether they died, a date known or not (`died`). The side panel says them apart: Parents (by birth),
+  Raised by (foster; or Adopted by, Step-parent), Brothers and sisters (by birth), Children, Raised. What tells
+  namesakes apart starts with the nickname ("called Nono Saghir"), then birth and parents; someone with
+  neither is told by their children, those they raised, their partner, or a brother or sister.
+  - Families married across generations (a man and the aunt of his brother's wife) can't all keep "a couple on
+    one row": then a child is only under their parents, and parents come down to just above their children,
+    a couple side by side where that still holds. Only a real loop (someone their own grandparent) is reported.
+- **Gramps' types go as their words**: an event's kind (`"Death"`), a family's (`"Married"`), how a child is
+  theirs (`"Foster"`), as Gramps Web 26 gives them back. The `{"_class": "EventType", "string": …}` shape is
+  taken without a word and kept as the default (Birth, Unknown): until 2026-12-28 the form's deaths, works,
+  "married" and "adopted" were lost so (none had been used on the real tree).
 
 Not sure who a group is: "Not sure who" puts it aside (marks on its faces, `face_marks.person_id = -1`), under a
 list at the bottom of People, and it stays aside when the faces are grouped again. Under each face, the whole

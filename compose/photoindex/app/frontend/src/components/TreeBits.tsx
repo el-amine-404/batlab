@@ -8,8 +8,8 @@ import { useDismiss } from "@/lib/hooks";
 export type NameState = "" | "unsure" | "temporary";
 export type TreeCard = { id: string; name: string; sex: "M" | "F" | "U"; birth_year: number | null; hint: string; state: NameState };
 export type TreeDetail = TreeCard & {
-  given: string; surname: string; birth: string; birth_place: string; death: string; death_place: string; notes: string[];
-  parents: TreeCard[]; siblings: TreeCard[]; spouses: TreeCard[]; children: TreeCard[]; key?: string; face?: number | null;
+  given: string; surname: string; nick: string; birth: string; birth_place: string; death: string; death_place: string;
+  died: boolean; notes: string[]; parents: TreeCard[]; raised: { kind: string; people: TreeCard[] }[]; raised_kids: TreeCard[]; siblings: TreeCard[]; spouses: TreeCard[]; children: TreeCard[]; key?: string; face?: number | null;
 };
 export type TreePerson = {
   id: string; name: string; given: string; surname: string; sex: "M" | "F" | "U"; birth_year: number | null; death_year: number | null;
@@ -123,7 +123,9 @@ function Who({ list, onPick, people }: { list: TreeCard[]; onPick: (id: string) 
 
 /** One person as the family tree has them: born, died, notes, and family. */
 export function TreeProfile({ p, people, onPick, url }: { p: TreeDetail; people: TreePerson[]; onPick: (id: string) => void; url: string }) {
-  const rows: [string, TreeCard[]][] = [["Parents", p.parents], ["Brothers and sisters", p.siblings], ["Husband or wife", p.spouses], ["Children", p.children]];
+  const RAISED: Record<string, string> = { Foster: "Raised by", Adopted: "Adopted by", Stepchild: "Step-parent" };
+  const rows: [string, TreeCard[]][] = [["Parents", p.parents], ...(p.raised ?? []).map((r): [string, TreeCard[]] => [RAISED[r.kind] ?? "Raised by", r.people]),
+    ["Brothers and sisters", p.siblings], ["Husband or wife", p.spouses], ["Children", p.children], ["Raised", p.raised_kids ?? []]];
   return (
     <div className="tree-profile">
       <div className="tree-profile-head">
@@ -134,10 +136,11 @@ export function TreeProfile({ p, people, onPick, url }: { p: TreeDetail; people:
         </div>
       </div>
       <dl className="tree-facts">
+        {p.nick && <><dt>Also called</dt><dd>{p.nick}</dd></>}
         <dt>Born</dt><dd>{p.birth || "not known"}{p.birth_place ? `, ${p.birth_place}` : ""}</dd>
-        {(p.death || p.death_place) && <><dt>Died</dt><dd>{p.death || "date not known"}{p.death_place ? `, ${p.death_place}` : ""}</dd></>}
+        {(p.died || p.death || p.death_place) && <><dt>Died</dt><dd>{p.death || "date not known"}{p.death_place ? `, ${p.death_place}` : ""}</dd></>}
         {rows.filter(([, list]) => list.length).map(([label, list]) => (
-          <div key={label} className="tree-fact-row"><dt>{label}</dt><dd><Who list={list} onPick={onPick} people={people} /></dd></div>
+          <div key={label + list.map((x) => x.id).join()} className="tree-fact-row"><dt>{label}</dt><dd><Who list={list} onPick={onPick} people={people} /></dd></div>
         ))}
       </dl>
       {p.notes.length > 0 && <div className="tree-notes"><b>Notes</b>{p.notes.map((n) => <p key={n}>{n}</p>)}</div>}

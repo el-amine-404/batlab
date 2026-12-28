@@ -59,14 +59,14 @@ class Fake:
             return [{"handle": "pl1", "gramps_id": "P0001", "name": {"value": "Testville"}}]
         if path.startswith("/api/people/?"):
             return [{"handle": h, "gramps_id": i, "gender": g, "family_list": fams, "parent_family_list": parents,
-                     "note_list": ["n1"] if h == "h4" else [],
+                     "note_list": ["n1"] if h == "h4" else [], "primary_name": {"nick": "Didi" if h == "h7" else ""},
                      "profile": {"name_given": given, "name_surname": surname, "birth": {"date": born} if born else {},
-                                 "death": {}}}
+                                 "death": {"type": "Death", "date": ""} if h == "h1" else {}}}
                     for h, i, given, surname, g, born, fams, parents in PEOPLE]
         if path.startswith("/api/families/?"):
             return [{"handle": h, "gramps_id": i, "father_handle": fa, "mother_handle": mo,
-                     "type": {"_class": "FamilyRelType", "string": "Married"} if i == "F0001" else "Unknown",
-                     "child_ref_list": [{"ref": c, **({"frel": {"string": "Adopted"}} if c == "h5" else {})} for c in kids]}
+                     "type": "Married" if i == "F0001" else "Unknown",
+                     "child_ref_list": [{"ref": c, **({"frel": "Adopted", "mrel": "Adopted"} if c == "h5" else {})} for c in kids]}
                     for h, i, fa, mo, kids in FAMILIES]
         if path.startswith("/api/notes/"):
             return [{"handle": "n1", "text": {"string": "Spelling not sure."}}]
@@ -102,7 +102,7 @@ class TreeTest(unittest.TestCase):
         self.assertEqual([p["id"] for p in karim["parents"]], ["I0001", "I0002"])
         self.assertEqual([p["id"] for p in karim["siblings"]], ["I0004"])
         self.assertEqual([p["id"] for p in karim["children"]], ["I0005"])
-        self.assertEqual(self.tree.hint(self.tree.get("I0005")), "born 1994 · son of Karim")
+        self.assertEqual(self.tree.hint(self.tree.get("I0005")), "born 1994 · adopted son of Karim")
         self.assertEqual(self.tree.hint(self.tree.get("I0006")), "born 2001")
         salma = self.tree.detail(self.tree.get("I0004"))
         self.assertEqual((salma["state"], salma["notes"]), ("unsure", ["Spelling not sure."]))
@@ -242,6 +242,28 @@ class TreeTest(unittest.TestCase):
         put = next(b for m, p, b in self.fake.sent if m == "PUT")
         self.assertEqual([c["ref"] for c in put["child_ref_list"]], ["h5", person["handle"]])
 
+    def test_also_called_died_and_raised_are_told(self):
+        nadia, ahmed, youssef = (self.tree.detail(self.tree.get(i)) for i in ("I0007", "I0001", "I0005"))
+        self.assertEqual((nadia["nick"], nadia["hint"].split(" · ")[0]), ("Didi", "called Didi"))
+        self.assertEqual((ahmed["died"], ahmed["death"], nadia["died"]), (True, "", False))
+        self.assertEqual((youssef["parents"], [(r["kind"], [p["id"] for p in r["people"]]) for r in youssef["raised"]]),
+                         ([], [("Adopted", ["I0003"])]))
+        karim = self.tree.detail(self.tree.get("I0003"))
+        self.assertEqual(([x["id"] for x in karim["children"]], karim["raised_kids"]), (["I0005"], []))  # adopted: theirs
+        self.assertEqual(youssef["siblings"], [])  # an adopted child's family: no brothers or sisters by birth
+
+    def test_kinds_and_types_go_as_the_words_gramps_keeps(self):
+        # Gramps Web 26 takes a type as its word ("Foster"); {"_class": "ChildRefType", "string": "Foster"} was
+        # stored as the default (Birth) without a word said.
+        tree.add(self.fake, self.tree, {"given": "Lina", "sex": "F", "alive": False,
+                                        "links": [{"relation": "child", "of": ["I0007"], "kind": "Foster"}]})
+        objects = next(b for m, p, b in self.fake.sent if p == "/api/objects/")
+        death = next(o for o in objects if o["_class"] == "Event")
+        self.assertEqual(death["type"], "Death")
+        put = next(b for m, p, b in self.fake.sent if m == "PUT" and p.startswith("/api/families/"))
+        added = put["child_ref_list"][-1]
+        self.assertEqual((added["frel"], added["mrel"]), ("Foster", "Foster"))
+
     def test_everything_else_goes_in_the_same_change(self):
         tree.add(self.fake, self.tree, {"given": "Lina", "sex": "F", "nickname": "Lili", "alive": False,
                                         "death": {"year": 2020, "mod": "before"}, "death_place": "Elsewhere",
@@ -251,9 +273,9 @@ class TreeTest(unittest.TestCase):
         self.assertEqual([o["_class"] for o in objects], ["Place", "Event", "Event", "Note", "Person", "Family"])
         place, death, work, note, person, family = objects
         self.assertEqual((death["date"]["modifier"], death["place"]), (1, place["handle"]))
-        self.assertEqual((work["type"]["string"], work["description"]), ("Occupation", "Teacher"))
+        self.assertEqual((work["type"], work["description"]), ("Occupation", "Teacher"))
         self.assertEqual((person["primary_name"]["nick"], person["death_ref_index"], person["note_list"]), ("Lili", 0, [note["handle"]]))
-        self.assertEqual((family["type"]["string"], family["father_handle"], family["mother_handle"]), ("Unmarried", "h6", person["handle"]))
+        self.assertEqual((family["type"], family["father_handle"], family["mother_handle"]), ("Unmarried", "h6", person["handle"]))
 
     def test_a_family_changed_meanwhile_in_gramps_is_read_again(self):
         fake = self.fake
@@ -359,7 +381,7 @@ class LinkTest(TreeTest):
         self.assertEqual({k: said.exception.who[k] for k in ("gramps_id", "slot", "of")}, {"gramps_id": "I0001", "slot": "father", "of": "I0003"})
 
     def test_someone_with_nothing_else_is_told_by_their_children(self):
-        self.assertEqual(self.tree.hint(self.tree.get("I0007")), "mother of Rami Testc")  # Nadia: no birth, no parents
+        self.assertEqual(self.tree.hint(self.tree.get("I0007")), "called Didi · mother of Rami Testc")  # Nadia: no birth, no parents
 
     def test_the_drawing_gets_every_family(self):
         found = {f["id"]: f for f in self.tree.family_list()}
