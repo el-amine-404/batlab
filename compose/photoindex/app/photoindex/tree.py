@@ -77,6 +77,12 @@ class Unreachable(RuntimeError):
 def ensure(connection):
     if not connection.in_transaction:
         connection.executescript(SCHEMA)
+        have = {r[1] for r in connection.execute("PRAGMA table_info(tree_families)")}
+        # The couple's kind (married…) and how each child is theirs (adopted…), for the drawing's lines.
+        if "rel" not in have:
+            connection.execute("ALTER TABLE tree_families ADD COLUMN rel TEXT NOT NULL DEFAULT ''")
+        if "kinds" not in have:
+            connection.execute("ALTER TABLE tree_families ADD COLUMN kinds TEXT NOT NULL DEFAULT '{}'")
 
 
 # ---- names ------------------------------------------------------------------------------------------------
@@ -229,9 +235,14 @@ def sync(connection, client, log=None):
         connection.execute("DELETE FROM tree_places")
         connection.executemany("INSERT OR REPLACE INTO tree_places VALUES (?,?,?)", [r for r in places if r[2]])
         connection.executemany("INSERT OR REPLACE INTO tree_people VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-        connection.executemany("INSERT OR REPLACE INTO tree_families VALUES (?,?,?,?,?)", [
-            (f["handle"], f["gramps_id"], f.get("father_handle") or "", f.get("mother_handle") or "",
-             json.dumps([c["ref"] for c in f.get("child_ref_list", [])])) for f in families])
+        connection.executemany(
+            "INSERT OR REPLACE INTO tree_families (handle, gramps_id, father, mother, children, rel, kinds)"
+            " VALUES (?,?,?,?,?,?,?)", [
+                (f["handle"], f["gramps_id"], f.get("father_handle") or "", f.get("mother_handle") or "",
+                 json.dumps([c["ref"] for c in f.get("child_ref_list", [])]), _type(f.get("type")),
+                 json.dumps({c["ref"]: _type(c.get("frel")) or _type(c.get("mrel"))
+                             for c in f.get("child_ref_list", []) if _type(c.get("frel")) not in ("", "Birth")}))
+                for f in families])
         # A linked person is named as the tree names them.
         connection.executemany("UPDATE people SET name = ? WHERE gramps_id = ? AND name != ?",
                                [(display(r[2], r[3]), r[1], display(r[2], r[3])) for r in rows])
@@ -271,9 +282,18 @@ def _load(connection):
     for p in people.values():
         for key in ("notes", "parent_families", "families"):
             p[key] = json.loads(p[key])
-    families = {r["handle"]: {**dict(r), "children": json.loads(r["children"])}
+    # An index not yet given the new columns (read inside a transaction) has no kinds: none then.
+    families = {r["handle"]: {**dict(r), "children": json.loads(r["children"]),
+                              "kinds": json.loads(r["kinds"]) if "kinds" in r.keys() else {}}
                 for r in connection.execute("SELECT * FROM tree_families")}
     return people, families
+
+
+def _type(value):
+    """A Gramps type as its words: {"string": "Married"}, or the bare string, or nothing."""
+    if isinstance(value, dict):
+        return str(value.get("string") or "")
+    return value if isinstance(value, str) else ""
 
 
 def places(connection):
@@ -349,6 +369,15 @@ class Tree:
                 "birth_place": p["birth_place"], "death": p["death"], "death_place": p["death_place"],
                 "notes": p["notes"], "parents": short(self.parents(p)), "siblings": short(self.siblings(p)),
                 "spouses": short(self.spouses(p)), "children": short(self.children(p))}
+
+    def family_list(self):
+        """Every family as Gramps ids: father, mother, children (for the drawing of everyone)."""
+        def gid(h):
+            return self.people[h]["gramps_id"] if h in self.people else ""
+        return [{"id": f["gramps_id"] or h, "father": gid(f["father"]), "mother": gid(f["mother"]),
+                 "children": [gid(c) for c in f["children"] if c in self.people], "type": f.get("rel", ""),
+                 "kinds": {gid(c): k for c, k in f.get("kinds", {}).items() if c in self.people}}
+                for h, f in self.families.items()]
 
     def chart(self):
         """Everyone with their parents, partners and children, for the family tree picture."""
@@ -469,7 +498,7 @@ def _link(link, i):
     raise Refused("Child, parent, husband or wife, or brother or sister of someone.")
 
 
-def check(spec):
+def check(spec, names=True):
     """The form, checked and written the usual way. The old one-link form (relation, of, family) still
     goes: it becomes one link."""
     if "links" not in spec and spec.get("relation") not in (None, "", "none"):
@@ -478,7 +507,7 @@ def check(spec):
     given = proper(letters_only(_clean(spec.get("given"), 80, "First name"), "First name"))
     surname = proper(letters_only(_clean(spec.get("surname"), 80, "Family name"), "Family name"))
     nickname = letters_only(_clean(spec.get("nickname"), 40, "Also called"), "Also called", digits=True)
-    if not given:
+    if not given and names:
         raise Refused("Give at least a first name.")
     sex = str(spec.get("sex") or "U")
     if sex not in GENDER:
@@ -529,13 +558,35 @@ def _gap(tree, older, younger_year, words):
     return None
 
 
+def plan_link(tree, gramps_id, links, answers=None):
+    """What linking someone already in the tree to others would do (the drawing's lines): plan() for them,
+    their names and sex as the tree has them."""
+    p = tree.get(gramps_id)
+    if not p:
+        raise Refused(f"{gramps_id} is not in the family tree (any more): reload the page.")
+    return plan(tree, {"sex": p["sex"], "links": links, "answers": answers or {}}, existing=gramps_id)
+
+
+def link(client, tree, gramps_id, links, answers=None):
+    """Makes the relations plan_link says: new families in one change, families already there with If-Match."""
+    planned = plan_link(tree, gramps_id, links, answers)
+    if planned["question"]:
+        raise Refused(planned["question"]["text"])
+    handle = tree.get(gramps_id)["handle"]
+    families = _new_families(planned["work"], handle)
+    if families:
+        client.call("POST", "/api/objects/", families)
+    _join(client, planned["work"]["joins"], handle, "that relation was not made")
+    return planned
+
+
 def plan(tree, spec, existing=None):
     """What adding the person would do: {steps (plain words), warnings, question (a choice to make first, or
     None: its link is question["link"]), work (what add() sends)}. Nothing is sent from here. existing: the Gramps
     id of someone already in the tree, to add relations to them (edit) rather than add a new person."""
-    spec = check(spec)
-    new = display(spec["given"], spec["surname"])
     mine = tree.get(existing) if existing else None
+    spec = check(spec, names=not mine or bool(spec.get("given")))
+    new = display(spec["given"], spec["surname"]) if spec["given"] else tree.name(mine) if mine else ""
     if existing and not mine:
         raise Refused(f"{existing} is not in the family tree (any more): reload the page.")
     sex_word = {"M": "a man", "F": "a woman"}.get(spec["sex"], "man or woman not known")

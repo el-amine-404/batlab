@@ -15,7 +15,8 @@ export type TreePerson = {
   id: string; name: string; given: string; surname: string; sex: "M" | "F" | "U"; birth_year: number | null; death_year: number | null;
   state: NameState; hint: string; parents: string[]; spouses: string[]; children: string[]; key?: string; face?: number | null;
 };
-export type TreeData = { synced: number | null; problem: string; ready: boolean; url: string; every?: number; places?: string[]; people: TreePerson[] };
+export type TreeFamily = { id: string; father: string; mother: string; children: string[]; type: string; kinds: Record<string, string> };
+export type TreeData = { synced: number | null; problem: string; ready: boolean; url: string; every?: number; places?: string[]; people: TreePerson[]; families?: TreeFamily[] };
 
 /** Face pictures: v=2 since turned faces are cut upright (the browser kept the old ones a day). */
 export const faceSrc = (id: number) => `/api/v1/faces/${id}.jpg?v=2`;

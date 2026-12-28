@@ -14,7 +14,7 @@ type Mod = "" | "about" | "before" | "after";
 type When = { day: string; month: string; year: string; mod: Mod };
 type Live = { given: string; surname: string; nickname: string; sex: "F" | "M" | "U"; birth: (When & { locked?: boolean; text?: string }) | null;
   birth_place: string; alive: boolean; death: (When & { locked?: boolean; text?: string }) | null; death_place: string };
-type Relation = "child" | "parent" | "spouse" | "sibling";
+export type Relation = "child" | "parent" | "spouse" | "sibling";
 type Link = { id: number; relation: Relation; of: TreeCard[]; kind: string; type: string };
 type Plan = {
   steps: string[]; warnings: string[]; done: boolean; changed?: boolean; gramps_id?: string; key?: string | null;
@@ -23,8 +23,8 @@ type Plan = {
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const MODS: [Mod, string][] = [["", "Exactly"], ["about", "About"], ["before", "Before"], ["after", "After"]];
-const KINDS: [string, string][] = [["Birth", "by birth"], ["Adopted", "adopted"], ["Stepchild", "stepchild"], ["Foster", "foster"]];
-const TYPES: [string, string][] = [["Married", "married"], ["Unmarried", "not married"], ["Civil Union", "civil union"], ["Unknown", "not known"]];
+export const KINDS: [string, string][] = [["Birth", "by birth"], ["Adopted", "adopted"], ["Stepchild", "stepchild"], ["Foster", "foster"]];
+export const TYPES: [string, string][] = [["Married", "married"], ["Unmarried", "not married"], ["Civil Union", "civil union"], ["Unknown", "not known"]];
 const EMPTY: When = { day: "", month: "", year: "", mod: "" };
 const NAME_MARKS = " -'’";
 
@@ -74,12 +74,12 @@ const whenBody = (w: When) => (w.year ? { year: w.year, month: w.month, day: w.d
 const before = (a: When, b: When) => Number(a.year) * 10000 + Number(a.month || 0) * 100 + Number(a.day || 0) < Number(b.year) * 10000 + Number(b.month || 0) * 100 + Number(b.day || 0);
 
 /** The words for one relation, as the person is a woman, a man, or not known. */
-function words(sex: Sex) {
+export function words(sex: Sex) {
   return sex === "F" ? { child: "Daughter of", parent: "Mother of", spouse: "Wife of", sibling: "Sister of" }
     : sex === "M" ? { child: "Son of", parent: "Father of", spouse: "Husband of", sibling: "Brother of" }
     : { child: "Child of", parent: "Father or mother of", spouse: "Husband or wife of", sibling: "Brother or sister of" };
 }
-const ICON: Record<Relation, typeof Baby> = { child: Baby, parent: Users, spouse: Heart, sibling: UsersRound };
+export const ICON: Record<Relation, typeof Baby> = { child: Baby, parent: Users, spouse: Heart, sibling: UsersRound };
 
 /** A name as named here, for the form: * left out (said in the note instead), a word with digits as the nickname. */
 function fromName(name: string) {
@@ -168,8 +168,9 @@ function LinkRow({ link, sex, tree, onChange, onRemove, error }: { link: Link; s
 }
 
 /** A person added to the family tree in one go: who they are and where they go, checked in plain words first. */
-export function AddToTree({ tree, link, name = "", edit, onDone, onCancel }: {
-  tree: TreeData; link?: string; name?: string; edit?: string; onDone: (gramps_id: string, key: string | null) => void; onCancel: () => void;
+export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCancel }: {
+  tree: TreeData; link?: string; name?: string; edit?: string; relate?: { relation: Relation; of: TreeCard[] };
+  onDone: (gramps_id: string, key: string | null) => void; onCancel: () => void;
 }) {
   const start = useMemo(() => fromName(name), [name]);
   const [given, setGiven] = useState(start.given);
@@ -183,7 +184,7 @@ export function AddToTree({ tree, link, name = "", edit, onDone, onCancel }: {
   const [deathPlace, setDeathPlace] = useState("");
   const [occupation, setOccupation] = useState("");
   const [note, setNote] = useState(start.unsure ? "Spelling of the name not sure." : "");
-  const [links, setLinks] = useState<Link[]>([]);
+  const [links, setLinks] = useState<Link[]>(relate ? [{ id: 0, relation: relate.relation, of: relate.of, kind: "Birth", type: "Married" }] : []);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [plan, setPlan] = useState<Plan | null>(null);
   const [busy, setBusy] = useState(false);

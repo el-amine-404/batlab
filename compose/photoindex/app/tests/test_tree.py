@@ -65,7 +65,9 @@ class Fake:
                     for h, i, given, surname, g, born, fams, parents in PEOPLE]
         if path.startswith("/api/families/?"):
             return [{"handle": h, "gramps_id": i, "father_handle": fa, "mother_handle": mo,
-                     "child_ref_list": [{"ref": c} for c in kids]} for h, i, fa, mo, kids in FAMILIES]
+                     "type": {"_class": "FamilyRelType", "string": "Married"} if i == "F0001" else "Unknown",
+                     "child_ref_list": [{"ref": c, **({"frel": {"string": "Adopted"}} if c == "h5" else {})} for c in kids]}
+                    for h, i, fa, mo, kids in FAMILIES]
         if path.startswith("/api/notes/"):
             return [{"handle": "n1", "text": {"string": "Spelling not sure."}}]
         if path == "/api/objects/":
@@ -321,6 +323,29 @@ class EditTest(TreeTest):
         self.assertIn("nothing was saved", str(refused.exception))
         made = next(b for m, p, b in self.fake.sent if p == "/api/objects/")
         self.assertEqual([p for m, p, b in self.fake.sent if m == "DELETE"], [f"/api/notes/{made[0]['handle']}"])
+
+
+class LinkTest(TreeTest):
+    def test_a_line_between_two_people_uses_the_tree_names_even_unsure_ones(self):
+        planned = tree.plan_link(self.tree, "I0004", [{"relation": "spouse", "of": "I0006"}])  # Salma*, as the tree has it
+        self.assertEqual(planned["steps"], ["Salma* Testa is the wife of Youssef Testa (married): a new family for the two of them."])
+        tree.link(self.fake, self.tree, "I0004", [{"relation": "spouse", "of": "I0006"}])
+        family = next(b for m, p, b in self.fake.sent if p == "/api/objects/")[0]
+        self.assertEqual((family["father_handle"], family["mother_handle"]), ("h6", "h4"))
+        self.assertFalse(any(m == "PUT" and "/people/" in p for m, p, b in self.fake.sent))  # the person is not touched
+
+    def test_a_line_to_a_family_already_there_and_one_already_drawn(self):
+        tree.link(self.fake, self.tree, "I0006", [{"relation": "sibling", "of": "I0005"}])
+        put = next(b for m, p, b in self.fake.sent if m == "PUT")
+        self.assertEqual([c["ref"] for c in put["child_ref_list"]], ["h5", "h6"])
+        again = tree.plan_link(self.tree, "I0003", [{"relation": "child", "of": ["I0001"]}], {"0": "f1"})
+        self.assertEqual(again["steps"], ["Karim Testa is already the son of Ahmed Testa."])
+
+    def test_the_drawing_gets_every_family(self):
+        found = {f["id"]: f for f in self.tree.family_list()}
+        self.assertEqual({k: found["F0003"][k] for k in ("father", "mother", "children")}, {"father": "", "mother": "I0007", "children": ["I0008"]})
+        self.assertEqual((found["F0001"]["type"], found["F0001"]["kinds"]), ("Married", {}))
+        self.assertEqual(found["F0002"]["kinds"], {"I0005": "Adopted"})
 
 
 class UprightTest(unittest.TestCase):

@@ -1,8 +1,9 @@
-import { ArrowLeft, ExternalLink, Images, RefreshCw, UserRound } from "lucide-react";
+import { ArrowLeft, ExternalLink, GitFork, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as f3 from "family-chart";
 import "family-chart/styles/family-chart.css";
 
+import { TreeCanvas, type Draw } from "@/components/TreeCanvas";
 import { TreeProfile, TreeSearch, faceSrc, years, type TreeData, type TreeDetail, type TreePerson } from "@/components/TreeBits";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post } from "@/lib/api";
@@ -17,6 +18,10 @@ export function FamilyPage({ path }: { path: string }) {
   const first = path.split("/")[2] || "";
   const { data, error, reload } = useData<TreeData>("/tree", 300_000);
   const [main, setMain] = useState(first);
+  // Everyone on one canvas (and editing there), or the chart around one person.
+  const [view, setView] = useState<"all" | "one">(() => (localStorage.getItem("tree-view") === "one" ? "one" : "all"));
+  const [draw, setDraw] = useState<Draw | null>(null);
+  const show = (v: "all" | "one") => { setView(v); localStorage.setItem("tree-view", v); };
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => { if (first) setMain(first); }, [first]);
@@ -24,8 +29,9 @@ export function FamilyPage({ path }: { path: string }) {
   const start = useMemo(() => {
     if (!data?.people.length) return "";
     if (main && data.people.some((p) => p.id === main)) return main;
+    if (view === "all") return "";
     return [...data.people].sort((a, b) => b.parents.length + b.spouses.length + b.children.length - (a.parents.length + a.spouses.length + a.children.length))[0].id;
-  }, [data, main]);
+  }, [data, main, view]);
   const pick = (id: string) => { setMain(id); history.replaceState(null, "", `#/tree/${id}`); };
   const sync = async () => {
     setBusy(true);
@@ -42,11 +48,16 @@ export function FamilyPage({ path }: { path: string }) {
             <h1 id="fth" style={{ fontSize: 22, margin: 0 }}>Family tree</h1>
             <div className="sub" style={{ maxWidth: "80ch" }}>
               {data ? <>{data.people.length} people in the family tree, {withPhotos} of them with photos here. </> : null}
-              Click someone to put them in the middle; drag to move, pinch or scroll to zoom. The tree is kept in Gramps Web; this is a copy, made again every 5 minutes
+              {view === "all" ? "Everyone, by generation: click someone to see them and their close family; Edit to draw new links. " : "Click someone to put them in the middle. "}
+              Drag to move, pinch or scroll to zoom. The tree is kept in Gramps Web; this is a copy, made again every 5 minutes
               {data?.synced ? `, last at ${new Date(data.synced * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : ""}.
             </div>
           </div>
           <div className="tools">
+            <div className="seg" role="group" aria-label="How to show the tree">
+              <button aria-pressed={view === "all"} onClick={() => show("all")}><Network size={14} aria-hidden />Everyone</button>
+              <button aria-pressed={view === "one"} onClick={() => show("one")}><GitFork size={14} aria-hidden />Around one person</button>
+            </div>
             {data && <TreeSearch people={data.people} onPick={(p) => pick(p.id)} placeholder="Find someone" />}
             <button className="btn" onClick={sync} disabled={busy || !data?.ready}><RefreshCw size={16} aria-hidden />Copy again</button>
             {data?.url && <a className="btn" href={data.url} target="_blank" rel="noreferrer noopener"><ExternalLink size={16} aria-hidden />Gramps Web</a>}
@@ -58,8 +69,17 @@ export function FamilyPage({ path }: { path: string }) {
           <div className="empty">{data.ready ? "The family tree is empty, or not copied yet." : "photoindex has no account in the family tree yet."}</div>
         ) : (
           <div className="tree-layout">
-            <Chart people={data.people} main={start} onPick={pick} />
-            <Side id={start} url={data.url} onPick={pick} people={data.people} />
+            {view === "all"
+              ? <TreeCanvas tree={data} main={start} onPick={pick} onChanged={reload} draw={draw} setDraw={setDraw} />
+              : <Chart people={data.people} main={start} onPick={pick} />}
+            {start
+              ? <Side id={start} url={data.url} onPick={pick} people={data.people} onDraw={data.ready ? (d) => { show("all"); setDraw(d); } : undefined} />
+              : <aside className="tree-side tree-help">
+                  <b>Nobody picked yet</b>
+                  <p className="note">Click someone on the canvas, or find them with the search, to see what the tree says about them here.</p>
+                  <p className="note">Everyone of the tree is on the canvas; the ones not linked to anyone yet are in rows under it.</p>
+                  <p className="note">To link two people, turn on <b>Edit</b> and drag a line from the knob under one to the other; drag it to an empty spot to add someone new. Each is checked against the tree before anything is saved. To take a link away, use Gramps Web.</p>
+                </aside>}
           </div>
         )}
       </section>
@@ -115,7 +135,7 @@ function Chart({ people, main, onPick }: { people: TreePerson[]; main: string; o
 }
 
 /** What the tree says about the person in the middle, and their photos. */
-function Side({ id, url, onPick, people }: { id: string; url: string; onPick: (id: string) => void; people: TreePerson[] }) {
+function Side({ id, url, onPick, people, onDraw }: { id: string; url: string; onPick: (id: string) => void; people: TreePerson[]; onDraw?: (d: Draw) => void }) {
   const { data, error } = useData<TreeDetail>(id ? `/tree/${id}` : null, 300_000);
   if (error) return <aside className="tree-side"><Problem text={error} /></aside>;
   if (!data || data.id !== id) return <aside className="tree-side"><Skeleton height={300} /></aside>;
@@ -126,6 +146,8 @@ function Side({ id, url, onPick, people }: { id: string; url: string; onPick: (i
         {data.key
           ? <a className="btn primary" href={`#/people/${data.key}`}><Images size={16} aria-hidden />Their photos</a>
           : <span className="note"><UserRound size={14} aria-hidden /> No photos linked yet: on the People page, open their group of faces and link it to {data.id}.</span>}
+        {onDraw && <button className="btn" onClick={() => onDraw({ from: data.id, to: "" })}><Link2 size={16} aria-hidden />Link to someone in the tree</button>}
+        {onDraw && <button className="btn" onClick={() => onDraw({ from: data.id })}><UserPlus size={16} aria-hidden />Add someone new related to them</button>}
       </div>
     </aside>
   );

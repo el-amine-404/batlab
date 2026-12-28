@@ -145,8 +145,19 @@ makes shows under that name in Gramps Web's Revisions, where it can be undone.
   one change (`POST /api/objects/`); joining a family already there is a second change to that family.
 - **Names not final**: a `*` (spelling not sure) or a digit (3amti, l7ala9: a word for the relation, for now) is
   shown with a mark, and such names will not be written into the photos.
-- **Family page** (`#/tree`): the tree drawn with family-chart (d3), faces from the linked groups, the person in
-  the middle and their facts beside it.
+- **Family page** (`#/tree`), two views:
+  - **Everyone** (the default; TreeCanvas.tsx, React Flow + dagre): every person of the tree, by generation, with
+    a dot for each family (a heart when married); people linked to no one are in rows under it. Clicking someone
+    names the lines from where they stand (mother, father, sister, adopted son, wife…) and fades the others;
+    "Name every line" names them all. **Edit** puts a knob under each card: a line dragged from it to someone else
+    opens "Link two people" (what one is to the other, guessed from where they stand, then checked with
+    `POST /api/v1/tree-link` and saved only when confirmed, as the form does: the plan made again under the lock
+    must be the one seen). Dragged to an empty spot, it opens the add form with that relation filled in. The same
+    is in the side panel ("Link to someone in the tree", "Add someone new related to them"), for a phone or a
+    keyboard. Lines are not taken away here: in Gramps Web. Cards moved by hand go back at the next copy.
+  - **Around one person**: family-chart (d3), the person in the middle and their close family.
+  The copy keeps each family's kind (`tree_families.rel`: Married…) and how each child is theirs (`kinds`:
+  Adopted…), for the names of the lines.
 
 Not sure who a group is: "Not sure who" puts it aside (marks on its faces, `face_marks.person_id = -1`), under a
 list at the bottom of People, and it stays aside when the faces are grouped again. Under each face, the whole

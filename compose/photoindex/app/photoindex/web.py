@@ -453,9 +453,10 @@ def create_app(settings, schedule=True) -> FastAPI:
         """The copy of the family tree: everyone with their relations, and who of them has photos here."""
         def work(c):
             linked = faces_by_tree_id(c)
+            known = tree.Tree(c)
             return {**tree.status(c), "ready": family is not None, "url": tree_url, "every": tree.EVERY,
                     "places": sorted({name for _, name in tree.places(c).values()}, key=str.lower),
-                    "people": [{**p, **linked.get(p["id"], {})} for p in tree.Tree(c).chart()]}
+                    "people": [{**p, **linked.get(p["id"], {})} for p in known.chart()], "families": known.family_list()}
         return tree_call(work)
 
     @api.get("/tree/{gramps_id}", tags=["Family tree"])
@@ -523,6 +524,40 @@ def create_app(settings, schedule=True) -> FastAPI:
                                   fresh.name(made) if made else tree.display(spec["given"], spec["surname"]))
             return {**answer(planned), "done": True, "gramps_id": gramps_id, "key": key and str(key),
                     "change": getattr(key, "change", None)}
+        return tree_call(work)
+
+    @api.post("/tree-link", tags=["Family tree"])
+    def family_tree_link(body: dict, who=Depends(gate.principal)):
+        """{from: a Gramps id, relation: child|parent|spouse|sibling, to: a Gramps id (or two, for child), kind,
+        type, answers, confirm, seen}: from is the <relation> of to, as a line drawn between them. Without
+        confirm, says what it would do; with it, does it if the plan made again now is the same."""
+        client = need_family()
+        source = str(body.get("from") or "")
+        to = body.get("to")
+        links = [{"relation": body.get("relation"), "of": to if isinstance(to, list) else str(to or ""),
+                  "kind": body.get("kind"), "type": body.get("type")}]
+
+        def answer(planned, **more):
+            return {"steps": planned["steps"], "warnings": planned["warnings"], "question": planned["question"],
+                    "done": False, **more}
+
+        def work(c):
+            if not body.get("confirm"):
+                return answer(tree.plan_link(tree.Tree(c), source, links, body.get("answers")))
+            if not adding.acquire(timeout=30):
+                raise tree.Refused("Someone else is changing the family tree right now: try again in a moment.")
+            try:
+                tree.sync(c, client, log)
+                known = tree.Tree(c)
+                planned = tree.plan_link(known, source, links, body.get("answers"))
+                if planned["question"] or planned["steps"] != body.get("seen"):
+                    return answer(planned, changed=not planned["question"])
+                tree.link(client, known, source, links, body.get("answers"))
+                log.info("family tree: %s linked %s as %s of %s", who.name, source, body.get("relation"), to)
+                tree.sync(c, client, log)
+            finally:
+                adding.release()
+            return {**answer(planned), "done": True}
         return tree_call(work)
 
     @api.get("/tree-edit/{gramps_id}", tags=["Family tree"])
