@@ -28,6 +28,28 @@ export function FamilyPage({ path }: { path: string }) {
   // Everyone on one canvas (and editing there), or the chart around one person.
   const [view, setView] = useState<"all" | "one">(() => (localStorage.getItem("tree-view") === "one" ? "one" : "all"));
   const [draw, setDraw] = useState<Draw | null>(null);
+  // Full screen: the canvas and the side panel over the whole window, and the browser's own full screen where it has one
+  // (not on iPhone: there the page alone covers the window).
+  const [full, setFull] = useState(false);
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const toggleFull = () => {
+    if (full) {
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+      setFull(false);
+    } else {
+      setFull(true);
+      layoutRef.current?.requestFullscreen?.().catch(() => {});
+    }
+  };
+  useEffect(() => {
+    const left = () => { if (!document.fullscreenElement) setFull(false); };
+    document.addEventListener("fullscreenchange", left);
+    return () => document.removeEventListener("fullscreenchange", left);
+  }, []);
+  useEffect(() => {
+    document.body.classList.toggle("no-scroll", full);
+    return () => document.body.classList.remove("no-scroll");
+  }, [full]);
   const show = (v: "all" | "one") => { setView(v); localStorage.setItem("tree-view", v); };
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -75,9 +97,9 @@ export function FamilyPage({ path }: { path: string }) {
         {error ? <Problem text={error} /> : !data ? <Skeleton height={560} /> : data.people.length === 0 ? (
           <div className="empty">{data.ready ? "The family tree is empty, or not copied yet." : "photoindex has no account in the family tree yet."}</div>
         ) : (
-          <div className="tree-layout">
+          <div className={`tree-layout${full && view === "all" ? " full" : ""}`} ref={layoutRef}>
             {view === "all"
-              ? <TreeCanvas tree={data} main={start} onPick={pick} onChanged={reload} draw={draw} setDraw={setDraw} />
+              ? <TreeCanvas tree={data} main={start} onPick={pick} onChanged={reload} draw={draw} setDraw={setDraw} full={full} onFull={toggleFull} />
               : <Chart people={data.people} main={start} onPick={pick} />}
             {start
               ? <Side id={start} url={data.url} onPick={pick} people={data.people} tree={data} onSaved={reload} onClose={view === "all" ? () => pick("") : undefined} onDraw={data.ready ? (d) => { show("all"); setDraw(d); } : undefined} />

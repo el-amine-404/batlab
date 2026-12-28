@@ -4,7 +4,7 @@ import {
   type Connection, type Edge, type EdgeProps, type FinalConnectionState, type Node, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ArrowLeftRight, Check, CircleHelp, LayoutGrid, Rows3, Heart, Images, Info, PenLine, Plus, Scissors, Tags, TriangleAlert, UserPlus, X } from "lucide-react";
+import { ArrowLeftRight, Check, CircleHelp, LayoutGrid, Rows3, Heart, Images, Info, Maximize2, Minimize2, PenLine, Plus, Scissors, Tags, TriangleAlert, UserPlus, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Avatar, TreeSearch, years, type TreeData, type TreeFamily, type TreePerson } from "@/components/TreeBits";
@@ -293,11 +293,13 @@ const edgeTypes = { line: NamedLine };
 /** A line being made: from someone to someone (to "" asks who), or with no one at the end, someone new. */
 export type Draw = { from: string; to?: string; guess?: Relation; preset?: Relation; title?: string };
 
-export function TreeCanvas(props: { tree: TreeData; main: string; onPick: (id: string) => void; onChanged: () => Promise<void> | void; draw: Draw | null; setDraw: (d: Draw | null) => void }) {
+type CanvasProps = { tree: TreeData; main: string; onPick: (id: string) => void; onChanged: () => Promise<void> | void; draw: Draw | null; setDraw: (d: Draw | null) => void; full?: boolean; onFull?: () => void };
+
+export function TreeCanvas(props: CanvasProps) {
   return <ReactFlowProvider><Canvas {...props} /></ReactFlowProvider>;
 }
 
-function Canvas({ tree, main, onPick, onChanged, draw, setDraw }: { tree: TreeData; main: string; onPick: (id: string) => void; onChanged: () => Promise<void> | void; draw: Draw | null; setDraw: (d: Draw | null) => void }) {
+function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: CanvasProps) {
   const families = tree.families ?? [];
   const byId = useMemo(() => new Map(tree.people.map((p) => [p.id, p])), [tree.people]);
   const placed = useMemo(() => layout(tree.people, families), [tree.people, families]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -421,7 +423,7 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw }: { tree: TreeDa
   };
 
   return (
-    <div className={`fc-wrap${editing ? " editing" : ""}`} onKeyDown={(e) => { if (e.key === "Escape" && main && !draw && !cut) onPick(""); }}>
+    <div className={`fc-wrap${editing ? " editing" : ""}`} onKeyDown={(e) => { if (e.key !== "Escape" || draw || cut) return; if (full && onFull) onFull(); else if (main) onPick(""); }}>
       <ReactFlow<Shown, Line>
         nodes={shown} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={changes}
         onNodeClick={(_e, n) => n.type === "person" && onPick(n.id)} onPaneClick={() => { setSaved(null); onPick(""); }}
@@ -442,6 +444,8 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw }: { tree: TreeDa
           <button className={`btn small${named ? " primary" : ""}`} aria-pressed={named} onClick={() => setNamed(!named)}><Tags size={14} aria-hidden />Name every line</button>
           <button className={`btn small${showGen ? " primary" : ""}`} aria-pressed={showGen} onClick={() => { setShowGen(!showGen); localStorage.setItem("tree-generations", showGen ? "off" : "on"); }}><Rows3 size={14} aria-hidden />Generations</button>
           <button className="btn small" onClick={() => arrange(true)} title="Put everyone back in order: cards moved by hand go back"><LayoutGrid size={14} aria-hidden />Tidy up</button>
+          {onFull && <button className={`btn small${full ? " primary" : ""}`} aria-pressed={!!full} onClick={onFull} title={full ? "Back to the page (Escape)" : "The tree on the whole screen"}>
+            {full ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}{full ? "Exit full screen" : "Full screen"}</button>}
           {editing && (
             <p className="fc-hint">
               <Info size={14} aria-hidden /><span>Drag from the <span className="fc-knob" aria-hidden><Plus size={9} /></span> under someone to another person to link them, or to an empty spot to add someone new. Click a line to take it away. Nothing is saved before you check it.</span>

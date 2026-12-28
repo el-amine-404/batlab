@@ -422,6 +422,16 @@ button.primary:hover { background: var(--acc); filter: brightness(1.08); }
 /* The family tree page: the picture, and the person in the middle beside it. */
 .tree-layout { display: grid; grid-template-columns: 1fr 320px; gap: 16px; }
 @media (max-width: 900px) { .tree-layout { grid-template-columns: 1fr; } }
+/* Full screen: the tree over the whole window, the side panel beside it (under it, scrolling, on a phone). */
+.tree-layout.full { position: fixed; inset: 0; z-index: 60; background: var(--bg); padding: 10px; gap: 10px; grid-template-rows: 100%; }
+.tree-layout.full .fc-wrap { height: 100%; }
+.tree-layout.full > .tree-side { overflow: auto; max-height: 100%; }
+@media (max-width: 900px) {
+  .tree-layout.full { grid-template-rows: 1fr auto; }
+  .tree-layout.full > .tree-side { max-height: 42vh; }
+  .tree-layout.full > .tree-help { display: none; }
+}
+body.no-scroll { overflow: hidden; }
 @media (max-width: 600px) { .ppl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .ppl-card .btn.small { padding: 0 6px; } .f3.tree-chart { height: 68vh; } .tree-search { min-width: 0; flex: 1 1 100%; } }
 .f3.tree-chart { height: max(520px, calc(100vh - 250px)); border-radius: 16px; overflow: hidden; position: relative;
   --background-color: var(--soft); --text-color: var(--ink); --male-color: #6f9fb0; --female-color: #c08a92; --genderless-color: #8b8b95;
