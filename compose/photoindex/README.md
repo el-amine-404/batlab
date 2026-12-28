@@ -99,6 +99,17 @@ pairs of different photos:
   into ONNX from Meta's TorchScript file, giving the same numbers (cosine 1.0);
   buffalo_l comes from Immich's copy on Hugging Face (`immich-app/buffalo_l`).
 
+### History and undo
+
+Every change to people (name, join, take faces out, not a face, put aside, link to the tree) is kept in
+`people_changes`: the rows it touched (people, the faces' person, the marks) before and after, packed. Undo
+(People → History, or the note after each change) puts the before back, only while those rows are as the
+change left them; a newer change to the same people is undone first. An undo is a change too (Redo). A join
+of 6,500 faces keeps about 32 KB; the last 2,000 changes are kept. What was added in Gramps Web is not undone
+here: Gramps keeps its own history.
+
+Joining two people who both have a name asks first (the API answers 428 until `sure: true`).
+
 ## Family tree
 
 Gramps Web (compose/grampsweb) is the one place family facts live; photoindex reads it and adds to it as its own

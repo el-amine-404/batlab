@@ -183,3 +183,59 @@ class NotSureTest(PeopleTest):
         self.assertEqual(found["faces"][0]["name"], "Anna Test")
         self.assertEqual(found["faces"][0]["box"], [0.1, 0.1, 0.3, 0.3])
         self.assertIsNone(people.in_photo(self.c, 99999))
+
+
+class HistoryTest(PeopleTest):
+    def state(self):
+        return (self.c.execute("SELECT id, name, gramps_id FROM people ORDER BY id").fetchall(),
+                self.c.execute("SELECT id, person_id FROM faces ORDER BY id").fetchall(),
+                self.c.execute("SELECT face_id, person_id FROM face_marks ORDER BY 1, 2").fetchall())
+
+    def named(self):
+        a = people.name(self.c, f"g{self.group_of(self.faces['A'][0])}", "Anna Test", "", "me")
+        b = people.name(self.c, f"g{self.group_of(self.faces['B'][0])}", "Bea Test", "", "me")
+        people.remove(self.c, b, [self.faces["B"][0]], "me")  # a mark on B, that the join moves
+        return a, b
+
+    def test_joining_two_named_people_asks_first_and_undoes(self):
+        a, b = self.named()
+        before = self.state()
+        with self.assertRaises(people.Sure) as asked:
+            people.merge(self.c, [a, b], a, "me")
+        self.assertIn("Anna Test (12 faces) and Bea Test (7 faces)", str(asked.exception))
+        joined = people.merge(self.c, [a, b], a, "me", sure=True)
+        self.assertEqual(people.faces_of(self.c, joined)["named"], 19)
+        self.assertEqual(people.history(self.c)[0]["what"], "Joined Bea Test (7 faces) into Anna Test (12 faces)")
+        undone = people.undo(self.c, joined.change, "me")
+        self.assertEqual(self.state(), before)
+        with self.assertRaises(people.Refused):
+            people.undo(self.c, joined.change, "me")
+        people.undo(self.c, undone["change"], "me")  # and the undo undone: joined again
+        self.assertEqual(people.faces_of(self.c, joined)["named"], 19)
+        self.assertIsNone(next(h for h in people.history(self.c) if h["id"] == joined.change)["undone_at"])
+
+    def test_a_group_added_to_someone_named_is_not_asked(self):
+        a, _ = self.named()
+        c = f"g{self.group_of(self.faces['C'][0])}"
+        joined = people.merge(self.c, [c, a], a, "me")
+        self.assertIsNotNone(joined.change)
+
+    def test_undo_waits_for_a_later_change_to_the_same_people(self):
+        a, b = self.named()
+        renamed = people.name(self.c, a, "Anna Tester", "", "me")
+        apart = people.set_aside(self.c, f"g{self.group_of(self.faces['C'][0])}", "me")
+        first = people.history(self.c)[-1]["id"]  # naming Anna
+        with self.assertRaises(people.Refused) as refused:
+            people.undo(self.c, first, "me")
+        self.assertIn("Renamed Anna Test Anna Tester", str(refused.exception))
+        people.undo(self.c, renamed.change, "me")
+        people.undo(self.c, first, "me")  # the aside, other faces, is no matter
+        self.assertEqual(people.faces_of(self.c, a)["total"], 0)
+        self.assertTrue(people.faces_of(self.c, f"g{self.group_of(self.faces['C'][0])}")["aside"])
+        self.assertIsNotNone(apart.change)
+
+    def test_nothing_changed_is_not_kept(self):
+        a, _ = self.named()
+        n = len(people.history(self.c))
+        people.name(self.c, a, "Anna Test", "", "me")
+        self.assertEqual(len(people.history(self.c)), n)

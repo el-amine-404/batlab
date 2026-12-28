@@ -15,8 +15,10 @@ Nothing here writes to a photo. Names go into the photos' tags later, through th
 after the plan is shown and agreed.
 """
 
+import json
 import random
 import time
+import zlib
 
 import numpy as np
 
@@ -44,6 +46,19 @@ CREATE TABLE IF NOT EXISTS face_marks (
     PRIMARY KEY (face_id, person_id)
 );
 CREATE INDEX IF NOT EXISTS faces_person ON faces(person_id);
+CREATE TABLE IF NOT EXISTS people_changes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    at          TEXT NOT NULL,
+    by_whom     TEXT NOT NULL DEFAULT '',
+    what        TEXT NOT NULL,
+    people      TEXT NOT NULL,          -- json: the people ids it touched
+    faces       TEXT NOT NULL,          -- json: the face ids it touched
+    before      BLOB NOT NULL,          -- zlib json: those rows before
+    after       BLOB NOT NULL,          -- zlib json: and after
+    undone_at   TEXT,
+    undone_by   TEXT,
+    undoes      INTEGER                 -- this change undid that one
+);
 """
 
 MIN_PX = 40
@@ -52,6 +67,7 @@ NEIGHBOURS = 20
 SIMILAR = 0.5
 ROUNDS = 25
 UNSURE = -1  # face_marks: who this is isn't known yet
+KEEP_CHANGES = 2000  # the history keeps the last so many changes
 
 
 def ensure(connection):
@@ -316,6 +332,143 @@ def _person_for(connection, key, by):
     return pid
 
 
+
+# ---- the history: every change kept, and undone on request -------------------------------------------------
+#
+# Each change keeps the rows it touched (people, the faces' person, the marks) as they were before and after.
+# Undo puts the before back, but only while those rows are still as the change left them: a later change to
+# the same people is undone first, so an undo never throws away something done since. An undo is itself a
+# change, and can be undone. A join of 6,000 faces keeps about 40 KB.
+
+
+class Key(str):
+    """A person's or group's key, and the change that made it (its id in the history, or None, and what it did)."""
+    change = None
+    what = ""
+
+
+def _scope(connection, keys=(), face_ids=()):
+    """The people and faces a change to these keys can touch: a person's faces, a group's faces nobody is named
+    for, the faces given; and the id the next new person gets."""
+    people, faces = set(), {int(f) for f in face_ids}
+    for key in keys:
+        if key.startswith("p"):
+            people.add(int(key[1:]))
+            faces.update(r[0] for r in connection.execute("SELECT id FROM faces WHERE person_id = ?", (int(key[1:]),)))
+        else:
+            faces.update(r[0] for r in connection.execute(
+                "SELECT g.face_id FROM face_groups g JOIN faces fa ON fa.id = g.face_id "
+                "WHERE g.grp = ? AND fa.person_id IS NULL", (int(key[1:]),)))
+    # A person made by the change gets the next id (an INTEGER PRIMARY KEY): before, it had nothing.
+    people.add((connection.execute("SELECT MAX(id) FROM people").fetchone()[0] or 0) + 1)
+    return sorted(people), sorted(faces)
+
+
+def _rows(connection, sql, ids):
+    out = []
+    for i in range(0, len(ids), 900):
+        part = ids[i:i + 900]
+        out += [list(r) for r in connection.execute(sql.format(",".join("?" * len(part))), part)]
+    return out
+
+
+def _snap(connection, people, faces):
+    return {
+        "people": sorted(_rows(connection, "SELECT id, name, gramps_id, created, changed, by_whom FROM people "
+                                           "WHERE id IN ({})", people)),
+        "faces": sorted(_rows(connection, "SELECT id, person_id FROM faces WHERE id IN ({})", faces)),
+        "marks": sorted(_rows(connection, "SELECT face_id, person_id, at, by_whom FROM face_marks WHERE face_id IN ({})",
+                              faces) + _rows(connection, "SELECT face_id, person_id, at, by_whom FROM face_marks "
+                                                         "WHERE person_id IN ({})", people)),
+    }
+
+
+def _same(now, then):
+    """The rows are as the change left them. A linked person's name follows the family tree: not compared."""
+    def people(snap):
+        return [(r[0], r[2], "" if r[2] else r[1]) for r in snap["people"]]
+
+    def marks(snap):
+        return sorted({tuple(m[:2]) for m in snap["marks"]})
+    return people(now) == people(then) and now["faces"] == then["faces"] and marks(now) == marks(then)
+
+
+def _pack(snap):
+    return zlib.compress(json.dumps(snap, separators=(",", ":")).encode(), 6)
+
+
+def _unpack(blob):
+    return json.loads(zlib.decompress(blob))
+
+
+def _record(connection, what, by, people, faces, before, key=None, undoes=None):
+    after = _snap(connection, people, faces)
+    if after == before:
+        return Key(key) if key is not None else None
+    change = connection.execute(
+        "INSERT INTO people_changes (at, by_whom, what, people, faces, before, after, undoes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (db.now(), by, what, json.dumps(people), json.dumps(faces), _pack(before), _pack(after), undoes)).lastrowid
+    connection.execute("DELETE FROM people_changes WHERE id <= ?", (change - KEEP_CHANGES,))
+    out = Key(key if key is not None else "")
+    out.change, out.what = change, what
+    return out
+
+
+def _who(connection, key):
+    """'Anna Test (12 faces)' or 'a group of 40 faces', for the history."""
+    if key.startswith("p"):
+        row = connection.execute("SELECT name FROM people WHERE id = ?", (int(key[1:]),)).fetchone()
+        n = connection.execute("SELECT COUNT(*) FROM faces WHERE person_id = ?", (int(key[1:]),)).fetchone()[0]
+        return f"{(row and row[0]) or 'someone not named'} ({n:,} faces)"
+    n = connection.execute("SELECT COUNT(*) FROM face_groups g JOIN faces fa ON fa.id = g.face_id "
+                           "WHERE g.grp = ? AND fa.person_id IS NULL", (int(key[1:]),)).fetchone()[0]
+    return f"a group of {n:,} faces"
+
+
+def history(connection, limit=50):
+    """The last changes, newest first."""
+    rows = connection.execute("SELECT id, at, by_whom, what, undone_at, undone_by, undoes FROM people_changes "
+                              "ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
+    return [{"id": r["id"], "at": r["at"], "by": r["by_whom"], "what": r["what"], "undone_at": r["undone_at"],
+             "undone_by": r["undone_by"], "undoes": r["undoes"]} for r in rows]
+
+
+def undo(connection, change_id, by):
+    """Puts back what a change found. Refused when what it touched was changed since: that is undone first."""
+    with db.transaction(connection):
+        row = connection.execute("SELECT * FROM people_changes WHERE id = ?", (int(change_id),)).fetchone()
+        if not row:
+            raise Refused("That change is too old: the history keeps the last 2,000.")
+        if row["undone_at"]:
+            raise Refused(f"Already undone, {row['undone_at'][:16].replace('T', ' ')} by {row['undone_by'] or 'someone'}.")
+        people, faces = json.loads(row["people"]), json.loads(row["faces"])
+        now = _snap(connection, people, faces)
+        if not _same(now, _unpack(row["after"])):
+            later = [r for r in connection.execute(
+                "SELECT id, what, people, faces FROM people_changes WHERE id > ? AND undone_at IS NULL ORDER BY id DESC",
+                (row["id"],)) if set(json.loads(r["people"])) & set(people) or set(json.loads(r["faces"])) & set(faces)]
+            raise Refused(f"Changed since: undo “{later[0]['what']}” first." if later else
+                          "Changed since (the faces were found again in a changed photo): it can't be undone.")
+        before = _unpack(row["before"])
+        connection.executemany("DELETE FROM people WHERE id = ?", [(p,) for p in people])
+        connection.executemany("INSERT INTO people (id, name, gramps_id, created, changed, by_whom) VALUES (?, ?, ?, ?, ?, ?)",
+                               before["people"])
+        connection.executemany("UPDATE faces SET person_id = ? WHERE id = ?", [(p, f) for f, p in before["faces"]])
+        connection.executemany("DELETE FROM face_marks WHERE face_id = ?", [(f,) for f in faces])
+        connection.executemany("DELETE FROM face_marks WHERE person_id = ?", [(p,) for p in people])
+        connection.executemany("INSERT OR REPLACE INTO face_marks (face_id, person_id, at, by_whom) VALUES (?, ?, ?, ?)",
+                               before["marks"])
+        connection.execute("UPDATE people_changes SET undone_at = ?, undone_by = ? WHERE id = ?", (db.now(), by, row["id"]))
+        if row["undoes"]:  # undoing an undo: the change it undid is back
+            connection.execute("UPDATE people_changes SET undone_at = NULL, undone_by = NULL WHERE id = ?", (row["undoes"],))
+        done = _record(connection, f"Undid: {row['what']}", by, people, faces, now, undoes=row["id"])
+    return {"undone": row["id"], "change": done.change if done is not None else None, "what": row["what"]}
+
+
+class Sure(Refused):
+    """Asks first: the page shows the question and sends sure=True."""
+
+
 def name(connection, key, new_name, gramps_id, by, tree_name=None):
     """Names a person or a group (which then becomes a person with all its faces), and links them to the
     family tree by their Gramps id. A linked person is named as the tree names them (tree_name). Returns the
@@ -337,10 +490,23 @@ def name(connection, key, new_name, gramps_id, by, tree_name=None):
             raise Refused(f"There is already a person called {new_name}. The same person: join this group to them "
                           "(pick their name in the list). Someone else of the same name: link each of them to their "
                           "own person in the family tree, and they are told apart.")
+        people, faces = _scope(connection, [key])
+        before = _snap(connection, people, faces)
+        old = connection.execute("SELECT name, gramps_id FROM people WHERE id = ?", (int(key[1:]),)).fetchone() \
+            if key.startswith("p") else None
+        who = _who(connection, key)
         pid = _person_for(connection, key, by)
         connection.execute("UPDATE people SET name = ?, gramps_id = ?, changed = ?, by_whom = ? WHERE id = ?",
                            (new_name, gramps_id, db.now(), by, pid))
-    return f"p{pid}"
+        if old is None:
+            what = (f"Named {who} “{new_name}”" if new_name else f"Made {who} a person") + \
+                (f", linked to {gramps_id}" if gramps_id else "")
+        elif old["gramps_id"] != gramps_id:
+            what = (f"Linked {old['name'] or 'someone'} to {gramps_id} in the family tree" if gramps_id
+                    else f"Unlinked {old['name'] or 'someone'} from {old['gramps_id']} in the family tree")
+        else:
+            what = f"Renamed {old['name'] or 'someone'} {new_name or '(no name)'}"
+        return _record(connection, what, by, people, faces, before, key=f"p{pid}")
 
 
 def set_aside(connection, key, by, back=False):
@@ -354,6 +520,8 @@ def set_aside(connection, key, by, back=False):
         raise Refused("That group is gone: the faces were grouped again. Reload the page.")
     loose = [f for f, p in members if p is None and f not in not_face]
     with db.transaction(connection):
+        people, faces = _scope(connection, (), loose)
+        before = _snap(connection, people, faces)
         if back:
             connection.executemany("DELETE FROM face_marks WHERE face_id = ? AND person_id = ?",
                                    [(f, UNSURE) for f in loose])
@@ -361,7 +529,8 @@ def set_aside(connection, key, by, back=False):
             now = db.now()
             connection.executemany("INSERT OR REPLACE INTO face_marks (face_id, person_id, at, by_whom) VALUES (?, ?, ?, ?)",
                                    [(f, UNSURE, now, by) for f in loose])
-    return key
+        what = f"Put back a group of {len(loose):,} faces" if back else f"Put aside a group of {len(loose):,} faces: not sure who"
+        return _record(connection, what, by, people, faces, before, key=key)
 
 
 def confirm(connection, key, by):
@@ -369,19 +538,36 @@ def confirm(connection, key, by):
     if not key.startswith("p"):
         return name(connection, key, "", "", by)
     page = faces_of(connection, key, 0, 10**9)
+    new = [f["id"] for f in page["faces"] if not f["named"]]
     with db.transaction(connection):
         pid = int(key[1:])
+        people, faces = _scope(connection, [key], new)
+        before = _snap(connection, people, faces)
         connection.executemany("UPDATE faces SET person_id = ? WHERE id = ? AND person_id IS NULL",
-                               [(pid, f["id"]) for f in page["faces"] if not f["named"]])
+                               [(pid, f) for f in new])
         connection.execute("UPDATE people SET changed = ?, by_whom = ? WHERE id = ?", (db.now(), by, pid))
-    return key
+        return _record(connection, f"Took the {len(new):,} suggested faces as {page['name'] or 'this person'}", by,
+                       people, faces, before, key=key)
 
 
-def merge(connection, keys, into, by):
-    """Puts the faces of every key into one person (into: one of the keys)."""
+def merge(connection, keys, into, by, sure=False):
+    """Puts the faces of every key into one person (into: one of the keys). Two people both named already are
+    joined only when sure: mostly that is a slip, two people made one."""
     if into not in keys or len(set(keys)) < 2:
         raise Refused("Pick two or more, and which one they become.")
     with db.transaction(connection):
+        named = connection.execute(
+            f"SELECT id, name FROM people WHERE name != '' AND id IN ({','.join('?' * len(keys))})",
+            [int(k[1:]) if k.startswith("p") else -1 for k in keys]).fetchall()
+        if len(named) >= 2 and not sure:
+            kept = next((r["name"] for r in named if f"p{r['id']}" == into), named[0]["name"])
+            raise Sure(f"{' and '.join(_who(connection, f'p{r[0]}') for r in named)} are two people named already. "
+                       f"Joined, they become one person, {kept}, and the other name goes. "
+                       "Join them only if they are the same person (you can undo it in the history).")
+        people, faces = _scope(connection, keys)
+        before = _snap(connection, people, faces)
+        whos = [_who(connection, k) for k in keys if k != into]
+        target_who = _who(connection, into)
         target = _person_for(connection, into, by)
         for key in set(keys) - {into}:
             source = _person_for(connection, key, by)
@@ -396,13 +582,17 @@ def merge(connection, keys, into, by):
             connection.execute("UPDATE people SET name = ?, gramps_id = ?, changed = ?, by_whom = ? WHERE id = ?",
                                (kept["name"] or old["name"], kept["gramps_id"] or old["gramps_id"], db.now(), by, target))
             connection.execute("DELETE FROM people WHERE id = ?", (source,))
-    return f"p{target}"
+        return _record(connection, f"Joined {', '.join(whos)} into {target_who}", by, people, faces, before,
+                       key=f"p{target}")
 
 
 def remove(connection, key, face_ids, by, not_a_face=False):
     """Takes faces out of a person or group: not this person, or not a face at all."""
     face_ids = [int(f) for f in face_ids][:2000]
     with db.transaction(connection):
+        people, faces = _scope(connection, [] if not_a_face else [key], face_ids)
+        before = _snap(connection, people, faces)
+        who = _who(connection, key)
         pid = 0 if not_a_face else _person_for(connection, key, by)
         now = db.now()
         for f in face_ids:
@@ -410,4 +600,7 @@ def remove(connection, key, face_ids, by, not_a_face=False):
                                (f, pid, 1 if not_a_face else 0))
             connection.execute("INSERT OR REPLACE INTO face_marks (face_id, person_id, at, by_whom) VALUES (?, ?, ?, ?)",
                                (f, pid, now, by))
-    return key if not_a_face or key.startswith("p") else f"p{pid}"
+        n = f"{len(face_ids):,} face{'s' if len(face_ids) != 1 else ''}"
+        what = f"Marked {n} not a face" if not_a_face else f"Took {n} out of {who}: not them"
+        return _record(connection, what, by, people, faces, before,
+                       key=key if not_a_face or key.startswith("p") else f"p{pid}")

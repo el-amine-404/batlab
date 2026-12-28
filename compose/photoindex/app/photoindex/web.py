@@ -318,10 +318,16 @@ def create_app(settings, schedule=True) -> FastAPI:
         try:
             people.ensure(c)
             return work(c)
+        except people.Sure as error:
+            raise HTTPException(428, str(error)) from error
         except people.Refused as error:
             raise HTTPException(409, str(error)) from error
         finally:
             c.close()
+
+    def done(key):
+        """A change's answer: the key, and its id in the history (to undo it)."""
+        return {"key": str(key), "change": getattr(key, "change", None), "what": getattr(key, "what", "")}
 
     def with_tree(c, cards):
         """Each card's name state (* or a digit), and for a linked person what the tree says of them."""
@@ -391,13 +397,13 @@ def create_app(settings, schedule=True) -> FastAPI:
                 raise people.Refused(f"There is no {gramps_id} in the family tree.")
             return people.name(c, key, str(body.get("name") or ""), gramps_id, who.name,
                                known.name(person) if person else None)
-        return {"key": people_call(work)}
+        return done(people_call(work))
 
     @api.post("/people/{key}/aside", tags=["People"])
     def person_aside(key: str, body: dict, who=Depends(gate.principal)):
         """{back: bool}: not sure who this group is: to the Not sure list (or back from it)."""
         key = person_key(key)
-        return {"key": people_call(lambda c: people.set_aside(c, key, who.name, bool(body.get("back"))))}
+        return done(people_call(lambda c: people.set_aside(c, key, who.name, bool(body.get("back")))))
 
     @api.get("/photos/{file_id}/faces", tags=["People"])
     def photo_faces(file_id: int):
@@ -482,14 +488,15 @@ def create_app(settings, schedule=True) -> FastAPI:
             if link:
                 fresh = tree.Tree(c)
                 key = people.name(c, link, "", gramps_id, who.name, fresh.name(fresh.get(gramps_id)))
-            return {"steps": planned["steps"], "question": None, "done": True, "gramps_id": gramps_id, "key": key}
+            return {"steps": planned["steps"], "question": None, "done": True, "gramps_id": gramps_id,
+                    "key": key and str(key), "change": getattr(key, "change", None)}
         return tree_call(work)
 
     @api.post("/people/{key}/confirm", tags=["People"])
     def person_confirm(key: str, who=Depends(gate.principal)):
         """Makes every suggested face of the person theirs."""
         key = person_key(key)
-        return {"key": people_call(lambda c: people.confirm(c, key, who.name))}
+        return done(people_call(lambda c: people.confirm(c, key, who.name)))
 
     @api.post("/people/{key}/remove", tags=["People"])
     def person_remove(key: str, body: dict, who=Depends(gate.principal)):
@@ -498,14 +505,27 @@ def create_app(settings, schedule=True) -> FastAPI:
         ids = body.get("faces") or []
         if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
             raise HTTPException(422, "faces: a list of face ids.")
-        return {"key": people_call(lambda c: people.remove(c, key, ids, who.name, bool(body.get("not_a_face"))))}
+        return done(people_call(lambda c: people.remove(c, key, ids, who.name, bool(body.get("not_a_face")))))
 
     @api.post("/people-merge", tags=["People"])
     def person_merge(body: dict, who=Depends(gate.principal)):
         """{keys: [...], into: one of them}: one person with all their faces."""
         keys = [person_key(str(k)) for k in body.get("keys") or []]
         into = person_key(str(body.get("into") or ""))
-        return {"key": people_call(lambda c: people.merge(c, keys, into, who.name))}
+        sure = body.get("sure") is True
+        return done(people_call(lambda c: people.merge(c, keys, into, who.name, sure)))
+
+    @api.get("/people-changes", tags=["People"])
+    def people_changes(limit: int = 50):
+        """The last changes to people, newest first: what, who, when, undone or not."""
+        return {"changes": people_call(lambda c: people.history(c, min(max(limit, 1), 500)))}
+
+    @api.post("/people-changes/{change_id}/undo", tags=["People"])
+    def people_undo(change_id: int, who=Depends(gate.principal)):
+        """Puts back what the change found, if nothing changed those people since."""
+        out = people_call(lambda c: people.undo(c, change_id, who.name))
+        log.info("people: %s undid change %s", who.name, change_id)
+        return out
 
     @api.post("/people-regroup", tags=["People"])
     def people_regroup():

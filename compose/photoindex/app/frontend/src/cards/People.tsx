@@ -1,7 +1,8 @@
-import { ArrowLeft, Check, CircleHelp, Combine, GitBranch, GitBranchPlus, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, Undo2, Unlink, UserPlus, UserX, X } from "lucide-react";
+import { ArrowLeft, Check, CircleHelp, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, Undo2, Unlink, UserPlus, UserX, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
+import { HistoryPanel, LastNote, joinPeople, useAsk, type Done, type Last } from "@/components/History";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 import { Pager } from "@/components/Pager";
@@ -52,50 +53,58 @@ function Everyone() {
     setProblem(null);
     try { await post("/people-regroup", {}); await reload(); } catch (e) { setProblem(said(e)); } finally { setBusy(null); }
   };
-  const [done, setDone] = useState<string | null>(null);
+  // The last change, with its Undo: kept for the tab, so it is still there on a person's page and back.
+  const [last, setLast] = useTabState<Last | null>("people:last", null);
+  const { ask, dialog } = useAsk();
+  const [history, setHistory] = useState(false);
+  const [historyRound, setHistoryRound] = useState(0);
   // Groups added to someone already named, from the list: stay where you are, and say what happened.
   const addTo = async (keys: string[], person: Card) => {
     setBusy(`Adding to ${person.name}…`);
     setProblem(null);
-    setDone(null);
     try {
-      await post<{ key: string }>("/people-merge", { keys: [...keys.filter((k) => k !== person.key), person.key], into: person.key });
+      const out = await joinPeople([...keys.filter((k) => k !== person.key), person.key], person.key, ask);
+      if (!out) return;
       const faces = keys.reduce((n, k) => { const c = all.find((x) => x.key === k); return n + (c ? c.named + c.suggested : 0); }, 0);
       setPicked((p) => p.filter((k) => !keys.includes(k)));
       await reload();
-      setDone(`Added ${keys.length === 1 ? "1 group" : `${keys.length} groups`} (${fmt(faces)} faces) to ${person.name}.`);
+      setLast({ text: `Added ${keys.length === 1 ? "1 group" : `${keys.length} groups`} (${fmt(faces)} faces) to ${person.name}.`, change: out.change });
+      setHistoryRound((n) => n + 1);
     } catch (e) { setProblem(said(e)); } finally { setBusy(null); }
   };
   // A group named from the list: it becomes a person, and the list stays where it was.
   const nameGroup = async (key: string, name: string) => {
     setBusy(`Naming ${name}…`);
     setProblem(null);
-    setDone(null);
     try {
-      await request<{ key: string }>(`/people/${key}`, { method: "PUT", body: JSON.stringify({ name, gramps_id: "" }) });
+      const out = await request<Done>(`/people/${key}`, { method: "PUT", body: JSON.stringify({ name, gramps_id: "" }) });
       const c = all.find((x) => x.key === key);
       setPicked((p) => p.filter((k) => k !== key));
       await reload();
-      setDone(`Named ${name}${c ? ` (${fmt(c.named + c.suggested)} faces)` : ""}. It is now under Named.`);
+      setLast({ text: `Named ${name}${c ? ` (${fmt(c.named + c.suggested)} faces)` : ""}. It is now under Named.`, change: out.change });
+      setHistoryRound((n) => n + 1);
     } catch (e) { setProblem(said(e)); } finally { setBusy(null); }
   };
   // Not sure who: the group goes to the list at the bottom, out of the way, and can come back.
   const aside = async (key: string, back: boolean) => {
     setBusy(back ? "Putting back…" : "Putting aside…");
     setProblem(null);
-    setDone(null);
     try {
-      await post(`/people/${key}/aside`, { back });
+      const out = await post<Done>(`/people/${key}/aside`, { back });
       setPicked((p) => p.filter((k) => k !== key));
       await reload();
-      setDone(back ? "Put back with the groups not named yet." : "Put aside under Not sure who, at the bottom of the page.");
+      setLast({ text: back ? "Put back with the groups not named yet." : "Put aside under Not sure who, at the bottom of the page.", change: out.change });
+      setHistoryRound((n) => n + 1);
     } catch (e) { setProblem(said(e)); } finally { setBusy(null); }
   };
   const merge = async (into: string) => {
     setBusy("Merging…");
     setProblem(null);
     try {
-      const { key } = await post<{ key: string }>("/people-merge", { keys: picked, into });
+      const out = await joinPeople(picked, into, ask);
+      if (!out) return;
+      const { key } = out;
+      setLast({ text: `${out.what}.`, change: out.change, key });
       setPicked([]);
       await reload();
       go(`#/people/${key}`);
@@ -115,12 +124,16 @@ function Everyone() {
         </div>
         <div className="tools">
           <a className="btn" href="#/tree"><GitBranch size={16} aria-hidden />Family tree</a>
+          <button className={`btn${history ? " primary" : ""}`} onClick={() => setHistory(!history)} aria-expanded={history}><HistoryIcon size={16} aria-hidden />History</button>
           <button className="btn" onClick={regroup} disabled={!!busy}><RefreshCw size={16} aria-hidden />Group again</button>
         </div>
       </div>
       {busy && <p className="note" role="status">{busy}</p>}
-      {done && !busy && <p className="note done-note" role="status"><Check size={15} aria-hidden />{done}<button className="icon-btn" aria-label="Close" onClick={() => setDone(null)}><X size={14} /></button></p>}
+      {last && !busy && <LastNote last={last} onClose={() => setLast(null)}
+        onUndone={(next) => { setLast(next); setHistoryRound((n) => n + 1); reload(); }} />}
       {problem && <Problem text={problem} />}
+      {history && <HistoryPanel key={historyRound} onUndone={() => { setLast(null); reload(); }} />}
+      {dialog}
       {picked.length > 0 ? <JoinPanel picked={picked.map((k) => all.find((x) => x.key === k)).filter((c): c is Card => !!c)}
         busy={!!busy} onJoin={merge} onClear={() => setPicked([])} onDrop={toggle} people={data?.people ?? []} onAdd={addTo} />
         : all.length > 1 && <p className="join-hint">Same person in two groups? Tick <span className="tick" aria-hidden /> on both cards to join them.</p>}
@@ -291,11 +304,16 @@ function Person({ id }: { id: string }) {
   const [treeMode, setTreeMode] = useState<"" | "link" | "add">("");
   const [whole, setWhole] = useState<Face | null>(null);
   useEffect(() => { if (data) { setName(data.name); setChosen(null); } }, [data?.key, data?.name]); // eslint-disable-line react-hooks/exhaustive-deps
-  const act = async (work: () => Promise<{ key: string }>) => {
+  const [last, setLast] = useTabState<Last | null>("people:last", null);
+  const { ask, dialog } = useAsk();
+  const act = async (work: () => Promise<Done | null>) => {
     setBusy(true);
     setProblem(null);
     try {
-      const { key } = await work();
+      const out = await work();
+      if (!out) return;
+      const { key } = out;
+      if (out.change) setLast({ text: `${out.what}.`, change: out.change, key });
       setPicked([]);
       setTreeMode("");
       if (key !== id) go(`#/people/${key}`);
@@ -311,19 +329,26 @@ function Person({ id }: { id: string }) {
   const sameName = namesakes.length === 1 ? namesakes[0] : namesakes.find((c) => c.key === chosen);
   const matches = others.filter((c) => !name.trim() || c.name.toLowerCase().includes(name.trim().toLowerCase())).slice(0, 12);
   const save = () => sameName
-    ? act(() => post<{ key: string }>("/people-merge", { keys: [id, sameName.key], into: sameName.key }))
-    : act(() => request<{ key: string }>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name, gramps_id: data?.gramps_id ?? "" }) }));
+    ? act(() => joinPeople([id, sameName.key], sameName.key, ask))
+    : act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name, gramps_id: data?.gramps_id ?? "" }) }));
   const link = (gramps_id: string, treeName: string) => {
     // Linked already to a group here: this group joins it, rather than one person twice.
     const holder = (everyone.data?.people ?? []).find((c) => c.key !== id && c.gramps_id === gramps_id);
     return holder
-      ? act(() => post<{ key: string }>("/people-merge", { keys: [id, holder.key], into: holder.key }))
-      : act(() => request<{ key: string }>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: treeName, gramps_id }) }));
+      ? act(() => joinPeople([id, holder.key], holder.key, ask))
+      : act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: treeName, gramps_id }) }));
   };
-  const unlink = () => act(() => request<{ key: string }>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: data?.name ?? "", gramps_id: "" }) }));
-  const out = (notAFace: boolean) => act(() => post(`/people/${id}/remove`, { faces: picked, not_a_face: notAFace }));
-  const confirm = () => act(() => post(`/people/${id}/confirm`, {}));
-  const aside = (back: boolean) => act(async () => { await post(`/people/${id}/aside`, { back }); if (!back) go("#/people"); return { key: id }; });
+  const unlink = () => act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: data?.name ?? "", gramps_id: "" }) }));
+  const out = (notAFace: boolean) => act(() => post<Done>(`/people/${id}/remove`, { faces: picked, not_a_face: notAFace }));
+  const confirm = () => act(() => post<Done>(`/people/${id}/confirm`, {}));
+  const aside = (back: boolean) => act(async () => { const done = await post<Done>(`/people/${id}/aside`, { back }); if (!back) go("#/people"); return done; });
+  // Undone here: if this person was made by the change undone, they are gone, and the list is where to be.
+  const undone = async () => {
+    everyone.reload();
+    const left = await request<Detail>(`/people/${id}?offset=0&limit=1`).catch(() => null);
+    if (!left || (id.startsWith("p") && left.total === 0 && !left.name)) go("#/people");
+    else reload();
+  };
   const toggle = (f: number) => setPicked((p) => (p.includes(f) ? p.filter((x) => x !== f) : [...p, f]));
   const suggested = data ? data.total - data.named : 0;
   const tree = family.data;
@@ -416,7 +441,9 @@ function Person({ id }: { id: string }) {
               </div>
             </>
           )}
+          {last && !busy && (!last.key || last.key === id) && <LastNote last={last} onClose={() => setLast(null)} onUndone={(next) => { setLast(next); undone(); }} />}
           {problem && <Problem text={problem} />}
+          {dialog}
           <div className="ppl-actions" aria-live="polite">
             {picked.length ? (
               <>

@@ -464,3 +464,24 @@ a.face-box:hover { border-color: #fff; }
 .copy-block dl { display: grid; grid-template-columns: 7.5em 1fr; margin: 0; }
 .copy-block dt, .copy-block dd { margin: 0; padding: 6px 10px; border-top: 1px solid var(--line); font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
 .copy-block dt { color: var(--muted); font-size: 13px; }
+
+/* Asked first: two people named already, joined. */
+dialog.ask { border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); padding: 20px 22px; max-width: min(520px, calc(100vw - 32px)); box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+dialog.ask::backdrop { background: rgba(0,0,0,.45); }
+dialog.ask h2 { margin: 0 0 8px; font-size: 18px; }
+dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
+.ask-end { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+
+/* The history of changes to people, each with its Undo. */
+.history { margin: 6px 0 18px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.history .ppl-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 0; }
+.history-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 2px; }
+.history-list li { display: grid; grid-template-columns: 7.5em 1fr auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+.history-list li:first-child { border-top: 0; }
+.history-list time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.history-list li.undone .history-what { text-decoration: line-through; opacity: .6; }
+.done-note .btn { margin-left: 4px; }
+@media (max-width: 600px) {
+  .history-list li { grid-template-columns: 1fr auto; }
+  .history-list time { grid-column: 1 / -1; }
+}
