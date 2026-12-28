@@ -353,6 +353,14 @@ class LinkTest(TreeTest):
             with self.assertRaises(tree.Refused, msg=(gid, links)):
                 tree.plan_link(self.tree, gid, links)
 
+    def test_a_place_taken_says_who_has_it(self):
+        with self.assertRaises(tree.Taken) as said:
+            tree.plan(self.tree, {"given": "Omar", "surname": "Testa", "sex": "M", "links": [{"relation": "parent", "of": "I0003"}]})
+        self.assertEqual({k: said.exception.who[k] for k in ("gramps_id", "slot", "of")}, {"gramps_id": "I0001", "slot": "father", "of": "I0003"})
+
+    def test_someone_with_nothing_else_is_told_by_their_children(self):
+        self.assertEqual(self.tree.hint(self.tree.get("I0007")), "mother of Rami Testc")  # Nadia: no birth, no parents
+
     def test_the_drawing_gets_every_family(self):
         found = {f["id"]: f for f in self.tree.family_list()}
         self.assertEqual({k: found["F0003"][k] for k in ("father", "mother", "children")}, {"father": "", "mother": "I0007", "children": ["I0008"]})

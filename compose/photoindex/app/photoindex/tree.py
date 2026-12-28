@@ -66,6 +66,14 @@ class Refused(ValueError):
     pass
 
 
+class Taken(Refused):
+    """The place asked for has someone already (a father, a mother): who, so that the page can ask "is it them?"."""
+
+    def __init__(self, text, who):
+        super().__init__(text)
+        self.who = who
+
+
 class Changed(RuntimeError):
     """The object was changed in Gramps since it was read (If-Match refused)."""
 
@@ -354,6 +362,19 @@ class Tree:
         if parents:
             word = {"M": "son", "F": "daughter"}.get(p["sex"], "child")
             bits.append(f"{word} of {' and '.join(parents)}")
+        if not bits:
+            # Nothing else to tell them apart (Grandfather, a name for now): their children, or partner.
+            kids = [self.people[h] for h in self.children(p)]
+            if kids:
+                kids.sort(key=lambda k: _year(k["birth"]) or 9999)
+                named = [self.name(k) + (f" ({_year(k['birth'])})" if _year(k["birth"]) else "") for k in kids[:3]]
+                word = {"M": "father", "F": "mother"}.get(p["sex"], "parent")
+                bits.append(f"{word} of {', '.join(named)}{'…' if len(kids) > 3 else ''}")
+            else:
+                partners = [self.name(self.people[h]) for h in self.spouses(p)]
+                if partners:
+                    word = {"M": "husband", "F": "wife"}.get(p["sex"], "partner")
+                    bits.append(f"{word} of {partners[0]}")
         return " · ".join(bits)
 
     def card(self, p):
@@ -820,8 +841,11 @@ def plan(tree, spec, existing=None):
             else:
                 family = tree.families[picked]
                 if family[slot]:
-                    raise Refused(f"{tree.name(of)} already has a {slot} in the tree: "
-                                  f"{tree.name(tree.people[family[slot]])}. If that is wrong, change it in the family tree.")
+                    there = tree.people[family[slot]]
+                    raise Taken(f"{tree.name(of)} already has a {slot} in the tree: {tree.name(there)}"
+                                f"{' (' + tree.hint(there) + ')' if tree.hint(there) else ''}.",
+                                {"gramps_id": there["gramps_id"], "name": tree.name(there), "hint": tree.hint(there),
+                                 "slot": slot, "of": of["gramps_id"], "of_name": tree.name(of)})
                 join(picked, "parent", slot)
                 other = "mother" if slot == "father" else "father"
                 steps.append(f"{new} becomes the {slot} in family {family['gramps_id']}"

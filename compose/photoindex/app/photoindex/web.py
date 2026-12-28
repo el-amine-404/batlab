@@ -646,7 +646,11 @@ def create_app(settings, schedule=True) -> FastAPI:
 
         def work(c):
             if not body.get("confirm"):
-                planned = tree.plan(tree.Tree(c), body)
+                try:
+                    planned = tree.plan(tree.Tree(c), body)
+                except tree.Taken as taken:
+                    return {"steps": [], "warnings": [], "question": None, "done": False, "taken": taken.who,
+                            "problem": str(taken)}
                 return answer(planned)
             if not adding.acquire(timeout=30):
                 raise tree.Refused("Someone else is adding to the family tree right now: try again in a moment.")
