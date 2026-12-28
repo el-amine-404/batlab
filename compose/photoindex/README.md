@@ -125,8 +125,9 @@ Not sure who a group is: "Not sure who" puts it aside (marks on its faces, `face
 list at the bottom of People, and it stays aside when the faces are grouped again. Under each face, the whole
 photo opens with every face found framed and named.
 
-Faces turned more than 25° (lying down, upside down) are cut upright along the line of their eyes, as the
-recognition already does; crops cut before were thrown away once (setting `face_crops` = 2) to be cut again.
+Faces turned more than 30° (lying down, upside down) are cut upright, by the line from the eyes to the mouth, as the
+recognition already does (the eyes alone say nothing of a face seen from the side); crops cut before were thrown
+away once (setting `face_crops` = 3) to be cut again.
 
 ## Bit rot
 

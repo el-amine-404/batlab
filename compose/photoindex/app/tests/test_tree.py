@@ -164,8 +164,14 @@ class TreeTest(unittest.TestCase):
 
 
 class UprightTest(unittest.TestCase):
-    def test_turn_from_the_eyes(self):
-        self.assertAlmostEqual(faces.roll([[0.4, 0.5], [0.6, 0.5]], 100, 100), 0)
-        self.assertAlmostEqual(abs(faces.roll([[0.6, 0.5], [0.4, 0.5]], 100, 100)), 180)
-        self.assertAlmostEqual(faces.roll([[0.5, 0.4], [0.5, 0.6]], 100, 100), 90)
+    def test_turn_from_eyes_to_mouth(self):
+        up = [[0.4, 0.4], [0.6, 0.4], [0.5, 0.5], [0.42, 0.6], [0.58, 0.6]]
+        self.assertAlmostEqual(faces.roll(up, 100, 100), 0)
+        down = [[1 - x, 1 - y] for x, y in up]
+        self.assertAlmostEqual(abs(faces.roll(down, 100, 100)), 180)
+        lying = [[1 - y, x] for x, y in up]  # head to the right, the face turned a quarter
+        self.assertAlmostEqual(abs(faces.roll(lying, 100, 100)), 90)
+        # Seen from the side: the eyes nearly one point, the mouth below: upright, whatever the eyes say.
+        side = [[0.893, 0.364], [0.887, 0.365], [0.885, 0.457], [0.940, 0.490], [0.934, 0.489]]
+        self.assertLess(abs(faces.roll(side, 640, 480)), 35)
         self.assertEqual(faces.roll(None, 1, 1), 0)

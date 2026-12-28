@@ -14,18 +14,40 @@ from PIL import Image
 from . import media
 
 SIZE = 192
-# A face turned more than this (lying down, a photo held upside down) is cut turned back upright, along the
-# line of its eyes: the recognition already does so (models.Faces aligns on the landmarks), the picture too.
-UPRIGHT_FROM = 25
-CROPS = "2"  # settings 'face_crops': the crops kept were cut this way (2: upright)
+# A face turned more than this (lying down, a photo held upside down) is cut turned back upright: the
+# recognition already does so (models.Faces aligns on the landmarks), the picture too.
+UPRIGHT_FROM = 30
+CROPS = "3"  # settings 'face_crops': how the crops kept were cut (3: upright by eyes to mouth)
+
+
+def _points(landmarks):
+    try:
+        points = json.loads(landmarks) if isinstance(landmarks, str) else landmarks
+        return [(float(x), float(y)) for x, y in points[:5]] if points and len(points) >= 5 else None
+    except (TypeError, ValueError):
+        return None
 
 
 def roll(landmarks, width, height):
-    """How far the face is turned, in degrees (0: upright, 180: upside down), from its eyes; 0 if unknown."""
-    try:
-        (lx, ly), (rx, ry) = json.loads(landmarks)[:2] if isinstance(landmarks, str) else landmarks[:2]
-    except (TypeError, ValueError):
+    """How far the face is turned, in degrees (0: upright, ±180: upside down), from the line between the eyes
+    and the mouth, which points down in an upright face. Not from the eyes alone: seen from the side, the two
+    eyes are nearly one point and their line says nothing. 0 when unknown."""
+    points = _points(landmarks)
+    if not points:
         return 0.0
+    (lx, ly), (rx, ry), _, (ax, ay), (bx, by) = points
+    dx, dy = ((ax + bx) - (lx + rx)) / 2 * width, ((ay + by) - (ly + ry)) / 2 * height
+    if not dx and not dy:
+        return 0.0
+    return (math.degrees(math.atan2(dy, dx)) - 90 + 180) % 360 - 180
+
+
+def _eye_roll(landmarks, width, height):
+    """The turn as crops 2 measured it, from the eyes alone: those crops are cut again."""
+    points = _points(landmarks)
+    if not points:
+        return 0.0
+    (lx, ly), (rx, ry) = points[:2]
     return math.degrees(math.atan2((ry - ly) * height, (rx - lx) * width))
 
 
@@ -91,14 +113,16 @@ def _cut(image, row, path):
 
 
 def turn_back_upright(connection, cache, log=None):
-    """Once: the crops of turned faces, cut before they were turned upright, are thrown away to be cut again."""
+    """Once: the crops of turned faces, and those turned by the eyes alone (crops 2), are thrown away to be cut
+    again."""
     row = connection.execute("SELECT value FROM settings WHERE key = 'face_crops'").fetchone()
     if row and row["value"] == CROPS:
         return 0
     gone = 0
     for r in connection.execute("SELECT fa.id, fa.landmarks, p.width, p.height FROM faces fa "
                                 "LEFT JOIN pictures p ON p.file_id = fa.file_id WHERE fa.t = -1 AND fa.landmarks IS NOT NULL"):
-        if abs(roll(r["landmarks"], r["width"] or 1, r["height"] or 1)) > UPRIGHT_FROM:
+        size = (r["landmarks"], r["width"] or 1, r["height"] or 1)
+        if abs(roll(*size)) > UPRIGHT_FROM or abs(_eye_roll(*size)) > 25:
             try:
                 os.remove(os.path.join(cache, f"{r['id']}.jpg"))
                 gone += 1
