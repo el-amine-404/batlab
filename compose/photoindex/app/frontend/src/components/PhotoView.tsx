@@ -1,5 +1,5 @@
-import { Check, ExternalLink, EyeOff, ImageOff, Maximize, Minus, Plus, RotateCcw, ScanFace, UserMinus, UserX, X, ZoomIn } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, ExternalLink, EyeOff, ImageOff, Maximize, Minus, Plus, RotateCcw, ScanFace, UserMinus, UserX, X, ZoomIn } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
 import { faceSrc } from "@/components/TreeBits";
@@ -88,7 +88,56 @@ function useZoom(view: React.RefObject<HTMLDivElement | null>, off: boolean) {
  * one looked at in colour, with its name when known. A frame can be hidden (Faces). A click on a face says
  * who it is (search, or someone new), or that it isn't a face (a statue, a poster, the TV), or not them. A face the finder missed can be added: a box drawn round it is looked at closely,
  * and what is found is shown before anything is kept; so can someone whose face can't be seen, by name. */
-export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId: number; faceId?: number; mark?: Box; onClose: () => void; onChanged?: () => void }) {
+type Near = { folder: string; at: number; total: number; prev: number | null; next: number | null };
+type Step = { file_id: number; face_id?: number };
+type Nav = { prev?: () => void; next?: () => void; bar: ReactNode };
+
+/** The photo view with arrows (and the arrow keys): through the photos of the page it was opened from (a
+ * person's faces, to check them one after another), or through the photos of its folder, in order (an
+ * event: the same people photo after photo, to name them all). The person's faces are framed in colour. */
+export function PhotoView({ fileId, faceId, mark, onClose, onChanged, list, person }: {
+  fileId: number; faceId?: number; mark?: Box; onClose: () => void; onChanged?: () => void; list?: Step[]; person?: string;
+}) {
+  const [mode, setMode] = usePersisted("photo:walk", "page", ["page", "folder"] as const);
+  const walk = list && list.length > 1 ? mode : "folder";
+  const [here, setHere] = useState<Step>({ file_id: fileId, face_id: faceId });
+  const [near, setNear] = useState<Near | null>(null);
+  useEffect(() => {
+    setNear(null);
+    request<Near>(`/photos/${here.file_id}/near`).then(setNear, () => setNear(null));
+  }, [here.file_id]);
+  const i = list ? list.findIndex((s) => s.file_id === here.file_id && (here.face_id === undefined || s.face_id === here.face_id)) : -1;
+  let prev: (() => void) | undefined, next: (() => void) | undefined, where = "";
+  if (walk === "page" && list) {
+    if (i > 0) prev = () => setHere(list[i - 1]);
+    if (i < list.length - 1) next = () => setHere(list[i + 1]);
+    where = i >= 0 ? `Photo ${i + 1} of ${list.length} on the page` : "Not one of the page's photos";
+  } else if (near) {
+    if (near.prev) prev = () => setHere({ file_id: near.prev! });
+    if (near.next) next = () => setHere({ file_id: near.next! });
+    where = `Photo ${near.at} of ${near.total} in ${near.folder.split("/").pop() || "the library"}`;
+  }
+  const bar = (
+    <span className="photo-walk">
+      <span className="sub">{where}</span>
+      {list && list.length > 1 && (
+        <label className="sub">Arrows go through{" "}
+          <select value={mode} onChange={(e) => setMode(e.target.value as "page" | "folder")}>
+            <option value="page">this page's photos</option>
+            <option value="folder">the photo's folder</option>
+          </select>
+        </label>
+      )}
+    </span>
+  );
+  const first = here.file_id === fileId && here.face_id === faceId;
+  return <OnePhoto key={`${here.file_id}:${here.face_id ?? ""}`} fileId={here.file_id} faceId={here.face_id} mark={first ? mark : undefined}
+    person={person} nav={{ prev, next, bar }} onClose={onClose} onChanged={onChanged} />;
+}
+
+function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
+  fileId: number; faceId?: number; mark?: Box; onClose: () => void; onChanged?: () => void; person?: string; nav: Nav;
+}) {
   const [data, setData] = useState<InPhoto | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [boxes, setBoxes] = usePersisted("photo:boxes", "on", ["on", "off"] as const);
@@ -117,12 +166,18 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId
   const busy = drawing !== null || drawn !== null || picked !== null;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !typing && drawing === null && drawn === null) {
+        e.preventDefault();
+        (e.key === "ArrowLeft" ? nav.prev : nav.next)?.();
+        return;
+      }
       if (e.key !== "Escape") return;
       if (busy) { setDrawing(null); setDrawn(null); setPicked(null); } else onClose();
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [onClose, busy]);
+  }, [onClose, busy, nav, drawing, drawn]);
   useEffect(() => { if (!drawn) setFound(null); }, [drawn]);
   const start = (kind: Kind) => { setDrawn(null); setPicked(null); setNote(null); setDrawing(drawing === kind ? null : kind); };
   const takeAway = async (id: number) => {
@@ -142,7 +197,7 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId
         <div className="photo-frame" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.z})`, "--z": zoom.z } as React.CSSProperties}>
           <img src={src} alt="The whole photo" draggable={false} />
           {boxes === "on" && data?.faces.map((f) => {
-            const mine = f.id === faceId;
+            const mine = f.id === faceId || (!!person && f.key === person);
             const label = f.name || (f.stranger ? "not family" : mine ? "this face" : "?");
             const cls = `face-box${mine ? " mine" : ""}${f.source === "unseen" ? " unseen" : ""}${f.stranger ? " stranger" : ""}`;
             const added = ADDED[f.source] ? ` (added: ${ADDED[f.source]})` : "";
@@ -178,6 +233,7 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId
             <button className={`btn small${drawing === "unseen" ? " primary" : ""}`} onClick={() => start("unseen")} aria-pressed={drawing === "unseen"}
               title="Someone in the photo whose face can't be seen (back turned, blurred): a box and their name"><EyeOff size={14} aria-hidden />Someone, face not visible</button>
           </span>
+          {nav.bar}
           <label className="photo-toggle"><input type="checkbox" checked={boxes === "on"} onChange={(e) => setBoxes(e.target.checked ? "on" : "off")} />Frame the faces</label>
         </figcaption>
         {drawing && <p className="photo-hint">{drawing === "face" ? "Drag a box round the face. Roughly is enough: the face in it is found exactly, and shown before anything is kept." : "Drag a box round the person, then say who it is."} Escape to stop.</p>}
@@ -189,6 +245,8 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId
           onSaved={(text) => { setPicked(null); setNote(text); load(); onChanged?.(); }} />}
         {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
         {problem && <Problem text={problem} />}
+        {nav.prev && <button className="nav prev" aria-label="The photo before" title="The photo before (←)" onClick={nav.prev}><ChevronLeft size={24} /></button>}
+        {nav.next && <button className="nav next" aria-label="The photo after" title="The photo after (→)" onClick={nav.next}><ChevronRight size={24} /></button>}
         <button className="close" aria-label="Close" onClick={onClose}><X size={20} /></button>
       </figure>
     </div>

@@ -533,7 +533,7 @@ function Person({ id }: { id: string }) {
             ))}
           </div>
           <Pager page={page} size={FACES_PAGE} total={data.total} onPage={turn} label="Pages of faces" sizes={FACE_SIZES.map(Number)} onSize={resize} unit="faces a page" />
-          {whole && <PhotoView fileId={whole.file_id} faceId={whole.id} onClose={() => setWhole(null)} onChanged={() => { reload(); everyone.reload(); }} />}
+          {whole && <PhotoView fileId={whole.file_id} faceId={whole.id} person={id} list={data.faces.filter((f) => f.path).map((f) => ({ file_id: f.file_id, face_id: f.id }))} onClose={() => setWhole(null)} onChanged={() => { reload(); everyone.reload(); }} />}
         </>
       )}
     </section>

@@ -572,6 +572,14 @@ def create_app(settings, schedule=True) -> FastAPI:
             raise HTTPException(404, "No such photo.")
         return found
 
+    @api.get("/photos/{file_id}/near", tags=["People"])
+    def photo_near(file_id: int):
+        """The photo before and after this one in its folder, to step through it."""
+        found = people_call(lambda c: people.near(c, file_id))
+        if not found:
+            raise HTTPException(404, "No such photo.")
+        return found
+
     finder = addfaces.Finder(settings.models, 2)
 
     def drawn(body):

@@ -308,6 +308,26 @@ def in_photo(connection, file_id):
     return {"file_id": row["id"], "path": row["path"], "faces": out}
 
 
+def near(connection, file_id):
+    """The photos before and after this one in its folder (by name: the library's names begin with the time
+    taken), and where it is among them."""
+    row = connection.execute("SELECT path FROM files WHERE id = ? AND present = 1", (int(file_id),)).fetchone()
+    if not row:
+        return None
+    folder = row["path"].rsplit("/", 1)[0] + "/" if "/" in row["path"] else ""
+    inside = ("present = 1 AND kind = 'photo' AND substr(path, 1, ?) = ? AND instr(substr(path, ? + 1), '/') = 0")
+    args = (len(folder), folder, len(folder))
+
+    def one(sql, *more):
+        r = connection.execute(f"SELECT id FROM files WHERE {inside} AND {sql}", args + more).fetchone()
+        return r[0] if r else None
+    total = connection.execute(f"SELECT COUNT(*) FROM files WHERE {inside}", args).fetchone()[0]
+    at = connection.execute(f"SELECT COUNT(*) FROM files WHERE {inside} AND path <= ?", args + (row["path"],)).fetchone()[0]
+    return {"folder": folder.rstrip("/"), "at": at, "total": total,
+            "prev": one("path < ? ORDER BY path DESC LIMIT 1", row["path"]),
+            "next": one("path > ? ORDER BY path LIMIT 1", row["path"])}
+
+
 def _paths(connection, face_ids):
     """face id: (file id, path in the library)."""
     if not face_ids:

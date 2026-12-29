@@ -502,6 +502,10 @@ button.face-box:disabled { opacity: 1; cursor: default; }
 .add-face-scope { border: 0; padding: 0; margin: 0; display: flex; gap: 6px 16px; flex-wrap: wrap; }
 .add-face-scope label { display: inline-flex; gap: 6px; align-items: center; }
 .add-face-found .btn { margin-top: 6px; }
+.photo-walk { display: inline-flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; }
+.photo-walk select { background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 8px; padding: 2px 6px; }
+.photo-walk option { color: #000; }
+.lightbox .nav { z-index: 2; height: 44px; }
 .photo-zoom { position: relative; overflow: hidden; width: fit-content; margin: 0 auto; border-radius: 10px; touch-action: none; }
 .photo-zoom.zoomed { cursor: grab; }
 .photo-zoom.zoomed:active { cursor: grabbing; }

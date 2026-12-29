@@ -180,6 +180,15 @@ class AddFacesTest(unittest.TestCase):
         self.assertEqual(people.overview(self.c)["strangers"], 0)
         self.assertIn(self.found, [f["id"] for f in people.faces_of(self.c, str(anna))["faces"]])
 
+    def test_the_photos_before_and_after(self):
+        a = add(self.c, "02 Wedding/a.jpg", vision=True)
+        z = add(self.c, "02 Wedding/z.jpg", vision=True)
+        add(self.c, "02 Wedding/inner/b.jpg", vision=True)  # another folder, inside
+        add(self.c, "02 Weddings/x.jpg", vision=True)  # another folder, alike
+        self.assertEqual(people.near(self.c, self.photo), {"folder": "02 Wedding", "at": 2, "total": 3, "prev": a, "next": z})
+        self.assertEqual(people.near(self.c, a)["prev"], None)
+        self.assertEqual(people.near(self.c, z)["next"], None)
+
     def test_the_maybe_list(self):
         # The finder at the maybe threshold: one sure face (kept by the finder already), one over the face found,
         # one too small, one maybe.
