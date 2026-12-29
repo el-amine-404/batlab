@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import addfaces, borders, shown, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree, treefix
+from . import addfaces, borders, lookup, shown, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -612,6 +612,58 @@ def create_app(settings, schedule=True) -> FastAPI:
         """The places shown in photos, as named (search by name, town or country), the most shown first."""
         return place_call(lambda c: shown.search(c, q[:120], min(max(limit, 1), 500)))
 
+    @api.get("/shown/lookup", tags=["Places shown"])
+    def place_lookup(q: str, city: str = "", country: str = ""):
+        """Known places for what was typed, from Wikipedia (only these words are sent), each with the place here
+        that is it, if there is one."""
+        try:
+            found = lookup.search(q[:120], city[:80], country[:80])
+        except lookup.Unreachable as error:
+            raise HTTPException(502, str(error)) from error
+
+        def mark(c):
+            here = shown.by_wikidata(c, [f["qid"] for f in found["found"]])
+            for f in found["found"]:
+                f["place"] = here.get(f["qid"])
+            return found
+        return place_call(mark)
+
+    @api.get("/shown/lookup/{qid}", tags=["Places shown"])
+    def place_known(qid: str):
+        """One known place: its name as known, town, country and point (Wikidata)."""
+        try:
+            return lookup.details(qid)
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from error
+        except lookup.Unreachable as error:
+            raise HTTPException(502, str(error)) from error
+
+    @api.get("/shown/picture", tags=["Places shown"], include_in_schema=False)
+    def place_picture(u: str):
+        try:
+            data = lookup.picture(u, settings.thumb_cache)
+        except lookup.Unreachable as error:
+            raise HTTPException(502, str(error)) from error
+        if data is None:
+            raise HTTPException(404, "Only Wikimedia's pictures.")
+        kind = "image/png" if data[:4] == b"\x89PNG" else "image/webp" if data[8:12] == b"WEBP" else "image/jpeg"
+        return Response(data, media_type=kind, headers={"Cache-Control": "private, max-age=604800"})
+
+    @api.get("/photos/{file_id}/where", tags=["Places shown"])
+    def photo_where(file_id: int):
+        """The town and country the photo's GPS is in (worked out here, from the border files): to fill a new
+        place's. Nothing when it has no GPS, or no border file covers it."""
+        def work(c):
+            row = c.execute("SELECT gps_lat, gps_lon FROM meta WHERE file_id = ?", (file_id,)).fetchone()
+            if not row or row["gps_lat"] is None or row["gps_lon"] is None:
+                return {"city": "", "country": ""}
+            found = outlines.at(round(row["gps_lat"], 4), round(row["gps_lon"], 4))
+            city, region = found.get("city"), found.get("region")
+            props = (city or region or {}).get("properties", {})
+            return {"city": borders.town(city["properties"]["name"]) if city else "",
+                    "country": borders.country_name(props.get("country", ""))}
+        return place_call(work)
+
     @api.get("/shown/{place_id}", tags=["Places shown"])
     def place_one(place_id: int):
         found = place_call(lambda c: shown.get(c, place_id))
@@ -634,8 +686,11 @@ def create_app(settings, schedule=True) -> FastAPI:
             raise HTTPException(422, "place: a place id.")
 
         def work(c):
+            lat, lon = body.get("lat"), body.get("lon")
+            if not all(v is None or isinstance(v, (int, float)) for v in (lat, lon)):
+                raise HTTPException(422, "lat, lon: numbers.")
             pid, key = shown.label(c, ids, who.name, place, str(body.get("name") or ""), str(body.get("city") or ""),
-                                    str(body.get("country") or ""))
+                                   str(body.get("country") or ""), str(body.get("wikidata") or "")[:16], lat, lon)
             return {**done(key), "place": pid}
         return place_call(work)
 

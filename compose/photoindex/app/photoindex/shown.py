@@ -6,6 +6,8 @@ apart); a point of its own (lat, lon) is kept for later, to suggest it for photo
 Each label put on or taken off is a change of the history (people.py keeps it, with the photos and places it
 touched), so it can be undone like a face named."""
 
+import sqlite3
+
 from . import db, people
 
 SCHEMA = """
@@ -17,6 +19,7 @@ CREATE TABLE IF NOT EXISTS places (
     lat         REAL,
     lon         REAL,
     note        TEXT NOT NULL DEFAULT '',
+    wikidata    TEXT NOT NULL DEFAULT '',     -- a known place: its Wikidata id (Q243), the name spelt as it is known
     created     TEXT NOT NULL,
     changed     TEXT NOT NULL,
     by_whom     TEXT NOT NULL DEFAULT ''
@@ -30,7 +33,7 @@ CREATE TABLE IF NOT EXISTS photo_places (
 );
 CREATE INDEX IF NOT EXISTS photo_places_place ON photo_places(place_id);
 """
-COLUMNS = "id, name, city, country, lat, lon, note, created, changed, by_whom"
+COLUMNS = "id, name, city, country, lat, lon, note, wikidata, created, changed, by_whom"
 Refused = people.Refused
 
 
@@ -38,6 +41,13 @@ def ensure(connection):
     people.ensure(connection)
     if not connection.in_transaction:
         connection.executescript(SCHEMA)
+        have = {r[1] for r in connection.execute("PRAGMA table_info(places)")}
+        if "wikidata" not in have:  # the first version had none
+            try:
+                connection.execute("ALTER TABLE places ADD COLUMN wikidata TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError as error:
+                if "duplicate column" not in str(error):
+                    raise
 
 
 # ---- the history's part: the rows a change of places touches, and putting them back ---------------------------
@@ -59,7 +69,8 @@ def put_back(connection, before, files, places):
     connection.executemany("DELETE FROM photo_places WHERE file_id = ?", [(int(f),) for f in files])
     connection.executemany("DELETE FROM photo_places WHERE place_id = ?", [(int(p),) for p in places])
     connection.executemany("DELETE FROM places WHERE id = ?", [(int(p),) for p in places])
-    connection.executemany(f"INSERT INTO places ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", before["places"])
+    rows = [r if len(r) == 11 else [*r[:7], "", *r[7:]] for r in before["places"]]  # kept before wikidata
+    connection.executemany(f"INSERT INTO places ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
     connection.executemany("INSERT OR REPLACE INTO photo_places (file_id, place_id, at, by_whom) VALUES (?, ?, ?, ?)",
                            before["photo_places"])
 
@@ -79,7 +90,7 @@ def _change(connection, what, by, files, places, work):
 
 def _card(r):
     return {"id": r["id"], "name": r["name"], "city": r["city"], "country": r["country"], "note": r["note"],
-            "lat": r["lat"], "lon": r["lon"], "photos": r["photos"], "cover": r["cover"]}
+            "lat": r["lat"], "lon": r["lon"], "wikidata": r["wikidata"], "photos": r["photos"], "cover": r["cover"]}
 
 
 def search(connection, text="", limit=50):
@@ -133,9 +144,20 @@ def _file(connection, file_id):
     return row["path"].rsplit("/", 1)[-1]
 
 
-def label(connection, file_ids, by, place_id=None, name="", city="", country=""):
+def by_wikidata(connection, qids):
+    """The places here that are these known places: {Q243: place id}."""
+    qids = [q for q in qids if q]
+    return {r["wikidata"]: r["id"] for r in connection.execute(
+        f"SELECT id, wikidata FROM places WHERE wikidata IN ({','.join('?' * len(qids))})", qids)} if qids else {}
+
+
+def label(connection, file_ids, by, place_id=None, name="", city="", country="", wikidata="", lat=None, lon=None):
     """Puts a place on photos: one there already (place_id), or a new one by name (refused when a place of
-    that name and town is there: pick it). Returns (place id, the change)."""
+    that name and town is there: pick it), or a known place (wikidata: the one here for it, if there is one).
+    Returns (place id, the change)."""
+    wikidata = str(wikidata or "").strip()
+    if wikidata and place_id is None:
+        place_id = by_wikidata(connection, [wikidata]).get(wikidata)
     file_ids = sorted({int(f) for f in file_ids})[:2000]
     if not file_ids:
         raise Refused("Which photos?")
@@ -162,8 +184,10 @@ def label(connection, file_ids, by, place_id=None, name="", city="", country="")
     def work():
         now = db.now()
         if place_id is None:
-            connection.execute("INSERT INTO places (id, name, city, country, created, changed, by_whom) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                               (pid, name, city, country, now, now, by))
+            connection.execute("INSERT INTO places (id, name, city, country, lat, lon, wikidata, created, changed, by_whom) "
+                               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                               (pid, name, city, country, float(lat) if lat is not None else None,
+                                float(lon) if lon is not None else None, wikidata, now, now, by))
         connection.executemany("INSERT OR IGNORE INTO photo_places (file_id, place_id, at, by_whom) VALUES (?, ?, ?, ?)",
                                [(f, pid, now, by) for f in file_ids])
     where = first if len(file_ids) == 1 else f"{len(file_ids):,} photos"

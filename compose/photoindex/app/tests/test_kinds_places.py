@@ -2,7 +2,7 @@
 people and photos only."""
 import unittest
 
-from photoindex import notyet, people, shown as places, tree
+from photoindex import lookup, notyet, people, shown as places, tree
 from tests import test_people
 from tests.test_dashboard import add
 
@@ -114,6 +114,13 @@ class PlacesTest(unittest.TestCase):
         with self.assertRaises(people.Refused):  # changed since (b's label is back): undo that first
             people.undo(self.c, key.change, "t")
 
+    def test_a_known_place_once(self):
+        pid, _ = places.label(self.c, [self.a], "t", name="Old Tower", city="Testville", wikidata="Q1", lat=1.5, lon=2.5)
+        again, _ = places.label(self.c, [self.b], "t", name="Old Tower", wikidata="Q1")  # the one here for it
+        self.assertEqual(again, pid)
+        self.assertEqual((places.get(self.c, pid)["wikidata"], places.get(self.c, pid)["photos"]), ("Q1", 2))
+        self.assertEqual(places.by_wikidata(self.c, ["Q1", "Q2"]), {"Q1": pid})
+
     def test_renamed_joined_deleted(self):
         pid, _ = places.label(self.c, [self.a], "t", name="Old Tower")
         other, _ = places.label(self.c, [self.b], "t", name="Old Towr")
@@ -131,6 +138,55 @@ class PlacesTest(unittest.TestCase):
         places.unlabel(self.c, self.b, other, "t")
         places.delete(self.c, other, "t")
         self.assertIsNone(places.get(self.c, other))
+
+
+class LookupTest(unittest.TestCase):
+    """Wikipedia and Wikidata as they answer (made-up places), no network."""
+
+    def page(self, i, title, qid, point=True, about=""):
+        return {"index": i, "title": title, "description": about, "fullurl": f"https://en.wikipedia.org/wiki/{title}",
+                "pageprops": {"wikibase_item": qid}, "thumbnail": {"source": "https://upload.wikimedia.org/x.jpg"},
+                **({"coordinates": [{"lat": 1.5, "lon": 2.5}]} if point else {})}
+
+    def test_search_puts_the_better_spelling_first_and_only_places(self):
+        asked = []
+
+        def get(url, params):
+            asked.append(params["gsrsearch"])
+            if params["gsrsearch"] == "old towr":
+                return {"query": {"searchinfo": {"suggestion": "old tower"}, "pages": [
+                    self.page(1, "Old Towr Race", "Q3", point=False), self.page(2, "Old Towr Hill", "Q4")]}}
+            return {"query": {"pages": [self.page(1, "Old Tower", "Q1", about="Tower in Testville"), self.page(2, "Old Towr Hill", "Q4")]}}
+        out = lookup.search("old  towr", get=get)
+        self.assertEqual(asked, ["old towr", "old tower"])
+        self.assertEqual(out["suggestion"], "old tower")
+        self.assertEqual([f["name"] for f in out["found"]], ["Old Tower", "Old Towr Hill"])  # a race has no point
+        self.assertTrue(out["found"][0]["picture"].startswith("/api/v1/shown/picture?u=https%3A%2F%2Fupload"))
+
+    def test_details_walk_up_to_the_town(self):
+        def item(label, p31=(), p131=None, p17=None, point=None):
+            claims = {"P31": [{"mainsnak": {"datavalue": {"value": {"id": q}}}} for q in p31]}
+            if p131:
+                claims["P131"] = [{"mainsnak": {"datavalue": {"value": {"id": p131}}}}]
+            if p17:
+                claims["P17"] = [{"mainsnak": {"datavalue": {"value": {"id": p17}}}}]
+            if point:
+                claims["P625"] = [{"mainsnak": {"datavalue": {"value": {"latitude": point[0], "longitude": point[1]}}}}]
+            return {"labels": {"en": {"value": label}}, "claims": claims}
+        items = {"Q1": item("Old Tower", p131="Q10", p17="Q99", point=(1.5, 2.5)),
+                 "Q10": item("7th district", ["Q702842"], p131="Q20"), "Q20": item("Testville", ["Q484170"], p131="Q99"),
+                 "Q99": item("Testland", ["Q6256"])}
+
+        def get(url, params):
+            return {"entities": {i: items[i] for i in params["ids"].split("|")}}
+        out = lookup.details("Q1", get=get)
+        self.assertEqual((out["name"], out["city"], out["country"], out["lat"]), ("Old Tower", "Testville", "Testland", 1.5))
+        with self.assertRaises(ValueError):
+            lookup.details("x; drop", get=get)
+
+    def test_pictures_only_from_wikimedia(self):
+        self.assertIsNone(lookup.picture("https://example.org/a.jpg", "/nonexistent"))
+        self.assertIsNone(lookup.picture("http://upload.wikimedia.org/a.jpg", "/nonexistent"))
 
 
 if __name__ == "__main__":

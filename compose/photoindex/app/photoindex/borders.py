@@ -9,6 +9,7 @@ only the few areas whose box holds the point and tests those exactly. Nothing is
 import functools
 import json
 import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -137,3 +138,20 @@ class Borders:
     @property
     def ready(self):
         return os.path.exists(self.database)
+
+
+# The border files' countries (ISO 3166 alpha-3), by name: what a place shown is written with.
+COUNTRIES = {"MAR": "Morocco", "FRA": "France", "ESP": "Spain", "BEL": "Belgium", "DZA": "Algeria", "TUN": "Tunisia",
+             "PRT": "Portugal", "ITA": "Italy", "DEU": "Germany", "NLD": "Netherlands", "GBR": "United Kingdom",
+             "CHE": "Switzerland", "TUR": "Turkey", "EGY": "Egypt", "SAU": "Saudi Arabia", "ARE": "United Arab Emirates",
+             "USA": "United States", "CAN": "Canada", "LUX": "Luxembourg", "AUT": "Austria", "SEN": "Senegal",
+             "MRT": "Mauritania", "QAT": "Qatar", "GRC": "Greece", "IRL": "Ireland"}
+
+
+def country_name(code):
+    return COUNTRIES.get(str(code or "").upper(), str(code or ""))
+
+
+def town(name):
+    """A town's name as said: Paris for "Paris 7e Arrondissement" (Paris is only its arrondissements there)."""
+    return re.sub(r"\s+\d+(e|er)?\s+arrondissement$", "", str(name or ""), flags=re.I).strip()

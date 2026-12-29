@@ -28,7 +28,9 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   if (!response.ok) {
     let detail: string | undefined;
     try {
-      detail = (await response.json()).detail;
+      const got = (await response.json()).detail;
+      // FastAPI's own refusals are a list ({loc, msg}): their messages, not "[object Object]".
+      detail = typeof got === "string" ? got : Array.isArray(got) ? got.map((d) => d?.msg ?? String(d)).join("; ") : undefined;
     } catch {
       // not JSON: a proxy's error page
     }

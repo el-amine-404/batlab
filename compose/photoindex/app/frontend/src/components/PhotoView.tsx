@@ -10,7 +10,7 @@ import { ShownRow, type Shown } from "@/components/Shown";
 
 type Box = [number, number, number, number];
 type Face = { id: number; box: Box; key: string; name: string; source: string; group: number; stranger: boolean };
-type InPhoto = { file_id: number; path: string; faces: Face[]; shown?: Shown[] };
+type InPhoto = { file_id: number; path: string; faces: Face[]; shown?: Shown[]; width: number | null; height: number | null };
 type Named = { key: string; name: string; faces: number[] };
 type Look = { face: { box: Box; score: number; picture: string } | null; same: { id: number; name: string } | null; like: { key: string; name: string; score: number }[] };
 type Kind = "face" | "unseen";
@@ -82,7 +82,15 @@ function useZoom(view: React.RefObject<HTMLDivElement | null>, off: boolean) {
     onPointerCancel: (e: React.PointerEvent) => { touches.current.delete(e.pointerId); last.current = null; },
     onClickCapture: (e: React.MouseEvent) => { if (moved.current) { e.stopPropagation(); e.preventDefault(); moved.current = false; } },
   };
-  return { zoom, at, fit: () => setZoom({ z: 1, x: 0, y: 0 }), handlers };
+  /** The view moved so its middle is at (fx, fy) of the photo, 0-1: the small map's click. */
+  const center = useCallback((fx: number, fy: number) => setZoom((now) => {
+    const el = view.current;
+    if (!el || now.z === 1) return now;
+    const w = el.clientWidth, h = el.clientHeight;
+    const x = w / 2 - fx * w * now.z, y = h / 2 - fy * h * now.z;
+    return { ...now, x: Math.min(0, Math.max(w - w * now.z, x)), y: Math.min(0, Math.max(h - h * now.z, y)) };
+  }), [view]);
+  return { zoom, at, fit: () => setZoom({ z: 1, x: 0, y: 0 }), center, handlers };
 }
 
 /** The whole photo a face comes from, to see who is with whom and where: each face found in it framed, the
@@ -149,7 +157,11 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
   const [picked, setPicked] = useState<number | null>(null);
   const root = useCopyRoot();
   const view = useRef<HTMLDivElement>(null);
-  const { zoom, at, fit, handlers } = useZoom(view, drawing !== null);
+  const { zoom, at, fit, center, handlers } = useZoom(view, drawing !== null);
+  // The photo's shape, known before the picture comes (from the index; else from the picture once it has
+  // come), so the room is kept and nothing below moves when it appears.
+  const [natural, setNatural] = useState<number | null>(null);
+  const [shown, setShownPic] = useState(false);
   // Sharper when zoomed in: the 2560 px picture, swapped in once it has come.
   const [src, setSrc] = useState(`/api/v1/files/${fileId}/thumb.jpg?big=true`);
   const sharp = zoom.z > 1.4;
@@ -191,12 +203,17 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
     } catch (e) { setProblem(said(e)); }
   };
   const others = faceId === undefined ? 0 : data?.faces.filter((f) => f.id !== faceId).length ?? 0;
+  // The picture's own shape wins once it has come (the index may not know how it is turned).
+  const ratio = natural ?? (data?.width && data?.height ? data.width / data.height : null);
   return (
     <div className="lightbox" role="dialog" aria-modal="true" aria-label="The whole photo" onClick={() => { if (!busy) onClose(); }}>
       <figure onClick={(e) => e.stopPropagation()}>
         <div ref={view} className={`photo-zoom${zoom.z > 1 ? " zoomed" : ""}`} {...handlers}>
         <div className="photo-frame" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.z})`, "--z": zoom.z } as React.CSSProperties}>
-          <img src={src} alt="The whole photo" draggable={false} />
+          {data || natural ? <img src={src} alt="The whole photo" draggable={false} className={shown ? "" : "loading"}
+            style={ratio ? { width: `min(1232px, calc(100vw - 48px), calc((100vh - 140px) * ${ratio}))`, aspectRatio: String(ratio), height: "auto" } : undefined}
+            onLoad={(e) => { const i = e.currentTarget; if (i.naturalWidth && i.naturalHeight) setNatural(i.naturalWidth / i.naturalHeight); setShownPic(true); }} />
+            : <span className="photo-wait" style={{ width: "min(1232px, calc(100vw - 48px), calc((100vh - 140px) * 1.5))", aspectRatio: "1.5" }} aria-hidden />}
           {boxes === "on" && data?.faces.map((f) => {
             const mine = f.id === faceId || (!!person && f.key === person);
             const label = f.name || (f.stranger ? "not family" : mine ? "this face" : "?");
@@ -223,8 +240,11 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
             {zoom.z > 1 && <span className="zoom-at">{Math.round(zoom.z * 100)}%</span>}
           </span>
           {zoom.z === 1 && <span className="zoom-hint" aria-hidden><ZoomIn size={13} />Scroll or pinch to zoom</span>}
+          {zoom.z > 1 && ratio && <ZoomMap fileId={fileId} ratio={ratio} zoom={zoom} onAt={center}
+            size={[view.current?.clientWidth || 1, view.current?.clientHeight || 1]} />}
         </div>
         <figcaption>
+          {!data && <span className="text-wait" style={{ width: 340 }} aria-hidden />}
           {data && <span className="sub mono" title={root ? `${root}/${data.path}` : data.path}>{data.path}</span>}
           {data && <CopyPath path={data.path} root={root} />}
           {data && <span className="sub">{data.faces.length === 1 ? "1 face found" : `${data.faces.length} faces found`}{others ? `, ${others} besides this one` : ""}{data.faces.length ? ". Click a face to name it, or to say it isn't one" : ""}</span>}
@@ -244,13 +264,35 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
         {picked !== null && data?.faces.find((f) => f.id === picked) && <FacePanel key={picked} face={data.faces.find((f) => f.id === picked)!}
           onCancel={() => setPicked(null)}
           onSaved={(text) => { setPicked(null); setNote(text); load(); onChanged?.(); }} />}
-        {data && <ShownRow fileId={fileId} shown={data.shown ?? []} onChanged={(text) => { setNote(text); load(); onChanged?.(); }} />}
+        {<ShownRow fileId={fileId} ready={!!data} shown={data?.shown ?? []} onChanged={(text) => { setNote(text); load(); onChanged?.(); }} />}
         {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
         {problem && <Problem text={problem} />}
         {nav.prev && <button className="nav prev" aria-label="The photo before" title="The photo before (←)" onClick={nav.prev}><ChevronLeft size={24} /></button>}
         {nav.next && <button className="nav next" aria-label="The photo after" title="The photo after (→)" onClick={nav.next}><ChevronRight size={24} /></button>}
         <button className="close" aria-label="Close" onClick={onClose}><X size={20} /></button>
       </figure>
+    </div>
+  );
+}
+
+/** Where the view is on the photo, zoomed in: the whole photo small, the part seen framed. A click or a drag
+ * on it moves there. */
+function ZoomMap({ fileId, ratio, zoom, onAt, size }: { fileId: number; ratio: number; zoom: Zoom; onAt: (fx: number, fy: number) => void; size: [number, number] }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const w = 150, h = Math.round(w / ratio);
+  const v = { left: (100 * -zoom.x) / (size[0] * zoom.z), top: (100 * -zoom.y) / (size[1] * zoom.z) };
+  const go = (e: React.PointerEvent) => {
+    const r = box.current!.getBoundingClientRect();
+    onAt(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)));
+  };
+  return (
+    <div ref={box} className="zoom-map" style={{ width: w, height: h }} aria-label="Where you are on the photo" role="img"
+      onPointerDown={(e) => { e.stopPropagation(); try { box.current?.setPointerCapture(e.pointerId); } catch { /* not a live pointer */ } setDragging(true); go(e); }}
+      onPointerMove={(e) => { e.stopPropagation(); if (dragging) go(e); }}
+      onPointerUp={(e) => { e.stopPropagation(); setDragging(false); }} onClickCapture={(e) => e.stopPropagation()}>
+      <img src={`/api/v1/files/${fileId}/thumb.jpg?big=true`} alt="" draggable={false} width={w} height={h} />
+      <span className="zoom-view" style={{ left: `${v.left}%`, top: `${v.top}%`, width: `${100 / zoom.z}%`, height: `${100 / zoom.z}%` }} />
     </div>
   );
 }
@@ -300,7 +342,12 @@ function AddPanel({ fileId, box, kind, onFound, onAgain, onCancel, onSaved }: {
   const ready = kind === "unseen" ? !!who : !!found && !look?.same;
   return (
     <div className="add-face" role="region" aria-label={kind === "face" ? "The face found in the box" : "Who is in the box"}>
-      {kind === "face" && !look && !problem && <p className="sub">Looking closely at the box…</p>}
+      {kind === "face" && !look && !problem && (
+        <div className="add-face-found" aria-busy="true">
+          <span className="face-wait" aria-hidden />
+          <div><b>Looking closely at the box…</b><p className="sub">The face in it is found, then shown here before anything is kept.</p></div>
+        </div>
+      )}
       {kind === "face" && look && !found && <p><b>No face found in that box.</b> <span className="sub">Draw it again round the face, a little bigger.</span></p>}
       {kind === "face" && look?.same && <p><b>That face is there already</b>{look.same.name ? `: ${look.same.name}` : " (not named yet)"}. <span className="sub">Nothing to add.</span></p>}
       {found && !look?.same && (
@@ -312,7 +359,8 @@ function AddPanel({ fileId, box, kind, onFound, onAgain, onCancel, onSaved }: {
           </div>
         </div>
       )}
-      {(kind === "unseen" || (found && !look?.same)) && <WhoPicker named={named} like={look?.like ?? []} who={who} setWho={setWho} required={kind === "unseen"} />}
+      {(kind === "unseen" || (found && !look?.same)) && <WhoPicker named={named} like={kind === "unseen" ? undefined : look?.like ?? []} who={who} setWho={setWho} required={kind === "unseen"} />}
+      {kind === "face" && !look && !problem && <div className="pick-wait" aria-hidden />}
       {problem && <Problem text={problem} />}
       <div className="add-face-do">
         <button className="btn primary small" onClick={save} disabled={!ready || busy}><Plus size={14} aria-hidden />{busy ? "Saving…" : who ? `Save as ${who.name}` : "Save the face"}</button>
@@ -324,13 +372,15 @@ function AddPanel({ fileId, box, kind, onFound, onAgain, onCancel, onSaved }: {
 }
 
 type Done = { key: string; change: number | null; what: string };
+const MATES = 23;  // the other faces of a group shown with a face (three rows)
 
 /** A face of the photo: who it is (only this face, or its whole group), or not them, or not a face at all. */
 function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => void; onSaved: (text: string) => void }) {
   const [named, setNamed] = useState<Named[] | null>(null);
-  const [like, setLike] = useState<Look["like"]>([]);
+  const [like, setLike] = useState<Look["like"] | null>(null);
   const [who, setWho] = useState<{ key?: string; name: string } | null>(null);
   const [whole, setWhole] = useState(false);
+  const [mates, setMates] = useState<{ id: number; path: string | null }[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const here = useRef<HTMLDivElement>(null);
@@ -340,6 +390,11 @@ function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => vo
     request<Look["like"]>(`/faces/${face.id}/like`).then(setLike, () => setLike([]));
   }, [face.id]);
   const group = face.key.startsWith("g") && face.group > 1 ? face.group : 0;
+  useEffect(() => {
+    if (!group) return;
+    request<{ faces: { id: number; path: string | null }[] }>(`/people/${face.key}?offset=0&limit=${MATES + 1}`)
+      .then((d) => setMates(d.faces.filter((f) => f.id !== face.id).slice(0, MATES)), () => setMates([]));
+  }, [face.key, face.id, group]);
   const act = async (work: () => Promise<Done>) => {
     setBusy(true); setProblem(null);
     try {
@@ -373,11 +428,23 @@ function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => vo
         </div>
       </div>
       <WhoPicker named={named} like={like} who={who} setWho={setWho} required />
-      {who && group > 0 && (
-        <fieldset className="add-face-scope">
-          <label><input type="radio" checked={!whole} onChange={() => setWhole(false)} />Only this face</label>
-          <label><input type="radio" checked={whole} onChange={() => setWhole(true)} />This face and the {group - 1} others of its group</label>
-        </fieldset>
+      {group > 0 && (
+        <div className={`add-face-group${who && whole ? " on" : ""}`}>
+          {who ? (
+            <fieldset className="add-face-scope">
+              <label><input type="radio" checked={!whole} onChange={() => setWhole(false)} />Only this face</label>
+              <label><input type="radio" checked={whole} onChange={() => setWhole(true)} />This face and the {group - 1} {group - 1 === 1 ? "other" : "others"} of its group, below</label>
+            </fieldset>
+          ) : <span className="sub">Its group: {group - 1} {group - 1 === 1 ? "other face" : "other faces"} alike</span>}
+          <div className="mates" aria-label="The other faces of its group">
+            {Array.from({ length: Math.min(group - 1, MATES) }, (_, i) => {
+              const m = mates?.[i];
+              return m ? <img key={m.id} src={faceSrc(m.id)} alt="" width={56} height={56} title={m.path ?? ""} loading="lazy" />
+                : <span key={`w${i}`} className="mate-wait" aria-hidden />;
+            })}
+            {group - 1 > MATES && <a className="mates-more" href={`#/people/${face.key}`} target="_blank" rel="noopener">+{group - 1 - MATES} more</a>}
+          </div>
+        </div>
       )}
       {problem && <Problem text={problem} />}
       <div className="add-face-do">
@@ -392,7 +459,7 @@ function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => vo
 }
 
 function WhoPicker({ named, like, who, setWho, required }: {
-  named: Named[] | null; like: Look["like"]; who: { key?: string; name: string } | null; setWho: (w: { key?: string; name: string } | null) => void; required: boolean;
+  named: Named[] | null; like?: Look["like"] | null; who: { key?: string; name: string } | null; setWho: (w: { key?: string; name: string } | null) => void; required: boolean;
 }) {
   const [text, setText] = useState("");
   const typed = text.trim().replace(/\s+/g, " ");
@@ -402,9 +469,12 @@ function WhoPicker({ named, like, who, setWho, required }: {
   return (
     <div className="add-face-pick">
       <label className="sub" htmlFor="add-face-name">{required ? "Who is it?" : "Who is it? Or leave it: the face joins the group of faces like it."}</label>
-      {like.length > 0 && (
-        <div className="add-face-like">
-          {like.map((l) => {
+      {like !== undefined && (
+        // Its room kept while asked (grey chips), and kept when no one is alike: nothing below moves.
+        <div className="add-face-like" aria-busy={like === null}>
+          {like === null && [0, 1, 2].map((i) => <span key={i} className="chip-wait" aria-hidden />)}
+          {like?.length === 0 && <span className="sub">No one named looks like this face.</span>}
+          {(like ?? []).map((l) => {
             const p = named?.find((n) => n.key === l.key);
             return <button key={l.key} className="btn small" onClick={() => setWho({ key: l.key, name: l.name })} title={`${Math.round(l.score * 100)}% alike, by the closest of their faces`}>
               {p?.faces[0] !== undefined && <img src={faceSrc(p.faces[0])} alt="" width={22} height={22} />}Looks like {l.name}</button>;

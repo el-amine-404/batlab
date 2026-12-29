@@ -179,6 +179,12 @@ picture once zoomed). All of it in the history.
   town and country, a note, and a point (lat, lon) kept for later, to suggest it for photos taken near
   it. The Places page searches them (name, town, country) and lists their photos. Written into the
   photos with the names (step 7) as IPTC Extension LocationShown (Sublocation, City, CountryName).
+- **Known places** (`lookup.py`): Search known places asks Wikipedia (which corrects spelling: eifel finds
+  the Eiffel Tower) and, for the one picked, Wikidata (its town, country and point); the place keeps its
+  Wikidata id, so it is saved once. Only the words typed are sent, with the town and country if given;
+  never a photo, its GPS or a name. Asked on a button only, answers kept an hour, pictures fetched through
+  photoindex (the page loads its own pictures only). A new place's town and country are filled from the
+  photo's GPS, worked out on lab2 from the border files (`/photos/{id}/where`).
 - Every change of these is in the history (`people_changes`, which also keeps the photos and places a
   change touched), and can be undone; changes made before kinds existed still undo, keeping kinds as
   they are.

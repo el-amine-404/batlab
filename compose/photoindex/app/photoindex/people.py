@@ -342,7 +342,12 @@ def in_photo(connection, file_id):
         out.append({"id": f["id"], "box": [round(f[k], 4) for k in ("x1", "y1", "x2", "y2")], "key": key,
                     "name": f["name"] or "", "source": f["source"], "stranger": f["id"] in strangers,
                     "group": sizes.get(groups[f["id"]], 0) if key.startswith("g") and f["id"] not in strangers else 0})
-    return {"file_id": row["id"], "path": row["path"], "faces": out}
+    # Its shape as shown (turned upright), so the page keeps the room before the picture comes.
+    size = connection.execute("SELECT width, height, orientation FROM meta WHERE file_id = ?", (row["id"],)).fetchone()
+    width, height = (size["width"], size["height"]) if size and size["width"] and size["height"] else (None, None)
+    if width and size["orientation"] in (5, 6, 7, 8):
+        width, height = height, width
+    return {"file_id": row["id"], "path": row["path"], "faces": out, "width": width, "height": height}
 
 
 def near(connection, file_id):

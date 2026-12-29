@@ -1,4 +1,4 @@
-import { ArrowLeft, Combine, Landmark, MapPin, Plus, Save, Search, Trash2, X } from "lucide-react";
+import { ArrowLeft, Combine, ExternalLink, Globe, Landmark, MapPin, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { Done } from "@/components/History";
@@ -9,7 +9,7 @@ import { ApiError, post, request } from "@/lib/api";
 import { fmt, useData } from "@/lib/hooks";
 
 export type Shown = { id: number; name: string; city: string; country: string };
-type Place = Shown & { note: string; photos: number; cover: number | null };
+type Place = Shown & { note: string; photos: number; cover: number | null; wikidata?: string };
 type Photos = { total: number; offset: number; photos: { file_id: number; path: string }[] };
 
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
@@ -27,9 +27,14 @@ function usePlaces(text: string) {
   return found;
 }
 
+type Known = { qid: string; name: string; about: string; picture: string | null; lat: number; lon: number; url: string; place: number | null };
+type Lookup = { suggestion: string; found: Known[] };
+type KnownPlace = { qid: string; name: string; city: string; country: string; lat: number | null; lon: number | null; url: string };
+export type NewPlace = { name: string; city: string; country: string; wikidata?: string; lat?: number | null; lon?: number | null };
+
 /** The places a photo shows (not where it was taken: that is its GPS): a chip each, and one to add. The
- * place put last is offered again, for the photos after it. */
-export function ShownRow({ fileId, shown, onChanged }: { fileId: number; shown: Shown[]; onChanged: (text: string) => void }) {
+ * place put last is offered again, for the photos after it. Its room is kept while the photo is read. */
+export function ShownRow({ fileId, shown, ready = true, onChanged }: { fileId: number; shown: Shown[]; ready?: boolean; onChanged: (text: string) => void }) {
   const [open, setOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -44,14 +49,14 @@ export function ShownRow({ fileId, shown, onChanged }: { fileId: number; shown: 
     } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
   };
   const put = (p: Shown) => act(() => post<Done>("/shown/label", { files: [fileId], place: p.id }), p);
-  const make = (name: string, city: string, country: string) => act(async () => {
-    const out = await post<Done & { place: number }>("/shown/label", { files: [fileId], name, city, country });
-    sessionStorage.setItem(LAST, JSON.stringify({ id: out.place, name, city, country }));
+  const make = (p: NewPlace) => act(async () => {
+    const out = await post<Done & { place: number }>("/shown/label", { files: [fileId], ...p });
+    sessionStorage.setItem(LAST, JSON.stringify({ id: out.place, name: p.name, city: p.city, country: p.country }));
     return out;
   });
   const off = (p: Shown) => act(() => post<Done>(`/photos/${fileId}/shown/${p.id}/remove`, {}));
   return (
-    <div className="shown-row">
+    <div className="shown-row" aria-busy={!ready}>
       <span className="sub"><Landmark size={14} aria-hidden /> Shows</span>
       {shown.map((p) => (
         <span key={p.id} className="shown-chip">
@@ -59,54 +64,119 @@ export function ShownRow({ fileId, shown, onChanged }: { fileId: number; shown: 
           <button className="icon-btn" aria-label={`${p.name} isn't in this photo`} title="Not in this photo" onClick={() => off(p)} disabled={busy}><X size={12} /></button>
         </span>
       ))}
-      {last && !shown.some((p) => p.id === last.id) && !open &&
+      {ready && last && !shown.some((p) => p.id === last.id) && !open &&
         <button className="btn small" onClick={() => put(last)} disabled={busy} title="The place put on the photo before">
           <Plus size={14} aria-hidden />{last.name} again</button>}
-      <button className={`btn small${open ? " primary" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open}
+      <button className={`btn small${open ? " primary" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open} disabled={!ready}
         title="A place in the photo (a monument, a building, a beach), whoever took it from wherever: its GPS says where it was taken">
         <MapPin size={14} aria-hidden />{shown.length ? "Another place" : "Place shown"}</button>
-      {open && <PlacePick exclude={shown.map((p) => p.id)} busy={busy} onPick={put} onNew={make} onCancel={() => setOpen(false)} />}
+      {open && <PlacePick fileId={fileId} exclude={shown.map((p) => p.id)} busy={busy} onPick={put} onNew={make} onCancel={() => setOpen(false)} />}
       {problem && <Problem text={problem} />}
     </div>
   );
 }
 
-function PlacePick({ exclude, busy, onPick, onNew, onCancel }: {
-  exclude: number[]; busy: boolean; onPick: (p: Shown) => void; onNew: (name: string, city: string, country: string) => void; onCancel: () => void;
+/** Pick a place: the ones saved first, as typed; not there, a search of the known places (Wikipedia: only the
+ * words typed are sent, and the town and country if given), each with its picture and a link to read about
+ * it; or a place of your own (grandfather's farm). The town and country are filled from the photo's GPS,
+ * worked out on lab2, and can be changed or emptied. */
+function PlacePick({ fileId, exclude, busy, onPick, onNew, onCancel }: {
+  fileId?: number; exclude: number[]; busy: boolean; onPick: (p: Shown) => void; onNew: (p: NewPlace) => void; onCancel: () => void;
 }) {
   const [text, setText] = useState("");
   const [making, setMaking] = useState(false);
   const [city, setCity] = useState("");
   const [country, setCountry] = useState("");
+  const [fromGps, setFromGps] = useState(false);
+  const [online, setOnline] = useState<Lookup | null | "asking">(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [taking, setTaking] = useState<string | null>(null);
   const found = usePlaces(text);
   const typed = text.trim().replace(/\s+/g, " ");
   const shown = (found ?? []).filter((p) => !exclude.includes(p.id));
   const exact = shown.some((p) => p.name.toLowerCase() === typed.toLowerCase());
+  useEffect(() => {
+    if (fileId === undefined) return;
+    request<{ city: string; country: string }>(`/photos/${fileId}/where`).then((w) => {
+      if (w.city || w.country) { setCity(w.city); setCountry(w.country); setFromGps(true); }
+    }, () => undefined);
+  }, [fileId]);
+  useEffect(() => { setOnline(null); }, [typed]);
+  const ask = async (words = typed) => {
+    if (!words) return;
+    setOnline("asking"); setProblem(null);
+    try {
+      setOnline(await request<Lookup>(`/shown/lookup?q=${encodeURIComponent(words)}&city=${encodeURIComponent(city)}&country=${encodeURIComponent(country)}`));
+    } catch (e) { setProblem(said(e)); setOnline(null); }
+  };
+  const take = async (k: Known) => {
+    if (k.place) { onPick({ id: k.place, name: k.name, city: "", country: "" }); return; }
+    setTaking(k.qid); setProblem(null);
+    try {
+      const d = await request<KnownPlace>(`/shown/lookup/${k.qid}`);
+      onNew({ name: d.name || k.name, city: d.city || city, country: d.country || country, wikidata: d.qid, lat: d.lat ?? k.lat, lon: d.lon ?? k.lon });
+    } catch (e) { setProblem(said(e)); } finally { setTaking(null); }
+  };
+  const asking = online === "asking";
+  const answer = online && online !== "asking" ? online : null;
   return (
     <div className="add-face shown-pick" role="region" aria-label="A place shown in the photo"
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
       {!making ? (
         <>
           <label className="tree-search-box"><Search size={15} aria-hidden />
-            <input autoFocus value={text} onChange={(e) => setText(e.target.value)} maxLength={120} placeholder="The place: Eiffel Tower, the old medina, grandfather's farm…" autoComplete="off" /></label>
-          <ul className="name-list in-pop" role="listbox">
+            <input autoFocus value={text} onChange={(e) => setText(e.target.value)} maxLength={120} autoComplete="off"
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (shown[0] && shown[0].name.toLowerCase() === typed.toLowerCase()) onPick(shown[0]); else ask(); } }}
+              placeholder="The place: Eiffel Tower, the old medina, grandfather's farm…" /></label>
+          <ul className="name-list in-pop shown-saved" role="listbox" aria-label="Places saved">
             {shown.map((p) => (
               <li key={p.id} role="option" aria-selected={false}>
                 <button type="button" onClick={() => onPick(p)} disabled={busy}>
-                  <MapPin size={16} aria-hidden /><span><b>{p.name}</b> <span className="sub">{[where(p), `${fmt(p.photos)} photos`].filter(Boolean).join(" · ")}</span></span>
+                  <MapPin size={16} aria-hidden /><span><b>{p.name}</b> <span className="sub">{[where(p), `${fmt(p.photos)} photos`, p.wikidata ? "known place" : ""].filter(Boolean).join(" · ")}</span></span>
                 </button>
               </li>
             ))}
-            {typed && !exact && <li><button type="button" onClick={() => setMaking(true)} disabled={busy}><Plus size={14} aria-hidden /><span><b>New place: “{typed}”</b></span></button></li>}
             {!typed && shown.length === 0 && <li className="name-list-head">{(found ?? []).length ? "Type the place's name." : "No places yet: type the name of the first."}</li>}
+            {typed && shown.length === 0 && found && <li className="name-list-head">None saved by that name.</li>}
           </ul>
+          {typed && (
+            <div className="shown-online">
+              <div className="shown-where">
+                <label className="sub">Country <input value={country} onChange={(e) => { setCountry(e.target.value); setFromGps(false); }} maxLength={80} placeholder="optional" /></label>
+                <label className="sub">Town <input value={city} onChange={(e) => { setCity(e.target.value); setFromGps(false); }} maxLength={80} placeholder="optional" /></label>
+                <button type="button" className="btn small" onClick={() => ask()} disabled={asking || busy}>
+                  <Globe size={14} aria-hidden />{asking ? "Searching…" : "Search known places"}</button>
+                {!exact && <button type="button" className="btn small ghost" onClick={() => setMaking(true)} disabled={busy} title="A place of your own, not a known one">
+                  <Plus size={14} aria-hidden />New place: “{typed}”</button>}
+              </div>
+              {fromGps && <p className="note">Country and town from the photo's GPS (worked out on lab2): they make the search sharper; empty them to search everywhere.</p>}
+              {answer?.suggestion && answer.suggestion.toLowerCase() !== typed.toLowerCase() &&
+                <p className="note">Also searched: <b>{answer.suggestion}</b> (Wikipedia's spelling). <button type="button" className="link-btn" onClick={() => setText(answer.suggestion)}>Use it</button></p>}
+              {(asking || answer) && (
+                <ul className="known-list" aria-busy={asking} aria-label="Known places">
+                  {asking && [0, 1, 2].map((i) => <li key={i} className="known"><span className="pic-wait known-pic" /><span><span className="text-wait" style={{ width: 180, height: 14 }} /></span></li>)}
+                  {answer && answer.found.length === 0 && <li className="name-list-head">No known place by that name. Check the spelling, or make it a place of your own.</li>}
+                  {answer?.found.map((k) => (
+                    <li key={k.qid} className="known">
+                      {k.picture ? <img className="known-pic" src={k.picture} alt="" width={64} height={64} loading="lazy" /> : <span className="known-pic none"><MapPin size={20} aria-hidden /></span>}
+                      <span className="known-text"><b>{k.name}</b><span className="sub">{k.about || "a place"}{k.place ? " · saved already" : ""}</span></span>
+                      <a className="btn small ghost" href={k.url} target="_blank" rel="noopener noreferrer" title="Read about it (Wikipedia, a new tab)"><ExternalLink size={14} aria-hidden />About</a>
+                      <button type="button" className="btn small primary" onClick={() => take(k)} disabled={busy || taking !== null}>
+                        {taking === k.qid ? "Getting its town…" : k.place ? "Use it" : "This one"}</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {problem && <Problem text={problem} />}
+            </div>
+          )}
         </>
       ) : (
-        <form className="shown-new" onSubmit={(e) => { e.preventDefault(); onNew(typed, city, country); }}>
+        <form className="shown-new" onSubmit={(e) => { e.preventDefault(); onNew({ name: typed, city, country }); }}>
           <b>{typed}</b>
-          <label className="sub">Town <input value={city} onChange={(e) => setCity(e.target.value)} maxLength={80} placeholder="Paris" /></label>
           <label className="sub">Country <input value={country} onChange={(e) => setCountry(e.target.value)} maxLength={80} placeholder="France" /></label>
-          <p className="note">Town and country are written with the place into the photo later (the place shown, not where it was taken). They also tell apart two places of one name.</p>
+          <label className="sub">Town <input value={city} onChange={(e) => setCity(e.target.value)} maxLength={80} placeholder="Paris" /></label>
+          <p className="note">{fromGps ? "Filled from the photo's GPS. " : ""}Town and country are written with the place into the photo later (the place shown, not where it was taken). They also tell apart two places of one name.</p>
           <span className="add-face-do">
             <button className="btn primary small" disabled={busy}><Save size={14} aria-hidden />Save the place</button>
             <button type="button" className="btn small ghost" onClick={() => setMaking(false)} disabled={busy}>Back</button>
@@ -188,6 +258,7 @@ function OnePlace({ id }: { id: number }) {
             <div>
               <h1 id="place-h" style={{ fontSize: 22, margin: 0 }}>{p.name}</h1>
               <div className="sub">{[where(p), `${fmt(p.photos)} ${p.photos === 1 ? "photo" : "photos"}`].filter(Boolean).join(" · ")}</div>
+              {p.wikidata && <a className="sub" href={`https://www.wikidata.org/wiki/${p.wikidata}`} target="_blank" rel="noopener noreferrer">A known place: about it <ExternalLink size={12} aria-hidden /></a>}
               {p.note && <p className="note" style={{ whiteSpace: "pre-line" }}>{p.note}</p>}
             </div>
             <div className="tools">
