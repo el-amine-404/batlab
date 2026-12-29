@@ -1,4 +1,4 @@
-import { ExternalLink, GitFork, GitMerge, PenLine, Trash2, X, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
+import { ExternalLink, FileText, GitFork, GitMerge, PenLine, Trash2, X, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
 import { Crumbs } from "@/components/Crumbs";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as f3 from "family-chart";
@@ -8,6 +8,7 @@ import { Modal, TreeCanvas, type Draw } from "@/components/TreeCanvas";
 import { AddToTree } from "@/components/TreeForm";
 import { NotInTree, type MissingData } from "@/components/NotInTree";
 import { DeleteDialog, MergeDialog } from "@/components/TreeFix";
+import { TreeFile } from "@/components/TreeFile";
 import { TreeProfile, TreeSearch, faceSrc, years, type TreeData, type TreeDetail, type TreePerson } from "@/components/TreeBits";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post } from "@/lib/api";
@@ -53,6 +54,7 @@ export function FamilyPage({ path }: { path: string }) {
   }, [full]);
   const show = (v: "all" | "one") => { setView(v); localStorage.setItem("tree-view", v); };
   const [busy, setBusy] = useState(false);
+  const [asText, setAsText] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => { if (first) setMain(first); }, [first]);
   // With no one asked for: the person with the most relations (the middle of the family).
@@ -90,9 +92,11 @@ export function FamilyPage({ path }: { path: string }) {
             </div>
             {data && <TreeSearch people={data.people} onPick={(p) => pick(p.id)} placeholder="Find someone" more={missing.data?.people} onMore={toMissing} />}
             <button className="btn" onClick={sync} disabled={busy || !data?.ready} title="Read the tree from Gramps Web again now (it is read every 5 minutes anyway)"><RefreshCw size={16} aria-hidden />{busy ? "Refreshing…" : "Refresh from Gramps"}</button>
+            <button className="btn" onClick={() => setAsText(true)} disabled={!data?.ready} title="The whole tree as a text file: to change many people at once, add people and families, then import it back (every change shown before it is written)"><FileText size={16} aria-hidden />As a text file</button>
             {data?.url && <a className="btn" href={data.url} target="_blank" rel="noreferrer noopener"><ExternalLink size={16} aria-hidden />Gramps Web</a>}
           </div>
         </div>
+        {asText && <TreeFile onClose={() => setAsText(false)} onDone={() => { void reload(); }} />}
         {data?.problem && <Problem text={`The last copy failed: ${data.problem}`} />}
         {problem && <Problem text={problem} />}
         {error ? <Problem text={error} /> : !data ? <Skeleton height={560} /> : data.people.length === 0 ? (

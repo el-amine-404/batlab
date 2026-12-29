@@ -1,4 +1,4 @@
-import { Check, CircleHelp, SpellCheck, Info, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, ScanFace, Undo2, Unlink, UserMinus, UserPlus, UserX, X } from "lucide-react";
+import { ArrowDownUp, Handshake, Search, Star, Users, Check, CircleHelp, SpellCheck, Info, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, ScanFace, Undo2, Unlink, UserMinus, UserPlus, UserX, X } from "lucide-react";
 import { Crumbs } from "@/components/Crumbs";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -12,12 +12,13 @@ import { Pager } from "@/components/Pager";
 import { Maybes } from "@/components/Maybes";
 import { FILTER_TEXT, PhotoView } from "@/components/PhotoView";
 import { AddToTree } from "@/components/TreeForm";
-import { AboutPanel, type Kinds, type Tie, type Tied } from "@/components/About";
+import { AboutPanel, type Tie, type Tied } from "@/components/About";
 import { CirclesPanel, LinksPanel, type LinkRow, type Membership, type Together } from "@/components/Orgs";
 import { NameMark, TreeFreshness, TreeProfile, TreeSearch, faceSrc, type NameState, type TreeCard, type TreeData, type TreeDetail } from "@/components/TreeBits";
 import { fmt, useData, useDismiss, usePersisted, useTabState } from "@/lib/hooks";
 
-type Card = { key: string; name: string; gramps_id: string; kind?: string; named: number; suggested: number; faces: number[]; paths: string[]; state?: NameState; tree?: TreeCard | null };
+type Card = { key: string; name: string; gramps_id: string; kind?: string; named: number; suggested: number; faces: number[]; paths: string[]; state?: NameState; tree?: TreeCard | null;
+  created?: string; changed?: string; friend_of?: string[] };
 type Overview = { people: Card[]; groups: Card[]; aside: Card[]; alone: number; faces: number; named: number; found: number; in_videos: number; too_small: number };
 type Face = { id: number; file_id: number; path: string | null; named: boolean; filtered?: boolean };
 type Detail = { key: string; name: string; gramps_id: string; changed: string; by: string; total: number; offset: number; named: number; faces: Face[]; aside: boolean; state?: NameState; tree: TreeDetail | null;
@@ -31,7 +32,16 @@ const FACE_SIZES = ["48", "96", "192", "480"] as const;
 
 // Named in the photos, never put in the family tree (people.NOT_TREE).
 const NOT_TREE = ["friend", "figure"];
-const KIND_BADGE: Record<string, string> = { friend: "Friend", figure: "Known figure" };
+// Who each one is, as a small mark on their card: the icon, the word, and what it means on hover.
+const KIND_BADGE: Record<string, { label: string; icon: typeof Users; hint: string }> = {
+  family: { label: "Family", icon: Users, hint: "Of the family: in the family tree, or to be put in it" },
+  friend: { label: "Friend", icon: Handshake, hint: "A friend: named in the photos, never put in the family tree" },
+  figure: { label: "Known figure", icon: Star, hint: "Someone known (a singer, a leader…): named in the photos, never put in the family tree" },
+};
+const kindOf = (c: { kind?: string; gramps_id: string }) => (c.kind && KIND_BADGE[c.kind] ? c.kind : c.gramps_id ? "family" : "");
+const SORTS = [["name", "Name, A to Z"], ["faces", "Most faces"], ["changed", "Changed last"], ["created", "Named last"]] as const;
+type Sort = (typeof SORTS)[number][0];
+const plain = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\*/g, "").toLowerCase();
 
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
 const go = (hash: string) => { location.hash = hash; };
@@ -45,9 +55,17 @@ export function PeoplePage({ path }: { path: string }) {
 const SHOW = [["all", "Everyone"], ["family", "Family"], ["friend", "Friends"], ["figure", "Known figures"]] as const;
 type Show = (typeof SHOW)[number][0];
 const shows = (v: Show, c: Card) => v === "all" || (v === "family" ? !NOT_TREE.includes(c.kind ?? "") : c.kind === v);
+const sorted = (list: Card[], by: Sort) => [...list].sort((a, b) =>
+  by === "faces" ? b.named + b.suggested - (a.named + a.suggested)
+  : by === "changed" ? (b.changed ?? "").localeCompare(a.changed ?? "")
+  : by === "created" ? (b.created ?? "").localeCompare(a.created ?? "")
+  : plain(a.name).localeCompare(plain(b.name)));
 
 function Everyone() {
   const [show, setShow] = usePersisted<Show>("people:show", "all", SHOW.map(([v]) => v));
+  const [sortBy, setSortBy] = usePersisted<Sort>("people:sort", "name", SORTS.map(([v]) => v));
+  const [search, setSearch] = useTabState<string>("people:search", "");
+  const [friendsOf, setFriendsOf] = useTabState<string>("people:friends-of", "");
   const { data, error, reload } = useData<Overview>("/people", 120_000);
   const maybes = useData<{ waiting: number }>("/maybes?limit=1", 300_000);
   // Kept for the tab: open a group, come back, and the page and the ticks are as they were.
@@ -157,12 +175,12 @@ function Everyone() {
           </div>
         </div>
         <div className="tools">
-          <a className="btn" href="#/tree"><GitBranch size={16} aria-hidden />Family tree</a>
-          <button className={`btn${namesOpen ? " primary" : ""}`} onClick={() => setNamesOpen(!namesOpen)} aria-expanded={namesOpen}>
+          <a className="btn" href="#/tree" title="The family tree: who is whose parent, husband or wife"><GitBranch size={16} aria-hidden />Family tree</a>
+          <button className={`btn${namesOpen ? " primary" : ""}`} onClick={() => setNamesOpen(!namesOpen)} aria-expanded={namesOpen} title="The family names used here, and the ones that may be one name written two ways">
             <SpellCheck size={16} aria-hidden />Family names{toFix > 0 && <span className="count-badge" aria-label={`${toFix} to check`}>{toFix}</span>}</button>
           {(maybes.data?.waiting ?? 0) > 0 && <a className="btn" href="#/people/maybe" title="Faces the finder wasn't sure of: say which are faces"><ScanFace size={16} aria-hidden />Maybe a face?<span className="count-badge" aria-label={`${maybes.data!.waiting} to answer`}>{fmt(maybes.data!.waiting)}</span></a>}
-          <button className={`btn${history ? " primary" : ""}`} onClick={() => setHistory(!history)} aria-expanded={history}><HistoryIcon size={16} aria-hidden />History</button>
-          <button className="btn" onClick={regroup} disabled={!!busy}><RefreshCw size={16} aria-hidden />Group again</button>
+          <button className={`btn${history ? " primary" : ""}`} onClick={() => setHistory(!history)} aria-expanded={history} title="Every change made on these pages, who made it, and Undo"><HistoryIcon size={16} aria-hidden />History</button>
+          <button className="btn" onClick={regroup} disabled={!!busy} title={"Puts the faces not named yet into groups again, now, instead of in the next nightly run (about a minute).\nNames, and faces taken out of someone, are kept: only the groups “Who is this?” change."}><RefreshCw size={16} aria-hidden />Group again</button>
         </div>
       </div>
       {busy && <p className="note" role="status">{busy}</p>}
@@ -195,16 +213,43 @@ function Everyone() {
         <div className="empty">No groups yet: the faces are grouped in the build, after the duplicates.</div>
       ) : (
         <>
-          {data.people.length > 0 && <div className="ppl-h-row">
-            <h2 className="ppl-h">Named <span className="sub">{fmt(data.people.length)} {data.people.length === 1 ? "person" : "people"}</span></h2>
-            <span className="seg" role="radiogroup" aria-label="Show">
-              {SHOW.map(([v, label]) => {
-                const n = data.people.filter((c) => shows(v, c)).length;
-                return <button key={v} type="button" role="radio" aria-checked={show === v} onClick={() => setShow(v)} disabled={v !== "all" && n === 0}>{label} <span className="sub">{fmt(n)}</span></button>;
-              })}
-            </span>
-          </div>}
-          <div className="ppl">{data.people.filter((c) => shows(show, c)).map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
+          {data.people.length > 0 && (() => {
+            const words = plain(search).split(/\s+/).filter(Boolean);
+            const friendsHere = data.people.filter((p) => data.people.some((c) => c.friend_of?.includes(p.key)));
+            const of = friendsHere.find((p) => p.key === friendsOf) ? friendsOf : "";
+            const kept = data.people.filter((c) => (!of || c.friend_of?.includes(of)) && words.every((w) => plain(c.name).includes(w)));
+            const list = sorted(kept.filter((c) => shows(show, c)), sortBy);
+            const nameOf = (k: string) => data.people.find((p) => p.key === k)?.name ?? "";
+            return (<>
+              <div className="ppl-h-row">
+                <h2 className="ppl-h">Named <span className="sub">{fmt(data.people.length)} {data.people.length === 1 ? "person" : "people"}</span></h2>
+                <span className="seg" role="radiogroup" aria-label="Show">
+                  {SHOW.map(([v, label]) => {
+                    const n = kept.filter((c) => shows(v, c)).length;
+                    return <button key={v} type="button" role="radio" aria-checked={show === v} onClick={() => setShow(v)} disabled={v !== "all" && n === 0 && show !== v}
+                      title={v === "all" ? "Everyone named" : KIND_BADGE[v]?.hint}>{label} <span className="sub">{fmt(n)}</span></button>;
+                  })}
+                </span>
+              </div>
+              <div className="ppl-tools" role="search">
+                <label className="tree-search-box ppl-search"><Search size={16} aria-hidden />
+                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search a name" aria-label="Search a name" autoComplete="off" />
+                  {search && <button type="button" className="icon-btn" onClick={() => setSearch("")} title="Clear the search" aria-label="Clear the search"><X size={14} /></button>}</label>
+                {friendsHere.length > 0 && <label className="ppl-select" title="Only the friends of one person"><Handshake size={16} aria-hidden />
+                  <select value={of} onChange={(e) => setFriendsOf(e.target.value)} aria-label="Friends of">
+                    <option value="">Friends of anyone</option>
+                    {sorted(friendsHere, "name").map((p) => <option key={p.key} value={p.key}>Friends of {p.name}</option>)}
+                  </select></label>}
+                <label className="ppl-select" title="The order of the cards"><ArrowDownUp size={16} aria-hidden />
+                  <select value={sortBy} onChange={(e) => setSortBy(e.target.value as Sort)} aria-label="Order">
+                    {SORTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                  </select></label>
+                {(words.length > 0 || of) && <span className="sub">{fmt(list.length)} shown{of ? ` · friends of ${nameOf(of)}` : ""}</span>}
+              </div>
+              <div className="ppl">{list.map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} nameOf={nameOf} />)}</div>
+              {list.length === 0 && <p className="empty">No one named so{of ? ` among the friends of ${nameOf(of)}` : ""}.</p>}
+            </>);
+          })()}
           <h2 className="ppl-h" id="not-named">Not named yet <span className="sub">{fmt(data.groups.length)} {data.groups.length === 1 ? "group" : "groups, biggest first"}{data.alone ? ` · ${fmt(data.alone)} faces alike no other` : ""}</span></h2>
           <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" sizes={GROUP_SIZES.map(Number)} onSize={resize} unit="groups a page" />
           <div className="ppl">{data.groups.slice(shownPage * GROUPS_PAGE, (shownPage + 1) * GROUPS_PAGE).map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} people={data.people} onAdd={addTo} onName={nameGroup} onAside={() => aside(c.key, false)} busy={!!busy} />)}</div>
@@ -324,8 +369,8 @@ function AddTo({ people, busy, label, onPick, small, onNew, onAside }: {
   );
 }
 
-function PersonCard({ c, picked, onPick, people, onAdd, onName, onAside, onBack, busy }: {
-  c: Card; picked: boolean; onPick: (k: string) => void; people?: Card[]; onAdd?: (keys: string[], person: Card) => void;
+function PersonCard({ c, picked, onPick, people, onAdd, onName, onAside, onBack, busy, nameOf }: {
+  c: Card; picked: boolean; onPick: (k: string) => void; people?: Card[]; onAdd?: (keys: string[], person: Card) => void; nameOf?: (key: string) => string;
   onName?: (key: string, name: string) => void; onAside?: () => void; onBack?: () => void; busy?: boolean;
 }) {
   const total = c.named + c.suggested;
@@ -336,7 +381,13 @@ function PersonCard({ c, picked, onPick, people, onAdd, onName, onAside, onBack,
       </a>
       <div className="ppl-text">
         <a href={`#/people/${c.key}`}><b>{c.name || "Who is this?"}</b></a>
-        {c.kind && KIND_BADGE[c.kind] && <span className={`kind-badge ${c.kind}`}>{KIND_BADGE[c.kind]}</span>}
+        {(() => {
+          const k = kindOf(c);
+          if (!k) return null;
+          const { label, icon: Icon, hint } = KIND_BADGE[k];
+          const whose = k === "friend" && nameOf ? (c.friend_of ?? []).map(nameOf).filter(Boolean) : [];
+          return <span className={`kind-badge ${k}`} title={whose.length ? `${hint}\nFriend of ${whose.join(", ")}` : hint}><Icon size={13} aria-hidden />{label}{whose.length ? <span className="kind-of"> of {whose[0].split(" ")[0]}{whose.length > 1 ? ` +${whose.length - 1}` : ""}</span> : null}</span>;
+        })()}
         {c.state && <span><NameMark state={c.state} /></span>}
         {c.tree?.hint && <span className="sub tree-hint" title="From the family tree">{c.tree.hint}</span>}
         <span className="sub">{fmt(total)} faces{c.named && c.suggested ? ` · ${fmt(c.suggested)} to check` : ""}{c.gramps_id ? ` · ${c.gramps_id}` : ""}{c.gramps_id && c.tree === null ? " (not in the tree any more)" : ""}</span>
@@ -358,7 +409,6 @@ function Person({ id }: { id: string }) {
   const turn = (n: number) => { setPage(n); document.getElementById("faces-top")?.scrollIntoView({ block: "start", behavior: "smooth" }); };
   const everyone = useData<Overview>("/people", 120_000);
   const family = useData<TreeData>("/tree", 300_000);
-  const kinds = useData<Kinds>("/people-kinds", 3_600_000).data;
   const [listOpen, setListOpen] = useState(false);
   const [name, setName] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
@@ -520,7 +570,7 @@ function Person({ id }: { id: string }) {
             ties={data.ties} tied={data.tied} changed={data.changed} linked={linked} tree={tree ?? null}
             everyone={everyone.data?.people ?? []} busy={busy} act={act} />}
           {data.key.startsWith("p") && data.name && <CirclesPanel id={id} name={data.name} circles={data.circles ?? []} together={data.together ?? []} busy={busy} act={act} />}
-          {data.key.startsWith("p") && data.name && <LinksPanel id={id} name={data.name} links={data.links ?? []} sites={kinds?.sites ?? []} busy={busy} act={act} />}
+          {data.key.startsWith("p") && data.name && <LinksPanel id={id} name={data.name} links={data.links ?? []} busy={busy} act={act} />}
           {data.key.startsWith("p") && data.name && <SpellingCheck name={data.name} busy={busy}
             linkedTo={data.gramps_id || undefined} treeUrl={data.gramps_id && tree?.url ? `${tree.url}/person/${data.gramps_id}` : undefined}
             onUse={(spelling) => act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: spelling, gramps_id: data.gramps_id, expect: data.changed }) }))} />}

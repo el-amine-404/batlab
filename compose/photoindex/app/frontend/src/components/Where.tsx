@@ -1,4 +1,4 @@
-import { Check, Globe, MapPin, RotateCcw, Search, X } from "lucide-react";
+import { Check, Globe, Info, MapPin, RotateCcw, Search, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 
 import type { Done } from "@/components/History";
@@ -10,8 +10,10 @@ const PinMap = lazy(() => import("@/components/PinMap"));
 
 type At = { lat: number; lon: number; alt: number | null; error_m: number | null; from: "set" | "sidecar" | "file"; how?: string;
   label?: string; at?: string; by?: string; written?: boolean; file: { lat: number; lon: number; error_m: number | null; from: string } | null };
-type Gps = { at: At | null; sure: string; city: string; country: string; direction: number | null;
+type Gps = { at: At | null; folder: string; sure: string; city: string; country: string; direction: number | null; level: string;
+  writes: { tag: string; value: string; means: string }[];
   tags: { file: string; tag: string; value: unknown }[]; folder_missing: number; how: Record<string, string> };
+type FolderFile = { id: number; name: string; date: string | null; kind: string; is: Record<string, string>; error_m: number | null };
 type Found = { key: string; name: string; about: string; lat: number; lon: number; source: string };
 
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
@@ -24,11 +26,22 @@ const byZoom = (z: number) => (z >= 17 ? 10 : z >= 15 ? 100 : z >= 13 ? 1000 : z
 // A place searched: how sure its point is, by what it is.
 const byKind = (about: string) => (/\b(region|province|state|county|department|country|governorate)\b/i.test(about) ? 50000
   : /\b(city|town|village|municipality|commune|capital|suburb|district|arrondissement)\b/i.test(about) ? 5000 : 100);
-const FROM: Record<string, string> = {
-  file: "From the photo's own tags (the phone or camera)",
-  sidecar: "From its sidecar (.xmp), written by a photo tool",
-  set: "Set here",
-};
+// How sure, as one scale for every photo (the Map, Health and Photos pages have the same): click one to see
+// every photo that is so.
+const LEVELS = [
+  { id: "exact", label: "Exact", hint: "Within 1 km, most often a few metres: the phone's GPS, or a spot put on the map" },
+  { id: "1km", label: "About 1 km", hint: "A neighbourhood" },
+  { id: "5km", label: "About 5 km", hint: "A town: set from its name" },
+  { id: "50km", label: "About 50 km", hint: "A region or a country" },
+  { id: "none", label: "No place", hint: "Nothing says where it was taken" },
+];
+// Who said where it was taken, from the surest to the least: click one to see every photo so.
+const SOURCES = [
+  { id: "file", label: "The camera", hint: "The phone or camera wrote it into the photo when it was taken" },
+  { id: "sidecar", label: "A photo tool", hint: "Written in its .xmp sidecar by the photo tools or Immich" },
+  { id: "set", label: "Set here", hint: "Set in photoindex: kept here, and written into the file only in step 7, after you agree the plan" },
+];
+const compass = (d: number) => ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][Math.round(d / 45) % 8];
 
 /** Where a photo was taken: the place as known (set here first, then its sidecar, then its own tags), how
  * sure, a map, every GPS tag as stored; and to add or change it, on the map or by a place searched. A place
@@ -60,19 +73,61 @@ export function WherePanel({ fileId, onClose, onSaved }: { fileId: number; onClo
       {gps && !editing && at && (
         <div className="where-view">
           <div className="where-facts">
-            <p><b>{[gps.city, gps.country].filter(Boolean).join(", ") || "A place with no town known here"}</b></p>
-            <p className="mono">{at.lat.toFixed(6)}, {at.lon.toFixed(6)}{at.alt != null ? ` · ${fmt(Math.round(at.alt))} m high` : ""}</p>
-            <p>{gps.sure}</p>
-            <p className="sub">{FROM[at.from]}{at.from === "set" ? `${at.how ? `, ${gps.how[at.how] ?? at.how}` : ""}${at.label ? ` (${at.label})` : ""}, ${at.at?.slice(0, 10)}${at.by ? ` by ${at.by}` : ""}.` : "."}</p>
-            {at.from === "set" && <p className="note">{at.written ? "Written into the file since." : "Kept by photoindex: written into the file later, with the names, once that is agreed."}
-              {at.file ? ` The file itself says ${at.file.lat.toFixed(5)}, ${at.file.lon.toFixed(5)}.` : " The file itself says nowhere."}</p>}
-            {gps.direction != null && <p className="sub">The camera faced {Math.round(gps.direction)}° from north.</p>}
+            <p className="where-town"><b>{[gps.city, gps.country].filter(Boolean).join(", ") || "A place with no town known here"}</b></p>
+            <dl className="where-dl">
+              <dt title="How far north (N) or south (S) of the equator, in degrees: 0 at the equator, 90 at the pole">Latitude <Info size={12} aria-hidden /></dt>
+              <dd className="mono">{Math.abs(at.lat).toFixed(6)}° {at.lat >= 0 ? "N" : "S"}</dd>
+              <dt title="How far east (E) or west (W) of Greenwich (London), in degrees: 0 there, 180 on the other side of the Earth">Longitude <Info size={12} aria-hidden /></dt>
+              <dd className="mono">{Math.abs(at.lon).toFixed(6)}° {at.lon >= 0 ? "E" : "W"}</dd>
+              {at.alt != null && <><dt title="Height above the sea, as the phone measured it: often 10 to 30 m off">Altitude <Info size={12} aria-hidden /></dt>
+                <dd>{fmt(Math.round(at.alt))} m above the sea</dd></>}
+              {gps.direction != null && <><dt title="Where the camera pointed, in degrees: 0 north, 90 east, 180 south, 270 west">Facing <Info size={12} aria-hidden /></dt>
+                <dd>{compass(gps.direction)} ({Math.round(gps.direction)}°)</dd></>}
+              <dt title="A point is in two numbers, like 48.858370, 2.294481: latitude then longitude, minus for south and west">Both <Info size={12} aria-hidden /></dt>
+              <dd className="mono">{at.lat.toFixed(6)}, {at.lon.toFixed(6)}</dd>
+            </dl>
+            <div className="where-scale" role="group" aria-label="How sure the place is">
+              <span className="where-scale-name" title="How far off the point may be: the photo's GPSHPositioningError tag">How sure <Info size={12} aria-hidden /></span>
+              <span className="scale">
+                {LEVELS.map((l) => (
+                  <a key={l.id} href={`#/photos?place=${l.id}`} className={`scale-step${gps.level === l.id ? " on" : ""}`} aria-current={gps.level === l.id ? "true" : undefined}
+                    title={`${l.hint}.${gps.level === l.id ? " This photo is so." : ""}\nClick: every photo and video so`}>{gps.level === l.id && <Check size={13} aria-hidden />}{l.label}</a>
+                ))}
+              </span>
+              <span className="sub">{gps.sure}</span>
+            </div>
+            <div className="where-scale" role="group" aria-label="Where the place comes from">
+              <span className="where-scale-name" title="Who said where it was taken">Comes from <Info size={12} aria-hidden /></span>
+              <span className="scale">
+                {SOURCES.map((x) => (
+                  <a key={x.id} href={`#/photos?from=${x.id}`} className={`scale-step${at.from === x.id ? " on" : ""}`} aria-current={at.from === x.id ? "true" : undefined}
+                    title={`${x.hint}.${at.from === x.id ? " This photo's place is so." : ""}\nClick: every photo and video so`}>{at.from === x.id && <Check size={13} aria-hidden />}{x.label}</a>
+                ))}
+              </span>
+              {at.from === "set" && <span className="sub">{gps.how[at.how ?? ""] ?? "set"}{at.label ? `: ${at.label}` : ""}, {at.at?.slice(0, 10)}{at.by ? `, by ${at.by}` : ""}</span>}
+            </div>
+            {at.from === "set" && (
+              <div className="where-writes">
+                {at.written ? <p className="note"><Check size={14} aria-hidden /> Written into the file since: the file says the same.</p> : (<>
+                  <p className="note"><b>Not in the file yet.</b> photoindex keeps it (the Map, Health and Photos pages count it now, History can undo it).
+                    In step 7, after you agree the plan, these tags are written into the file, and nothing else:</p>
+                  <table className="gps-tags small">
+                    <tbody>{gps.writes.map((w) => <tr key={w.tag}><td className="mono">{w.tag}</td><td className="mono">{w.value}</td><td className="sub">{w.means}</td></tr>)}</tbody>
+                  </table>
+                  <p className="sub">Who set it ({at.by || "someone"}) and when are not written: they stay in photoindex's History.
+                    {at.error_m && at.error_m >= 1000 ? ` Approximate is said by GPSHPositioningError = ${fmt(at.error_m)}: the point is the middle of ${at.label || "the place"}, and apps read the number as “within ${fmt(at.error_m / 1000)} km”.` : ""}
+                    {at.file ? ` The file itself says ${at.file.lat.toFixed(5)}, ${at.file.lon.toFixed(5)} now.` : " The file itself has no place now."}</p>
+                </>)}
+              </div>
+            )}
             <span className="add-face-do">
-              <button className="btn small" onClick={() => setEditing(true)}><MapPin size={14} aria-hidden />Change it</button>
-              {at.from === "set" && <button className="btn small" onClick={back}><RotateCcw size={14} aria-hidden />Back to {at.file ? "the file's own" : "no place"}</button>}
-              <button className="btn small ghost" onClick={() => setTags(!tags)} aria-expanded={tags}>{tags ? "Hide" : "Every"} GPS tag ({gps.tags.length})</button>
-              <a className="btn small ghost" href={`https://www.openstreetmap.org/?mlat=${at.lat}&mlon=${at.lon}#map=17/${at.lat}/${at.lon}`} target="_blank" rel="noopener noreferrer"
-                title="OpenStreetMap, in a new tab: that site then sees this point"><Globe size={14} aria-hidden />Open in OpenStreetMap</a>
+              <button className="btn small primary" onClick={() => setEditing(true)} title="Put it elsewhere on the map, or search a place"><MapPin size={16} aria-hidden />Change the place</button>
+              {at.from === "set" && <button className="btn small" onClick={back} title="Forget the place set here (History can undo it)"><RotateCcw size={16} aria-hidden />Back to {at.file ? "the file's own" : "no place"}</button>}
+            </span>
+            <span className="where-more">
+              <button className="link-btn" onClick={() => setTags(!tags)} aria-expanded={tags} title="Every GPS tag of the file, as stored">{tags ? "Hide" : "See"} the {gps.tags.length} GPS tags of the file</button>
+              <a className="link-btn" href={`https://www.openstreetmap.org/?mlat=${at.lat}&mlon=${at.lon}#map=17/${at.lat}/${at.lon}`} target="_blank" rel="noopener noreferrer"
+                title="OpenStreetMap, in a new tab: that site then sees this point"><Globe size={13} aria-hidden /> Open in OpenStreetMap</a>
             </span>
           </div>
           <Suspense fallback={<span className="pin-map pic-wait" />}><PinMap pin={{ lat: at.lat, lon: at.lon, error_m: at.error_m }} dark={dark} p={p} /></Suspense>
@@ -97,7 +152,16 @@ function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
   const [pin, setPin] = useState(gps.at ? { lat: gps.at.lat, lon: gps.at.lon, error_m: gps.at.error_m ?? 10 } : null);
   const [label, setLabel] = useState("");
   const [how, setHow] = useState<"map" | "place">("map");
-  const [folder, setFolder] = useState(false);
+  // The folder's other photos: those with no place can go along (picked), those with one show where.
+  const [mates, setMates] = useState<FolderFile[] | null>(null);
+  const [along, setAlong] = useState<Set<number>>(new Set());
+  useEffect(() => {
+    if (!gps.folder_missing) { setMates([]); return; }
+    request<{ files: FolderFile[] }>(`/library/files?folder=${encodeURIComponent(gps.folder)}&deep=false&sort=name&limit=500`)
+      .then((r) => setMates(r.files.filter((f) => f.id !== fileId)), () => setMates([]));
+  }, [fileId, gps.folder, gps.folder_missing]);
+  const loose = (mates ?? []).filter((f) => f.is.place === "none");
+  const folder = along.size > 0;
   const [text, setText] = useState("");
   const [found, setFound] = useState<Found[] | null | "asking">(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -112,7 +176,7 @@ function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
     if (!pin) return;
     setBusy(true); setProblem(null);
     try {
-      const out = await request<Done>(`/photos/${fileId}/gps`, { method: "PUT", body: JSON.stringify({ lat: pin.lat, lon: pin.lon, error_m: pin.error_m, how, label, folder }) });
+      const out = await request<Done>(`/photos/${fileId}/gps`, { method: "PUT", body: JSON.stringify({ lat: pin.lat, lon: pin.lon, error_m: pin.error_m, how, label, folder, also: [...along] }) });
       onSaved(`${out.what}. History can undo it.`);
     } catch (e) { setProblem(said(e)); setBusy(false); }
   };
@@ -152,13 +216,39 @@ function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
         </div>
       )}
       {gps.folder_missing > 0 && (
-        <label className="where-folder"><input type="checkbox" checked={folder} onChange={(e) => setFolder(e.target.checked)} />
-          Also the {fmt(gps.folder_missing)} other {gps.folder_missing === 1 ? "photo or video" : "photos and videos"} of this folder with no place</label>
+        <div className="where-mates">
+          <div className="where-mates-head">
+            <b>The same place for others of this folder?</b>
+            <span className="sub">{fmt(along.size)} of the {fmt(loose.length)} with no place picked</span>
+            <button type="button" className="btn small" onClick={() => setAlong(new Set(loose.map((f) => f.id)))} disabled={!loose.length}>Pick all {fmt(loose.length)}</button>
+            <button type="button" className="btn small ghost" onClick={() => setAlong(new Set())} disabled={!along.size}>Pick none</button>
+          </div>
+          <p className="sub">Tick the ones taken at the same place. Those with a place already show it and are not changed.</p>
+          {mates === null ? <span className="text-wait" style={{ width: 300, height: 60 }} /> : (
+            <ul className="mates">
+              {mates.map((f) => {
+                const free = f.is.place === "none";
+                const on = along.has(f.id);
+                return (
+                  <li key={f.id} className={`mate${on ? " on" : ""}${free ? "" : " placed"}`}>
+                    <label title={`${f.name}${f.date ? `, ${f.date}` : ""}${free ? (on ? "\nWill get this place" : "\nNo place: tick to give it this one") : `\nHas a place already (${LEVELS.find((l) => l.id === f.is.place)?.label}): not changed`}`}>
+                      <img src={`/api/v1/files/${f.id}/thumb.jpg`} alt="" loading="lazy" width={84} height={84} />
+                      {free ? <input type="checkbox" checked={on} onChange={() => { const n = new Set(along); if (on) n.delete(f.id); else n.add(f.id); setAlong(n); }} aria-label={`Also ${f.name}`} />
+                        : <span className="mate-has"><MapPin size={12} aria-hidden />{LEVELS.find((l) => l.id === f.is.place)?.label}</span>}
+                      <span className="mate-name">{f.date ?? f.name}</span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       )}
-      <p className="note">Kept by photoindex (the Map and Health pages count it at once; History can undo it), and written into the file later, with the names, once that is agreed. How sure is saved as GPSHPositioningError, the standard tag.</p>
+      <p className="note">Kept by photoindex at once (the Map, Health and Photos pages count it; History can undo it). Nothing is written into the file now:
+        in step 7, after you agree the plan, the point and how sure (GPSHPositioningError, in metres) are written into each file, and not who set it.</p>
       {problem && <Problem text={problem} />}
       <span className="add-face-do">
-        <button className="btn primary small" onClick={save} disabled={!pin || busy}><Check size={14} aria-hidden />{busy ? "Saving…" : folder ? `Save for ${fmt(gps.folder_missing + 1)}` : "Save"}</button>
+        <button className="btn primary small" onClick={save} disabled={!pin || busy}><Check size={14} aria-hidden />{busy ? "Saving…" : folder ? `Save for ${fmt(along.size + 1)} photos` : "Save"}</button>
         <button className="btn small ghost" onClick={onCancel} disabled={busy}>Cancel</button>
       </span>
     </div>

@@ -189,6 +189,22 @@ def pending(connection):
         "WHERE g.written_at IS NULL ORDER BY f.path")]
 
 
+def writes(at, city="", country=""):
+    """What step 7 writes into the file for a place set here: the standard EXIF GPS tags, nothing else (not who
+    set it, nor when: that stays in photoindex's History). [{tag, value, means}]; [] when nothing is to write."""
+    if not at or at.get("from") != "set" or at.get("written"):
+        return []
+    lat, lon, error_m = at["lat"], at["lon"], at["error_m"]
+    return [{"tag": "GPSLatitude", "value": f"{abs(lat):.6f}", "means": "degrees from the equator"},
+            {"tag": "GPSLatitudeRef", "value": "N" if lat >= 0 else "S", "means": "north or south of it"},
+            {"tag": "GPSLongitude", "value": f"{abs(lon):.6f}", "means": "degrees from Greenwich"},
+            {"tag": "GPSLongitudeRef", "value": "E" if lon >= 0 else "W", "means": "east or west of it"},
+            {"tag": "GPSHPositioningError", "value": f"{error_m:.0f}",
+             "means": "how far off it may be, in metres: photo apps read it as how sure the place is"}] + \
+        ([{"tag": "LocationCreatedCity", "value": city, "means": "the town, as worked out here (IPTC)"}] if city else []) + \
+        ([{"tag": "LocationCreatedCountryName", "value": country, "means": "the country (IPTC)"}] if country else [])
+
+
 def describe(error_m):
     """How sure, in words."""
     if error_m is None:

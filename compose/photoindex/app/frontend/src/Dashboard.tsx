@@ -2,6 +2,7 @@ import { FileJson, FileSpreadsheet, Image as ImageIcon, LogOut, User } from "luc
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 
 import { CalendarCard, CamerasCard, catHeight, categorical, FoldersCard, FormatsCard, TimelineCard } from "@/cards/Charts";
+import { PhotosPage } from "@/cards/Photos";
 import { PeoplePage } from "@/cards/People";
 import { PlacesPage } from "@/components/Shown";
 import { CirclePage, OrganizationsPage } from "@/components/Orgs";
@@ -44,7 +45,7 @@ function Header({ me, job, heat, p, onSignedOut }: { me: Me; job: Job | null; he
       <div className="wrap bar">
         <div className="logo"><i><ImageIcon size={18} aria-hidden /></i>Photos</div>
         <nav className="sections" aria-label="Sections">
-          <a href="#overview">Overview</a><a href="#map">Map</a><a href="#time">Timeline</a><a href="#/people" aria-current={location.hash.startsWith("#/people") ? "page" : undefined}>People</a><a href="#/tree" aria-current={location.hash.startsWith("#/tree") ? "page" : undefined}>Family</a><a href="#/places" aria-current={location.hash.startsWith("#/places") ? "page" : undefined}>Places</a><a href="#/circles" aria-current={location.hash.startsWith("#/circles") ? "page" : undefined}>Organizations</a><a href="#health">Health</a>
+          <a href="#overview">Overview</a><a href="#map">Map</a><a href="#time">Timeline</a><a href="#/photos" aria-current={location.hash.startsWith("#/photos") ? "page" : undefined}>Photos</a><a href="#/people" aria-current={location.hash.startsWith("#/people") ? "page" : undefined}>People</a><a href="#/tree" aria-current={location.hash.startsWith("#/tree") ? "page" : undefined}>Family</a><a href="#/places" aria-current={location.hash.startsWith("#/places") ? "page" : undefined}>Places</a><a href="#/circles" aria-current={location.hash.startsWith("#/circles") ? "page" : undefined}>Organizations</a><a href="#health">Health</a>
           <a href="#/duplicates" aria-current={location.hash === "#/duplicates" ? "page" : undefined}>Duplicates</a>
         </nav>
         <HeatChip heat={heat} job={job} p={p} />
@@ -162,10 +163,10 @@ function FixTable({ what }: { what: "gps" | "date" }) {
                 const [theme, ...rest] = r.folder.split("/");
                 return (
                   <tr key={r.folder}>
-                    <td data-l="Folder" style={{ fontWeight: 500 }}><span className="with-copy">{theme}{rest.length > 0 && <span className="sub"> / {rest.join(" / ")}</span>}<CopyPath path={r.folder} root={root} /></span></td>
-                    <td data-l="Files" className="num">{fmt(r.files)}</td>
-                    <td data-l={what === "gps" ? "No place" : "No date"} className="num"><b>{fmt(r.missing)}</b></td>
-                    {what === "gps" && <td data-l="Approximate" className="num">{fmt(r.approximate)}</td>}
+                    <td data-l="Folder" style={{ fontWeight: 500 }}><span className="with-copy"><a className="fix-folder" href={`#/photos?folder=${r.folder}`} title="See every photo and video of this folder">{theme}{rest.length > 0 && <span className="sub"> / {rest.join(" / ")}</span>}</a><CopyPath path={r.folder} root={root} /></span></td>
+                    <td data-l="Files" className="num"><a href={`#/photos?folder=${r.folder}&deep=false`} title="See them all">{fmt(r.files)}</a></td>
+                    <td data-l={what === "gps" ? "No place" : "No date"} className="num"><a href={`#/photos?folder=${r.folder}&deep=false&${what === "gps" ? "place=none" : "date=none"}`} title={`See the ${fmt(r.missing)} with ${what === "gps" ? "no place" : "no date"}, and fix them`}><b>{fmt(r.missing)}</b></a></td>
+                    {what === "gps" && <td data-l="Approximate" className="num">{r.approximate ? <a href={`#/photos?folder=${r.folder}&deep=false&place=1km,5km,50km`} title={`See the ${fmt(r.approximate)} whose place is approximate`}>{fmt(r.approximate)}</a> : "0"}</td>}
                   </tr>
                 );
               })}
@@ -174,6 +175,7 @@ function FixTable({ what }: { what: "gps" | "date" }) {
         </div>
       )}
       <p className="note" style={{ margin: "8px 0 0" }}>
+        Click a folder or a number to see those photos and fix them one by one (each shows where it was taken and lets you add it).
         The files list every photo and video to fix, grouped by folder. The offline app opens the JSON one; what you fix there goes in the journal and is applied on lab2.
       </p>
     </>
@@ -282,14 +284,27 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
   // #/duplicates is a page of its own; any other #section is a part of the dashboard.
   const [hash, setHash] = useState(location.hash);
   useEffect(() => {
+    let page = location.hash.split("?")[0];
     const changed = () => {
       setHash(location.hash);
-      if (location.hash.startsWith("#/")) window.scrollTo(0, 0);
-      else requestAnimationFrame(() => document.getElementById(location.hash.slice(1))?.scrollIntoView());
+      // A new page starts at its top; the same page with other filters (#/photos?…) stays where it is.
+      const now = location.hash.split("?")[0];
+      if (location.hash.startsWith("#/") && now !== page) window.scrollTo(0, 0);
+      page = now;
+      if (location.hash.startsWith("#/")) return;
+      requestAnimationFrame(() => document.getElementById(location.hash.slice(1))?.scrollIntoView());
     };
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
   }, []);
+  if (hash.startsWith("#/photos")) {
+    return (
+      <>
+        <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
+        <PhotosPage path={hash} />
+      </>
+    );
+  }
   if (hash.startsWith("#/people")) {
     return (
       <>

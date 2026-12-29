@@ -289,6 +289,17 @@ def overview(connection):
                         "named": len(mine),
                         "suggested": len(extra), "faces": (mine + extra)[:8]})
     persons.sort(key=lambda p: (p["name"] == "", -(p["named"] + p["suggested"])))
+    # For sorting and filtering the list: when each was named and last changed, and whose friend they are.
+    stamps = {r[0]: (r[1], r[2]) for r in connection.execute("SELECT id, created, changed FROM people")}
+    by_gramps = {p["gramps_id"]: f"p{pid}" for pid, p in people.items() if p["gramps_id"]}
+    friend_of = {}
+    for r in connection.execute("SELECT person_id, to_gramps, to_person FROM person_ties WHERE rel = 'friend_of'"):
+        to = f"p{r[2]}" if r[2] else by_gramps.get(r[1], "")
+        if to:
+            friend_of.setdefault(f"p{r[0]}", []).append(to)
+    for card in persons:
+        card["created"], card["changed"] = stamps.get(int(card["key"][1:]), ("", ""))
+        card["friend_of"] = friend_of.get(card["key"], [])
     unnamed.sort(key=lambda g: -g["suggested"])
     aside.sort(key=lambda g: -g["suggested"])
     paths = _paths(connection, [f for card in persons + unnamed + aside for f in card["faces"][:4]])

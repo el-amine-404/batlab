@@ -59,9 +59,12 @@ CREATE TABLE IF NOT EXISTS circle_different (
 # (ONEE), other names (one per line), what it is, its site and logo (a small Wikimedia picture, through photoindex).
 COLUMNS = (("parent_id", "INTEGER"), ("wikidata", "TEXT NOT NULL DEFAULT ''"), ("short_name", "TEXT NOT NULL DEFAULT ''"),
            ("aka", "TEXT NOT NULL DEFAULT ''"), ("about", "TEXT NOT NULL DEFAULT ''"), ("website", "TEXT NOT NULL DEFAULT ''"),
-           ("logo", "TEXT NOT NULL DEFAULT ''"))
-CIRCLE_COLUMNS = "id, name, kind, place, created, by_whom, parent_id, wikidata, short_name, aka, about, website, logo"
-DESCRIBED = ("short_name", "aka", "about", "website", "logo")
+           ("logo", "TEXT NOT NULL DEFAULT ''"), ("address", "TEXT NOT NULL DEFAULT ''"), ("official", "TEXT NOT NULL DEFAULT ''"))
+CIRCLE_COLUMNS = ("id, name, kind, place, created, by_whom, parent_id, wikidata, short_name, aka, about, website, logo, "
+                  "address, official")
+# What a known organization brings (Wikidata, or an official list such as the Ministry of Education's schools).
+DESCRIBED = ("short_name", "aka", "about", "website", "logo", "address", "official")
+OFFICIAL = re.compile(r"^menps:[a-z_]+:[^\n]{1,200}$")
 LOGO = re.compile(r"^/api/v1/shown/picture\?u=https%3A%2F%2F(upload|thumb)\.wikimedia\.org%2F[A-Za-z0-9%._~-]+$")
 WEBSITE = re.compile(r"^https?://[^\s/]+\.[^\s]+$")
 KINDS = {"school": "School or class", "work": "Workplace", "club": "Club or team", "home": "Neighbourhood or building",
@@ -197,7 +200,7 @@ def _card(row, names):
             "wikidata": row["wikidata"] or "", "parent": row["parent_id"],
             "parent_name": names.get(row["parent_id"], "") if row["parent_id"] else "",
             "short_name": row["short_name"], "aka": [a for a in row["aka"].split("\n") if a], "about": row["about"],
-            "website": row["website"], "logo": row["logo"]}
+            "website": row["website"], "logo": row["logo"], "address": row["address"], "official": row["official"]}
 
 
 def _all_names(row):
@@ -223,11 +226,14 @@ def _described(fields, row=None):
                     kept.append(n)
             value = "\n".join(kept)
         else:
-            value = _clean(value, {"short_name": 30, "about": 300, "website": 300, "logo": 400}[key], key.replace("_", " ").capitalize())
+            value = _clean(value, {"short_name": 30, "about": 300, "website": 300, "logo": 400, "address": 300, "official": 260}[key],
+                           key.replace("_", " ").capitalize())
         if key == "website" and value and not WEBSITE.match(value):
             raise _refused("Website: an address such as https://www.example.org.")
         if key == "logo" and value and not LOGO.match(value):
             raise _refused("Logo: only a Wikimedia picture, as Wikidata gives it.")
+        if key == "official" and value and not OFFICIAL.match(value):
+            raise _refused("Official: an entry of an official list, as photoindex gives it.")
         out[key] = value
     return out
 
@@ -492,7 +498,7 @@ def _find_or_make(connection, new, by, now, depth=0):
         parent = found["id"]
     elif new.get("parent_name") and depth == 0:
         parent = _find_or_make(connection, {"name": new["parent_name"], "kind": kind, "place": place}, by, now, 1)
-    told = _described(new) if wikidata else {k: "" for k in DESCRIBED}
+    told = _described(new) if wikidata or new.get("official") else {k: "" for k in DESCRIBED}
     if wikidata:
         found = connection.execute("SELECT id FROM circles WHERE wikidata = ?", (wikidata,)).fetchone()
         if found:
@@ -500,13 +506,17 @@ def _find_or_make(connection, new, by, now, depth=0):
     found = connection.execute("SELECT id FROM circles WHERE name = ? COLLATE NOCASE AND kind = ? AND place = ? COLLATE NOCASE "
                                "AND parent_id IS ?", (name, kind, place, parent)).fetchone()
     if found:
-        if wikidata:
-            connection.execute("UPDATE circles SET wikidata = ?, short_name = ?, aka = ?, about = ?, website = ?, logo = ? "
-                               "WHERE id = ? AND wikidata = ''", (wikidata, *[told[k] for k in DESCRIBED], found["id"]))
+        if wikidata or told["official"]:
+            # What a known organization says fills a circle that knew nothing yet, and nothing said is lost.
+            row = connection.execute(f"SELECT wikidata, {', '.join(DESCRIBED)} FROM circles WHERE id = ?", (found["id"],)).fetchone()
+            kept = {k: row[k] or told[k] for k in DESCRIBED}
+            connection.execute(f"UPDATE circles SET wikidata = ?, {', '.join(f'{k} = ?' for k in DESCRIBED)} WHERE id = ?",
+                               (row["wikidata"] or wikidata, *[kept[k] for k in DESCRIBED], found["id"]))
         return found["id"]
     return connection.execute(
-        "INSERT INTO circles (name, kind, place, created, by_whom, parent_id, wikidata, short_name, aka, about, website, logo) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (name, kind, place, now, by, parent, wikidata, *[told[k] for k in DESCRIBED])).lastrowid
+        f"INSERT INTO circles (name, kind, place, created, by_whom, parent_id, wikidata, {', '.join(DESCRIBED)}) "
+        f"VALUES (?, ?, ?, ?, ?, ?, ?, {', '.join('?' * len(DESCRIBED))})",
+        (name, kind, place, now, by, parent, wikidata, *[told[k] for k in DESCRIBED])).lastrowid
 
 
 def _said(connection, cid):
@@ -607,8 +617,8 @@ def edit(connection, cid, fields, by):
         told = _described(fields, row)
         people = _scope_circles(connection, [row["id"]])
         before = P._snap(connection, people, [])
-        connection.execute("UPDATE circles SET name = ?, kind = ?, place = ?, wikidata = ?, parent_id = ?, short_name = ?, aka = ?, "
-                           "about = ?, website = ?, logo = ? WHERE id = ?",
+        connection.execute(f"UPDATE circles SET name = ?, kind = ?, place = ?, wikidata = ?, parent_id = ?, "
+                           f"{', '.join(f'{k} = ?' for k in DESCRIBED)} WHERE id = ?",
                            (name, kind, place, wikidata, parent, *[told[k] for k in DESCRIBED], row["id"]))
         said = row["name"] if name == row["name"] else f"{row['name']} → {name}"
         return P._record(connection, f"Circle changed: {said}", by, people, [], before, key="")

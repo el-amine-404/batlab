@@ -80,6 +80,19 @@ def read(text):
             "kind": kind, "handle": handle[:80]}
 
 
+def check(text):
+    """What an address is, before it is kept, worked out here (the site itself is not asked, so it learns
+    nothing): {ok, url, kind, site, handle, problem}. problem: why it may not be their page."""
+    try:
+        found = read(text)
+    except ValueError as e:
+        return {"ok": False, "problem": str(e)}
+    problem = ""
+    if found["kind"] not in ("website", "whatsapp", "facebook") and not found["handle"]:
+        problem = f"No name in this address: it opens {KINDS[found['kind']]} itself, not their page."
+    return {"ok": True, **found, "site": KINDS[found["kind"]], "problem": problem}
+
+
 def of_person(connection, pid):
     ensure(connection)
     return [{**dict(r), "site": KINDS[r["kind"]]} for r in connection.execute(

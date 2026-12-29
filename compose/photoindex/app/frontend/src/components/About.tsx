@@ -1,7 +1,7 @@
 import { Check, UserRound, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { TreeSearch, type TreeData } from "@/components/TreeBits";
+import { Avatar, TreeSearch, type TreeData } from "@/components/TreeBits";
 import { request } from "@/lib/api";
 import { useData } from "@/lib/hooks";
 import type { Done } from "@/components/History";
@@ -24,7 +24,10 @@ export function AboutPanel({ id, name, kind, note, met, ties, tied, changed, lin
   const [n, setN] = useState(note);
   const [m, setM] = useState(met);
   const [t, setT] = useState<Tie[]>(ties);
-  useEffect(() => { setK(kind); setN(note); setM(met); setT(ties); }, [kind, note, met, ties]);
+  // Back to what is kept only when that changed (another section saving reloads the page with the same
+  // values: what is being typed here stays).
+  const kept = JSON.stringify([kind, note, met, ties.map((x) => x.rel + x.to)]);
+  useEffect(() => { setK(kind); setN(note); setM(met); setT(ties); }, [kept, id]); // eslint-disable-line react-hooks/exhaustive-deps
   const notTree = (x: string) => !!kinds?.not_tree.includes(x);
   const dirty = k !== kind || n !== note || m !== met || t.map((x) => x.rel + x.to).join() !== ties.map((x) => x.rel + x.to).join();
   const save = () => act(() => request<Done>(`/people/${id}/about`, { method: "PUT", body: JSON.stringify({
@@ -33,6 +36,11 @@ export function AboutPanel({ id, name, kind, note, met, ties, tied, changed, lin
     if (!t.some((x) => x.to === to && x.rel === rel)) setT([...t, { rel, to, key, name: label }]);
   };
   const first = name ? name.split(" ")[0] : "them";
+  // Their face: the person here (named in the photos), or the one linked to them in the tree.
+  const faceOf = (x: { to: string; key: string }) => {
+    const here = everyone.find((p) => p.key === x.key || p.key === x.to || (!!p.gramps_id && p.gramps_id === x.to));
+    return here?.faces[0] ?? tree?.people.find((p) => p.id === x.to)?.face ?? null;
+  };
   const friends = tied.filter((x) => x.rel === "friend_of");
   const label = (x: string) => kinds?.kinds.find((y) => y.id === x)?.label ?? x;
   return (
@@ -55,8 +63,9 @@ export function AboutPanel({ id, name, kind, note, met, ties, tied, changed, lin
           <span className="about-ties">
             {t.filter((x) => x.rel === r.id).map((x) => (
               <span key={x.to} className="tree-chip">
+                <Avatar face={faceOf(x)} name={x.name} sex="U" size={24} />
                 {x.key ? <a href={`#/people/${x.key}`}>{x.name}</a> : x.name}
-                <button type="button" className="icon-btn" aria-label={`Not ${r.label.toLowerCase()} ${x.name}`} onClick={() => setT(t.filter((y) => !(y.to === x.to && y.rel === r.id)))}><X size={12} /></button>
+                <button type="button" className="icon-btn" title={`Not ${r.label.toLowerCase()} ${x.name}`} aria-label={`Not ${r.label.toLowerCase()} ${x.name}`} onClick={() => setT(t.filter((y) => !(y.to === x.to && y.rel === r.id)))}><X size={14} /></button>
               </span>
             ))}
             {!t.some((x) => x.rel === r.id) && <span className="sub">no one yet</span>}
@@ -82,7 +91,7 @@ export function AboutPanel({ id, name, kind, note, met, ties, tied, changed, lin
       {k === "family" && note && <p className="note">Note: {note}</p>}
       {dirty && (
         <div className="about-do">
-          <button className="btn primary small" onClick={save} disabled={busy}><Check size={14} aria-hidden />Save</button>
+          <button className="btn primary small" onClick={save} disabled={busy}><Check size={16} aria-hidden />Save</button>
           <button className="btn small ghost" onClick={() => { setK(kind); setN(note); setM(met); setT(ties); }} disabled={busy}>Cancel</button>
           {kind === "friend" && k !== "friend" && ties.length > 0 && <span className="note">No longer a friend: “friend of” is cleared.</span>}
         </div>
@@ -90,7 +99,7 @@ export function AboutPanel({ id, name, kind, note, met, ties, tied, changed, lin
       {friends.length > 0 && (
         <div className="about-row">
           <span className="sub">Friends</span>
-          <span className="about-ties">{friends.map((x) => <a key={x.key} className="tree-chip" href={`#/people/${x.key}`}>{x.name}</a>)}</span>
+          <span className="about-ties">{friends.map((x) => <a key={x.key} className="tree-chip" href={`#/people/${x.key}`}><Avatar face={everyone.find((p) => p.key === x.key)?.faces[0] ?? null} name={x.name} sex="U" size={24} />{x.name}</a>)}</span>
         </div>
       )}
       {notTree(kind) && <p className="note">A {label(kind).toLowerCase()}: named in the photos, never put in the family tree, and not listed under “Not in the tree yet”.</p>}

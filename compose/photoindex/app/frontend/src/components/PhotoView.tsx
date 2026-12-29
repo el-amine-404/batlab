@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, ExternalLink, EyeOff, ImageOff, Map as MapIcon, MapPin, Maximize, Sparkles, Users, Minus, Plus, RotateCcw, ScanFace, UserMinus, UserX, X, ZoomIn } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ExternalLink, EyeOff, ImageOff, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, UserMinus, UserX, X, ZoomIn } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -107,6 +107,14 @@ type Nav = { prev?: () => void; next?: () => void; bar: ReactNode };
 /** The photo view with arrows (and the arrow keys): through the photos of the page it was opened from (a
  * person's faces, to check them one after another), or through the photos of its folder, in order (an
  * event: the same people photo after photo, to name them all). The person's faces are framed in colour. */
+/** A place in a few words: how sure (from GPSHPositioningError) and who said it. */
+const placeShort = (g: { from: string; error_m: number | null }) => {
+  const sure = g.error_m == null || g.error_m < 50 ? "exact spot" : g.error_m < 1000 ? `within ${Math.round(g.error_m)} m` : g.error_m < 5000 ? "about 1 km" : g.error_m < 50000 ? "about 5 km" : "about 50 km";
+  return g.from === "set" ? `${sure}, set here` : sure;
+};
+const placeWords = (g: { from: string; error_m: number | null }) =>
+  `${placeShort(g)}${g.from === "file" ? ", from the camera" : g.from === "sidecar" ? ", from a photo tool" : " (not in the file yet)"}`;
+
 export function PhotoView({ fileId, faceId, mark, onClose, onChanged, list, person }: {
   fileId: number; faceId?: number; mark?: Box; onClose: () => void; onChanged?: () => void; list?: Step[]; person?: string;
 }) {
@@ -285,7 +293,6 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
           {!data && <span className="text-wait" style={{ width: 340 }} aria-hidden />}
           {data && <span className="sub mono" title={root ? `${root}/${data.path}` : data.path}>{data.path}</span>}
           {data && <CopyPath path={data.path} root={root} />}
-          {data?.filter?.filtered && <span className="filter-tag" title={FILTER_TEXT}><Sparkles size={13} aria-hidden />Filter{data.filter.by_hand === null ? " (found)" : ""}</span>}
           {data && <span className="sub">{data.faces.length === 1 ? "1 face found" : `${data.faces.length} faces found`}{others ? `, ${others} besides this one` : ""}{data.faces.length ? ". Click a face to name it, or to say it isn't one" : ""}</span>}
           <span className="photo-add">
             <button className={`btn small${drawing === "face" ? " primary" : ""}`} onClick={() => start("face")} aria-pressed={drawing === "face"}
@@ -294,15 +301,15 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
               title="Someone in the photo whose face can't be seen (back turned, blurred): a box and their name"><EyeOff size={14} aria-hidden />Someone, face not visible</button>
             {loose.length >= 2 && <button className={`btn small${crowd ? " primary" : ""}`} onClick={() => (crowd ? setCrowd(null) : startCrowd())} aria-pressed={crowd !== null}
               title="Mark many faces at once as strangers in the background (not family): you see and change the choice first"><Users size={14} aria-hidden />Strangers in the background…</button>}
-            {data && <button className={`btn small${where ? " primary" : ""}${data.gps ? "" : " ghost"}`} onClick={() => { setPicked(null); setCrowd(null); setWhere(!where); }} aria-pressed={where}
-              title={data.gps ? "Where it was taken: the GPS, how sure, a map, every GPS tag; change it" : "No place known: add where it was taken"}>
-              <MapPin size={14} aria-hidden />{data.gps ? (data.gps.from === "set" ? "Place set here" : "Where taken") : "No place: add it"}</button>}
-            {data && <button className="btn small ghost" onClick={() => sayFilter(!data.filter?.filtered)}
-              title={data.filter?.filtered ? "This photo has no filter or effect after all" : FILTER_TEXT.replace("so the person", "Say so when a filter or effect changed it: the person")}>
-              <Sparkles size={14} aria-hidden />{data.filter?.filtered ? "No filter" : "Filtered photo"}</button>}
+            {data && <button className={`btn small${where ? " primary" : ""}`} onClick={() => { setPicked(null); setCrowd(null); setWhere(!where); }} aria-expanded={where}
+              title={data.gps ? `Where it was taken: ${placeWords(data.gps)}.\nClick to see the point, how sure, a map, or to change it` : "Nothing says where it was taken.\nClick to add it: on a map, or by a place or town searched"}>
+              <MapPin size={14} aria-hidden />{data.gps ? <>Taken at: <b>{placeShort(data.gps)}</b></> : <>No place yet · <b>Add it</b></>}</button>}
           </span>
+          {data && <label className="photo-toggle" title={FILTER_TEXT}>
+            <input type="checkbox" checked={!!data.filter?.filtered} onChange={(e) => sayFilter(e.target.checked)} />
+            Filter or effect{data.filter?.filtered && data.filter.by_hand === null ? " (found by the computer)" : ""}</label>}
           {nav.bar}
-          <label className="photo-toggle"><input type="checkbox" checked={boxes === "on"} onChange={(e) => setBoxes(e.target.checked ? "on" : "off")} />Frame the faces</label>
+          <label className="photo-toggle" title="Draw a frame round each face found, with its name"><input type="checkbox" checked={boxes === "on"} onChange={(e) => setBoxes(e.target.checked ? "on" : "off")} />Frame the faces</label>
         </figcaption>
         {drawing && <p className="photo-hint">{drawing === "face" ? "Drag a box round the face. Roughly is enough: the face in it is found exactly, and shown before anything is kept." : "Drag a box round the person, then say who it is."} Escape to stop.</p>}
         {drawn && <AddPanel key={drawn.box.join()} fileId={fileId} box={drawn.box} kind={drawn.kind} onFound={setFound}

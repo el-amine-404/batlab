@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import addfaces, borders, circles, exif, links, filtered, lookup, nearby, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree, treefix
+from . import addfaces, borders, browse, circles, exif, links, filtered, lookup, nearby, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -74,6 +74,8 @@ def create_app(settings, schedule=True) -> FastAPI:
             changes.start(settings, stop, fresh)
             if family:
                 threading.Thread(target=tree.loop, args=(settings, stop, family, log), name="tree", daemon=True).start()
+            # Morocco's official school lists: fetched an hour after a start if a month old.
+            threading.Thread(target=schools.keep_fresh, args=(settings.database, stop), name="schools", daemon=True).start()
             # Names every place once by its commune (about 10 s on lab2), so the first page doesn't wait for it.
             threading.Thread(target=lambda: cache.get().places(), name="names", daemon=True).start()
         yield
@@ -222,6 +224,24 @@ def create_app(settings, schedule=True) -> FastAPI:
         if kind not in ("all", "photos", "videos"):
             raise HTTPException(422, "kind is all, photos or videos.")
         return snap().spot_files(lon, lat, precision, kind, max(offset, 0), min(max(limit, 1), 200))
+
+    @api.get("/library/files", tags=["Library"])
+    def library_files(request: Request, folder: str = "", deep: bool = True, q: str = "", people_keys: str = Query("", alias="people"),
+                      year: int | None = None, sort: str = "date", offset: int = 0, limit: int = 120):
+        """Every photo and video with what is known of it, filtered: facets as params, values comma separated
+        (place=none,5km&faces=to_name; see browse.FACETS), a folder (and the ones in it, unless deep=false),
+        words of the path, people who are all in it (p1,p7), a year. Each facet value comes with its count."""
+        if sort not in browse.SORTS:
+            raise HTTPException(422, f"sort is one of {', '.join(browse.SORTS)}.")
+        s = snap()
+        c = connection()
+        try:
+            x = browse.extras(c, s)
+        finally:
+            c.close()
+        out = browse.find(s, x, browse.parse(request.query_params), folder, deep, q[:200],
+                          [k for k in people_keys.split(",") if k][:10], year, sort, max(offset, 0), min(max(limit, 1), 500))
+        return Response(dashboard.dumps(out).encode(), media_type="application/json")
 
     @api.get("/settings", tags=["Library"])
     def page_settings():
@@ -422,6 +442,17 @@ def create_app(settings, schedule=True) -> FastAPI:
         """Circles that are maybe one (names alike or one Wikidata id, the same kind and town)."""
         return people_call(circles.duplicates)
 
+    @api.get("/circles/official", tags=["People"])
+    def circle_official(q: str = "", place: str = ""):
+        """Schools of Morocco's official lists (the Ministry of Education's, kept on lab2) named so: every word
+        typed, French or Arabic, those in the town given first. Nothing is asked of another server."""
+        return people_call(lambda c: schools.search(c, q[:120], place[:80]))
+
+    @api.get("/circles/official/state", tags=["People"])
+    def circle_official_state():
+        """When the official lists were fetched, and how many schools of each are kept."""
+        return people_call(schools.state)
+
     @api.get("/circles/known", tags=["People"])
     def circle_known(q: str):
         """Known organizations for what was typed, from Wikidata, which knows their abbreviations and other names
@@ -474,6 +505,11 @@ def create_app(settings, schedule=True) -> FastAPI:
             raise HTTPException(422, "from: a circle id.")
         people_call(lambda c: circles.different(c, circle_id, body["from"], who.name))
         return {"ok": True}
+
+    @api.get("/links/check", tags=["People"])
+    def link_check(url: str = ""):
+        """What a pasted address is (the site, the name in it), worked out here: the site is not asked."""
+        return links.check(url)
 
     @api.put("/people/{key}/links", tags=["People"])
     def person_links(key: str, body: dict, who=Depends(gate.principal)):
@@ -816,7 +852,8 @@ def create_app(settings, schedule=True) -> FastAPI:
         sure, its town and country (worked out here), every GPS tag as stored, and how many photos of its
         folder have no place."""
         def work(c):
-            if not c.execute("SELECT 1 FROM files WHERE id = ? AND present = 1", (file_id,)).fetchone():
+            row = c.execute("SELECT path FROM files WHERE id = ? AND present = 1", (file_id,)).fetchone()
+            if not row:
                 raise HTTPException(404, "No such photo.")
             at = taken.position(c, file_id)
             town = {"city": "", "country": ""}
@@ -830,15 +867,24 @@ def create_app(settings, schedule=True) -> FastAPI:
             direction = next((t["value"] for t in tags if t["tag"].endswith(":GPSImgDirection")
                               and isinstance(t["value"], (int, float))), None)
             return {"at": at, "sure": taken.describe(at["error_m"]) if at else "", **town, "direction": direction,
-                    "tags": tags, "folder_missing": len(taken.folder_missing(c, file_id)), "how": taken.HOW}
+                    "level": (dashboard.precision(at["error_m"]) if at else "none"), "writes": taken.writes(at, **town),
+                    "tags": tags, "folder_missing": len(taken.folder_missing(c, file_id)), "how": taken.HOW,
+                    "folder": os.path.dirname(row["path"])}
         return people_call(work)
 
     @api.put("/photos/{file_id}/gps", tags=["Where taken"])
     def photo_gps_set(file_id: int, body: dict, who=Depends(gate.principal)):
-        """{lat, lon, error_m, how: map | place, label, folder: also the photos of its folder with no place}:
-        where it was taken, kept here (in the history) until written into the file."""
+        """{lat, lon, error_m, how: map | place, label, folder: also the photos of its folder with no place, or
+        also: [ids] of those to take along}: where it was taken, kept here (in the history) until written into
+        the file. Only photos with no place go along: a place known is never changed so."""
         def work(c):
-            files = [file_id] + (taken.folder_missing(c, file_id) if body.get("folder") else [])
+            missing = taken.folder_missing(c, file_id)
+            also = body.get("also")
+            if isinstance(also, list):
+                wanted = {int(x) for x in also if isinstance(x, int)}
+                missing = [f for f in missing if f in wanted]
+                body["folder"] = bool(missing)
+            files = [file_id] + (missing if body.get("folder") else [])
             how = str(body.get("how") or "map")
             return taken.set_place(c, files, body.get("lat"), body.get("lon"), body.get("error_m", taken.EXACT_M),
                                    "folder" if body.get("folder") and len(files) > 1 and how != "place" else how,
@@ -1229,6 +1275,42 @@ def create_app(settings, schedule=True) -> FastAPI:
             finally:
                 adding.release()
             return {**answer(planned), "done": True}
+        return tree_call(work)
+
+    @api.get("/tree-file", tags=["Family tree"])
+    def family_tree_file():
+        """The whole family tree as a text file to change in any editor and import back (treefile.HEADER)."""
+        client = need_family()
+        text = tree_call(lambda c: treefile.export(treefile.read(client)))
+        return Response(text.encode(), media_type="text/plain; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="family-tree.txt"',
+                                 "Cache-Control": "no-store"})
+
+    @api.post("/tree-file/check", tags=["Family tree"])
+    def family_tree_file_check(body: dict):
+        """{text}: what importing it would do (steps, warnings, problems with their lines, fingerprint). Nothing
+        is changed."""
+        client = need_family()
+        text = str(body.get("text") or "")
+        planned = tree_call(lambda c: treefile.plan(treefile.read(client), text))
+        return {k: planned[k] for k in ("steps", "warnings", "problems", "fingerprint", "people", "families")}
+
+    @api.post("/tree-file/apply", tags=["Family tree"])
+    def family_tree_file_apply(body: dict, who=Depends(gate.principal)):
+        """{text, fingerprint: from check}: imports it, if Gramps read again gives the same plan; then copies the
+        tree again."""
+        client = need_family()
+
+        def work(c):
+            if not adding.acquire(timeout=30):
+                raise tree.Refused("Someone else is changing the family tree right now: try again in a moment.")
+            try:
+                done = treefile.apply(client, str(body.get("text") or ""), str(body.get("fingerprint") or ""))
+                log.info("family tree: %s imported a file (%d changes)", who.name, len(done["done"]))
+                tree.sync(c, client, log)
+            finally:
+                adding.release()
+            return done
         return tree_call(work)
 
     @api.get("/tree-edit/{gramps_id}", tags=["Family tree"])

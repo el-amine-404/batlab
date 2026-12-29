@@ -68,7 +68,7 @@ def parse_date(text):
 
 class Item:
     __slots__ = ("id", "path", "folder", "theme", "kind", "ext", "size", "md5", "hash_error", "verified_at",
-                 "lat", "lon", "error_m", "place_by_hand", "date", "zone", "date_by_hand", "camera", "duration",
+                 "lat", "lon", "error_m", "place_by_hand", "place_from", "date", "zone", "date_by_hand", "camera", "duration",
                  "vision", "faces", "maker", "pixels")
 
     def __init__(self, row):
@@ -82,10 +82,13 @@ class Item:
         self.verified_at = verified if verified and hashed and verified > hashed else None
         if row["set_lat"] is not None:  # set in photoindex (taken.py): wins until written into the file
             self.lat, self.lon, self.error_m, self.place_by_hand = row["set_lat"], row["set_lon"], row["set_error"], True
+            self.place_from = "set"
         elif row["side_lat"] is not None:
             self.lat, self.lon, self.error_m, self.place_by_hand = row["side_lat"], row["side_lon"], row["side_error"], True
+            self.place_from = "sidecar"
         else:
             self.lat, self.lon, self.error_m, self.place_by_hand = row["gps_lat"], row["gps_lon"], row["gps_error_m"], False
+            self.place_from = "file" if self.lat is not None else None
         text = row["side_date"] or row["date_taken"]
         self.date = parse_date(text)
         self.date_by_hand = bool(row["side_date"] and self.date)

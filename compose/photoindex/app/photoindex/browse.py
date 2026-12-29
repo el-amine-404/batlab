@@ -1,0 +1,164 @@
+"""The Photos page: every photo and video of the library with what is known of it (where it was taken and how
+sure, the date, the faces and who they are, a filter, a turned picture, a place shown), to find the ones to fix.
+
+Everything is worked out in memory from the dashboard's snapshot (the files, a minute old at most) and from
+Extras (faces, names, filters: made again only when one of those changed), so a filter or a page is a pass over
+the list, not a query. Filters are facets: values of one facet are OR (no place, or about 50 km), facets are AND
+(and with faces to name). Each value's count is what the other facets leave, so a count says what a click gives.
+"""
+
+import collections
+import threading
+
+from . import dashboard
+from .faces import roll
+
+# A facet: its values in order, each with a label and what it means (for the chip's hover).
+FACETS = {
+    "kind": [("photo", "Photos", "Still pictures"), ("video", "Videos", "Moving pictures")],
+    "place": [("exact", "Exact", "Within 1 km: from the phone's GPS, or a spot put on the map"),
+              ("1km", "About 1 km", "A neighbourhood: set from a district or a rough spot"),
+              ("5km", "About 5 km", "A town: set from the town's name"),
+              ("50km", "About 50 km", "A region: set from a province or a country"),
+              ("none", "No place", "Nothing says where it was taken")],
+    "from": [("file", "The camera", "The phone or camera wrote it into the photo"),
+             ("sidecar", "A photo tool", "In the photo's .xmp sidecar, written by the photo tools or Immich"),
+             ("set", "Set here", "Set in photoindex; written into the file later, after the plan is agreed"),
+             ("none", "Nowhere", "No place at all")],
+    "date": [("zone", "Exact moment", "The date, the hour and the time zone"),
+             ("nozone", "No time zone", "The right day and hour; the zone is unknown"),
+             ("hand", "Set by hand", "In a sidecar: the photo tools or Immich"),
+             ("none", "No date", "No date in the file")],
+    "faces": [("none", "No face", "No face found or drawn"),
+              ("named", "All named", "Every face is someone named"),
+              ("to_name", "Faces to name", "At least one face nobody named yet (strangers and small faces left out)")],
+    "filter": [("yes", "Filtered", "A filter or effect changed how it looks (found, or said by hand)"),
+               ("no", "No filter", "")],
+    "turn": [("maybe", "Maybe turned", "Its faces lie sideways or upside down: the photo may be turned wrong "
+                                       "(or the people were lying down)"),
+             ("ok", "Upright", "Upright faces, or no face to tell")],
+    "shown": [("yes", "A place shown", "A monument or building it shows is said"), ("no", "Nothing shown said", "")],
+}
+SORTS = ("date", "date_desc", "name", "faces", "size")
+SIDEWAYS = 65  # degrees: a face turned more than this is lying, sideways or upside down
+GOOD_FACE = 0.6
+
+
+class Extras:
+    """What the files' rows don't hold, per file: the faces, who they are, a filter, a place shown, the turn."""
+
+    def __init__(self, connection, pixels):
+        marks = {r[0] for r in connection.execute("SELECT face_id FROM face_marks WHERE person_id IN (0, -2)")}
+        names = {r[0]: r[1] for r in connection.execute("SELECT id, name FROM people WHERE name != ''")}
+        self.faces = collections.Counter()
+        self.to_name = collections.Counter()
+        self.people = collections.defaultdict(list)
+        turned, upright = collections.Counter(), collections.Counter()
+        for fid, file_id, person, size, score, t, landmarks in connection.execute(
+                "SELECT id, file_id, person_id, size_px, score, t, landmarks FROM faces"):
+            if fid in marks and person is None:
+                continue
+            self.faces[file_id] += 1
+            if person in names:
+                if person not in self.people[file_id]:
+                    self.people[file_id].append(person)
+            elif (size or 0) >= 40 and (score or 0) >= GOOD_FACE:
+                self.to_name[file_id] += 1
+            if t == -1 and landmarks and (score or 0) >= GOOD_FACE:
+                width, height = pixels.get(file_id) or (1, 1)
+                (turned if abs(roll(landmarks, width, height)) > SIDEWAYS else upright)[file_id] += 1
+        self.names = names
+        self.turned = {f for f, n in turned.items() if n > upright[f]}
+        self.filtered = {r[0] for r in connection.execute(
+            "SELECT file_id FROM photo_filter WHERE COALESCE(by_hand, found) = 1")}
+        self.shown = {r[0] for r in connection.execute("SELECT DISTINCT file_id FROM photo_places")}
+
+
+_lock = threading.Lock()
+_extras = {"key": None, "value": None}
+
+STAMP = """SELECT (SELECT COUNT(*) FROM faces), (SELECT COALESCE(MAX(id), 0) FROM faces),
+                  (SELECT COALESCE(MAX(id), 0) FROM people_changes), (SELECT COUNT(*) FROM face_marks),
+                  (SELECT COUNT(*) FROM photo_filter), (SELECT COUNT(*) FROM photo_places)"""
+
+
+def extras(connection, snap):
+    """Extras, made again only when the faces, the names, the marks, the filters or the places shown changed."""
+    from . import filtered, people, shown
+    people.ensure(connection)
+    filtered.ensure(connection)
+    shown.ensure(connection)
+    key = (id(snap), tuple(connection.execute(STAMP).fetchone()))
+    with _lock:
+        if _extras["key"] != key:
+            pixels = {i.id: i.pixels for i in snap.items if i.pixels}
+            _extras["value"], _extras["key"] = Extras(connection, pixels), key
+        return _extras["value"]
+
+
+def _values(item, x):
+    """The value of each facet for one file."""
+    place = "none" if item.lat is None else dashboard.precision(item.error_m)
+    date = ("none" if not item.date else "hand" if item.date_by_hand else "zone" if item.zone else "nozone")
+    faces = x.faces[item.id]
+    return {"kind": item.kind, "place": place, "from": item.place_from or "none", "date": date,
+            "faces": "none" if not faces else "to_name" if x.to_name[item.id] else "named",
+            "filter": "yes" if item.id in x.filtered else "no", "turn": "maybe" if item.id in x.turned else "ok",
+            "shown": "yes" if item.id in x.shown else "no"}
+
+
+def _row(item, values, x):
+    return {"id": item.id, "path": item.path, "name": item.path.rsplit("/", 1)[-1], "folder": item.folder,
+            "kind": item.kind, "date": "%04d-%02d-%02d" % item.date if item.date else None, "is": values,
+            "error_m": item.error_m, "faces_n": x.faces[item.id], "to_name": x.to_name[item.id],
+            "people": [{"key": f"p{p}", "name": x.names[p]} for p in x.people[item.id]],
+            "size": item.size, "duration": round(item.duration) if item.duration else None, "camera": item.camera}
+
+
+def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=None, sort="date", offset=0, limit=120):
+    """The files that pass every filter, a page of them, and each facet value's count among the files the other
+    facets (and the folder, the words, the people, the year) leave."""
+    wanted = {k: set(v) for k, v in (wanted or {}).items() if k in FACETS and v}
+    folder = folder.strip("/")
+    words = [w for w in words.lower().split() if w]
+    people = [int(p[1:]) for p in people if p[1:].isdigit()]
+    counts = {k: collections.Counter() for k in FACETS}
+    kept = []
+    for item in snap.items:
+        if folder and not (item.folder == folder or (deep and item.folder.startswith(folder + "/"))):
+            continue
+        if words and not all(w in item.path.lower() for w in words):
+            continue
+        if year and (not item.date or item.date[0] != year):
+            continue
+        if people and not all(p in x.people[item.id] for p in people):
+            continue
+        values = _values(item, x)
+        missed = [k for k, v in wanted.items() if values[k] not in v]
+        if not missed:
+            kept.append((item, values))
+            for k in FACETS:
+                counts[k][values[k]] += 1
+        elif len(missed) == 1:
+            counts[missed[0]][values[missed[0]]] += 1
+    if sort == "name":
+        kept.sort(key=lambda r: r[0].path)
+    elif sort == "faces":
+        kept.sort(key=lambda r: (-x.faces[r[0].id], r[0].path))
+    elif sort == "size":
+        kept.sort(key=lambda r: (-r[0].size, r[0].path))
+    else:
+        # Undated last either way: they are found with the Date filter.
+        kept.sort(key=lambda r: (r[0].date or (0, 0, 0), r[0].path), reverse=sort == "date_desc")
+        kept.sort(key=lambda r: r[0].date is None)
+    return {"total": len(kept), "offset": offset,
+            "facets": [{"key": k, "values": [{"id": v, "label": label, "hint": hint, "count": counts[k][v]}
+                                             for v, label, hint in FACETS[k]]} for k in FACETS],
+            "files": [_row(item, values, x) for item, values in kept[offset:offset + limit]]}
+
+
+def parse(query):
+    """The facets asked in a query string's own params: place=none,5km&faces=to_name."""
+    return {k: [v for v in str(query.get(k, "")).split(",") if v in {x[0] for x in FACETS[k]}] for k in FACETS}
+
+

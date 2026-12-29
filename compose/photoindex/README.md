@@ -223,6 +223,23 @@ picture once zoomed). All of it in the history.
   added with the point rounded to about 1 km (2 km around, kept within 500 m of the real point on
   lab2, answers kept a day); `PHOTOINDEX_NEARBY_ONLINE=0` turns that off.
 
+### The Photos page (`#/photos`)
+
+- `browse.py`, `GET /library/files`: every photo and video with what is known of it, filtered by facets:
+  the place and how sure (exact, about 1, 5 or 50 km, none), who said it (the camera, a photo tool's
+  sidecar, set here), the date (exact moment, no time zone, set by hand, none), the faces (none, all named,
+  some to name), a filter, maybe turned, a place shown; and a folder, words of the path, people who are
+  all in it, a year. Values of one facet are OR, facets are AND, and each value's count is what the other
+  facets leave, so a count says what a click gives. The filters are in the address
+  (`#/photos?place=none&folder=…`): the Health page's folders to fix, and the scales in the photo view's
+  Where panel, link there.
+- In memory: a pass over the dashboard's snapshot (a minute old at most) and Extras (faces, names,
+  filters, places shown), made again only when one of those changed: about 0.1 s for 25,000 files.
+- **Maybe turned** is a guess from the faces: most of a photo's good faces lie sideways or upside down
+  (the eyes-to-mouth line, more than 65°). People lying down give it too, so it is a "maybe".
+- Labels chooses what each photo shows (place, date, faces, people, turned, filter, camera, size,
+  folder), kept in the browser; Pictures or List.
+
 ### Where someone is known from (organizations)
 
 - `circles.py`, tables `circles`, `circle_members`, `circle_different`: organizations, as circles: a school
@@ -248,6 +265,16 @@ picture once zoomed). All of it in the history.
   Wikidata id, or the same name, kind, town and parent, is that one. Anyone signed in may add one; only
   admins rename, merge (the people and parts go to the one kept), delete, and see Maybe the same (names
   alike, the same kind and town), where two can also be said to be different. All in the history.
+- **Morocco's official school lists** (`schools.py`, table `official_schools`): the Ministry of Education
+  (MENPS) publishes every private school and every public primary, middle (collège) and high school
+  (lycée qualifiant), and the CPGE and BTS classes, on data.gov.ma (ODbL): name and address in French and
+  Arabic, commune, province, region; about 18,500. lab2 fetches them an hour after a start when they are
+  a month old (the newest .xlsx of each dataset, read with the standard library; a list that can't be had
+  is kept as it was and tried again the next day). A new school's name is looked up in them as it is
+  typed (`/circles/official`: every word, French or Arabic, spellings alike such as Massira and
+  Masira, Groupe scolaire and École left out, the town typed first); This one fills the official name,
+  the town, the Arabic name and the address, and keeps the entry (`official`). Businesses have OMPIC's
+  trade register, which is a search site rather than a list to keep: Wikidata is used for them.
 
 ### On the web (links)
 
@@ -256,6 +283,9 @@ picture once zoomed). All of it in the history.
   in it (@name), is worked out from the address when it is saved; the page draws the logo (Simple Icons,
   CC0, built in; LinkedIn, whose logo isn't in such sets, an "in"). Nothing is asked of those sites: a link
   opens in a new tab when clicked. schema.org's sameAs. In the history.
+  A pasted address is checked on lab2 first (`GET /links/check`: the site and the name in it, a warning
+  when it has no name, such as instagram.com alone); Add keeps it at once, and the x takes one away at
+  once: each is a History change, so there is no second Save to forget.
 
 ### Faces the finder missed
 
@@ -336,6 +366,18 @@ makes shows under that name in Gramps Web's Revisions, where it can be undone.
   - Families married across generations (a man and the aunt of his brother's wife) can't all keep "a couple on
     one row": then a child is only under their parents, and parents come down to just above their children,
     a couple side by side where that still holds. Only a real loop (someone their own grandparent) is reported.
+- **As a text file** (treefile.py; "As a text file" on the Family page; `GET /api/v1/tree-file`, `POST
+  /api/v1/tree-file/check`, `POST /api/v1/tree-file/apply`): everyone and every family, one block each, read
+  straight from Gramps, with a comment at the top saying every line it can have (given, surname, sex, nickname,
+  born, died, work, note; father, mother, type, married, divorced, child with birth, adopted, stepchild or
+  foster). Changed in the page or in any editor and loaded back, it is checked first: every change in plain
+  words with its line, problems with their line (an unknown id, a date it can't read, a word it doesn't know,
+  someone twice, a child who is also a parent, someone their own ancestor), and warnings (a new person with the
+  name of someone already there, someone a child by birth of two families). New people are `person new:<word>`,
+  new families `family new`. What the file leaves out is left as it is: a person or family not in it, a line not
+  in a block, a family with no child line (`child: none` takes them all out). Nobody is deleted and no death taken
+  away from here. Apply reads Gramps again and plans again: if it is not the plan that was checked, nothing is
+  written; each person and family is changed with If-Match. Marriages and divorces are family events in Gramps.
 - **Gramps' types go as their words**: an event's kind (`"Death"`), a family's (`"Married"`), how a child is
   theirs (`"Foster"`), as Gramps Web 26 gives them back. The `{"_class": "EventType", "string": …}` shape is
   taken without a word and kept as the default (Birth, Unknown): until 2026-12-28 the form's deaths, works,
@@ -444,4 +486,4 @@ The page (`app/frontend`): React, Vite and ECharts, built in the image.
 - `faces`: box, landmarks, score, size and ArcFace vector; `person_id` later.
 - `similar`: candidate pairs: exact, same-picture, copy, similar-shot,
   look-alike, video-copy, video-overlap, filtered-copy.
-- `photo_filter`, `gps_set`, `circles`, `circle_members`, `circle_different`, `person_links`: above.
+- `photo_filter`, `gps_set`, `circles`, `circle_members`, `circle_different`, `person_links`, `official_schools`: above.

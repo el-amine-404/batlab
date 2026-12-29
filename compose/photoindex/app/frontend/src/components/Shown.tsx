@@ -59,7 +59,9 @@ export function ShownRow({ fileId, shown, ready = true, onChanged }: { fileId: n
   const off = (p: Shown) => act(() => post<Done>(`/photos/${fileId}/shown/${p.id}/remove`, {}));
   return (
     <div className="shown-row" aria-busy={!ready}>
-      <span className="sub"><Landmark size={14} aria-hidden /> Shows</span>
+      <span className="shown-label" title="A place the photo shows (a monument, a building, a beach), wherever it was taken from. Not the same as where it was taken: that is the GPS above">
+        <Landmark size={14} aria-hidden /> What it shows:</span>
+      {ready && shown.length === 0 && !open && <span className="sub">no place said yet</span>}
       {shown.map((p) => (
         <span key={p.id} className="shown-chip">
           <a href={`#/places/${p.id}`} target="_blank" rel="noopener" title={`${where(p) || p.name}: every photo of it (a new tab)`}>{p.name}</a>
@@ -71,7 +73,7 @@ export function ShownRow({ fileId, shown, ready = true, onChanged }: { fileId: n
           <Plus size={14} aria-hidden />{last.name} again</button>}
       <button className={`btn small${open ? " primary" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open} disabled={!ready}
         title="A place in the photo (a monument, a building, a beach), whoever took it from wherever: its GPS says where it was taken">
-        <MapPin size={14} aria-hidden />{shown.length ? "Another place" : "Place shown"}</button>
+        <Plus size={14} aria-hidden />{shown.length ? "Another place it shows" : "Say a place it shows"}</button>
       {open && <PlacePick fileId={fileId} exclude={shown.map((p) => p.id)} busy={busy} onPick={put} onNew={make} onCancel={() => setOpen(false)} />}
       {problem && <Problem text={problem} />}
     </div>
