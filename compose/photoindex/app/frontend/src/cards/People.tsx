@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, CircleHelp, SpellCheck, Info, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, ScanFace, Undo2, Unlink, UserPlus, UserX, X } from "lucide-react";
+import { ArrowLeft, Check, CircleHelp, SpellCheck, Info, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, ScanFace, Undo2, Unlink, UserMinus, UserPlus, UserX, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -381,6 +381,7 @@ function Person({ id }: { id: string }) {
   };
   const unlink = () => act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: data?.name ?? "", gramps_id: "", expect: data?.changed }) }));
   const out = (notAFace: boolean) => act(() => post<Done>(`/people/${id}/remove`, { faces: picked, not_a_face: notAFace }));
+  const strangers = () => act(() => post<Done>(`/people/${id}/remove`, { faces: picked, not_family: true }));
   const confirm = () => act(() => post<Done>(`/people/${id}/confirm`, {}));
   const aside = (back: boolean) => act(async () => { const done = await post<Done>(`/people/${id}/aside`, { back }); if (!back) go("#/people"); return done; });
   // Undone here: if this person was made by the change undone, they are gone, and the list is where to be.
@@ -503,6 +504,7 @@ function Person({ id }: { id: string }) {
               <>
                 <span><b>{picked.length}</b> picked</span>
                 <button className="btn" onClick={() => out(false)} disabled={busy}><UserX size={16} aria-hidden />Not {data.name || "this person"}</button>
+                <button className="btn" onClick={strangers} disabled={busy} title="People not of the family, in the background: kept as faces, but not among the faces to name"><UserMinus size={16} aria-hidden />Not family</button>
                 <button className="btn" onClick={() => out(true)} disabled={busy}><ImageOff size={16} aria-hidden />Not a face</button>
                 <button className="btn" onClick={() => setPicked([])}>Pick none</button>
               </>

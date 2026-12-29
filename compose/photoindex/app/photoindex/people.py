@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS face_groups (
 CREATE INDEX IF NOT EXISTS face_groups_grp ON face_groups(grp);
 CREATE TABLE IF NOT EXISTS face_marks (
     face_id     INTEGER NOT NULL,
-    person_id   INTEGER NOT NULL DEFAULT 0,  -- 0: not a face at all; -1: not sure who; else: not this person
+    person_id   INTEGER NOT NULL DEFAULT 0,  -- 0: not a face at all; -1: not sure who; -2: not family; else: not this person
     at          TEXT NOT NULL,
     by_whom     TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (face_id, person_id)
@@ -69,6 +69,7 @@ NEIGHBOURS = 20
 SIMILAR = 0.5
 ROUNDS = 25
 UNSURE = -1  # face_marks: who this is isn't known yet
+STRANGER = -2  # face_marks: someone not of the family (in the background): not to be named
 KEEP_CHANGES = 2000  # the history keeps the last so many changes
 
 
@@ -195,7 +196,7 @@ def _state(connection):
                                 "ORDER BY score * MIN(size_px, 256) DESC"):
         named.setdefault(r["person_id"], []).append(r["id"])
     rejected = {(r["face_id"], r["person_id"]) for r in connection.execute("SELECT face_id, person_id FROM face_marks")}
-    not_face = {f for f, p in rejected if p == 0}
+    not_face = {f for f, p in rejected if p in (0, STRANGER)}  # neither is to be named
     people = {r["id"]: dict(r) for r in connection.execute("SELECT id, name, gramps_id FROM people")}
     return groups, named, rejected, not_face, people
 
@@ -245,7 +246,8 @@ def overview(connection):
         SELECT COUNT(*), COALESCE(SUM(fa.t >= 0 OR f.kind = 'video'), 0),
                COALESCE(SUM(fa.t = -1 AND f.kind = 'photo' AND (fa.size_px < {MIN_PX} OR fa.score < {MIN_SCORE})), 0)
         FROM faces fa JOIN files f ON f.id = fa.file_id WHERE f.present = 1""").fetchone()
-    return {"people": persons, "groups": unnamed, "aside": aside, "alone": alone,
+    strangers = connection.execute("SELECT COUNT(*) FROM face_marks WHERE person_id = ?", (STRANGER,)).fetchone()[0]
+    return {"people": persons, "groups": unnamed, "aside": aside, "alone": alone, "strangers": strangers,
             "found": found[0], "in_videos": found[1], "too_small": found[2],
             "faces": sum(len(m) for m in groups.values()), "named": sum(len(v) for v in named.values())}
 
@@ -288,8 +290,11 @@ def in_photo(connection, file_id):
     sizes = {r[0]: r[1] for r in connection.execute(
         "SELECT g.grp, COUNT(*) FROM face_groups g JOIN faces fa ON fa.id = g.face_id WHERE fa.person_id IS NULL "
         "AND g.grp IN (SELECT g2.grp FROM face_groups g2 JOIN faces f2 ON f2.id = g2.face_id WHERE f2.file_id = ?) "
-        "AND NOT EXISTS (SELECT 1 FROM face_marks m WHERE m.face_id = fa.id AND m.person_id = 0) GROUP BY g.grp",
-        (row["id"],))}
+        "AND NOT EXISTS (SELECT 1 FROM face_marks m WHERE m.face_id = fa.id AND m.person_id IN (0, ?)) GROUP BY g.grp",
+        (row["id"], STRANGER))}
+    strangers = {r[0] for r in connection.execute(
+        "SELECT m.face_id FROM face_marks m JOIN faces fa ON fa.id = m.face_id WHERE fa.file_id = ? AND m.person_id = ?",
+        (row["id"], STRANGER))}
     out = []
     # Faces marked not a face (found by mistake, or taken away) aren't shown.
     for f in connection.execute("SELECT fa.id, fa.x1, fa.y1, fa.x2, fa.y2, fa.person_id, fa.source, p.name FROM faces fa "
@@ -298,8 +303,8 @@ def in_photo(connection, file_id):
                                 "ORDER BY fa.x1", (row["id"],)):
         key = f"p{f['person_id']}" if f["person_id"] else (f"g{groups[f['id']]}" if f["id"] in groups else "")
         out.append({"id": f["id"], "box": [round(f[k], 4) for k in ("x1", "y1", "x2", "y2")], "key": key,
-                    "name": f["name"] or "", "source": f["source"],
-                    "group": sizes.get(groups[f["id"]], 0) if key.startswith("g") else 0})
+                    "name": f["name"] or "", "source": f["source"], "stranger": f["id"] in strangers,
+                    "group": sizes.get(groups[f["id"]], 0) if key.startswith("g") and f["id"] not in strangers else 0})
     return {"file_id": row["id"], "path": row["path"], "faces": out}
 
 
@@ -708,7 +713,8 @@ def set_face(connection, face_id, person, by, new_name=""):
             target = connection.execute("INSERT INTO people (name, gramps_id, created, changed, by_whom) "
                                         "VALUES (?, '', ?, ?, ?)", (new_name, now, now, by)).lastrowid
         connection.execute("UPDATE faces SET person_id = ? WHERE id = ?", (target, face_id))
-        connection.execute("DELETE FROM face_marks WHERE face_id = ? AND person_id IN (?, ?, 0)", (face_id, target, UNSURE))
+        connection.execute("DELETE FROM face_marks WHERE face_id = ? AND person_id IN (?, ?, ?, 0)",
+                           (face_id, target, UNSURE, STRANGER))
         if old:
             connection.execute("INSERT OR REPLACE INTO face_marks (face_id, person_id, at, by_whom) VALUES (?, ?, ?, ?)",
                                (face_id, old, now, by))
@@ -718,6 +724,27 @@ def set_face(connection, face_id, person, by, new_name=""):
         what = (f"Moved a face in {file} from {old_who or 'someone not named'} to {who}" if old
                 else f"Named a face in {file}: {who}")
         return _record(connection, what, by, people, faces, before, key=f"p{target}")
+
+
+def not_family(connection, key, face_ids, by):
+    """Someone not of the family (in the background, a stranger): kept as a face on its photo, but out of the
+    groups and people to name, and given to no one."""
+    face_ids = [int(f) for f in face_ids][:2000]
+    if not face_ids:
+        raise Refused("Pick the faces first.")
+    with db.transaction(connection):
+        people, faces = _scope(connection, [], face_ids)
+        people = sorted(set(people) | {r[0] for r in _rows(connection, "SELECT DISTINCT person_id FROM faces "
+                                                                       "WHERE person_id IS NOT NULL AND id IN ({})", face_ids)})
+        before = _snap(connection, people, faces)
+        now = db.now()
+        for f in face_ids:
+            connection.execute("UPDATE faces SET person_id = NULL WHERE id = ?", (f,))
+            connection.execute("DELETE FROM face_marks WHERE face_id = ? AND person_id = ?", (f, UNSURE))
+            connection.execute("INSERT OR REPLACE INTO face_marks (face_id, person_id, at, by_whom) VALUES (?, ?, ?, ?)",
+                               (f, STRANGER, now, by))
+        n = f"{len(face_ids):,} face{'s' if len(face_ids) != 1 else ''}"
+        return _record(connection, f"Marked {n} not family (someone in the background)", by, people, faces, before, key=key)
 
 
 SOURCES = {"hand": "a face drawn by hand", "maybe": "a face from the maybe list", "unseen": "someone whose face can't be seen"}

@@ -193,13 +193,14 @@ THUMB = 360
 
 
 BIG = 1280
+HUGE = 2560  # to zoom into a whole photo
 
 
 def thumbnail(connection, library, cache, file_id, big=False):
     """A photo's or video's JPEG, 360 px on its long side (1280 px with big, to compare copies), cut once and
     kept; None when there is no such file."""
-    side = BIG if big else THUMB
-    path = os.path.join(cache, "big" if big else "", f"{int(file_id)}.jpg")
+    side = HUGE if big == "huge" else BIG if big else THUMB
+    path = os.path.join(cache, "huge" if big == "huge" else "big" if big else "", f"{int(file_id)}.jpg")
     if os.path.isfile(path):
         with open(path, "rb") as file:
             return file.read()

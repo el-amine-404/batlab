@@ -1,4 +1,4 @@
-import { Check, ExternalLink, EyeOff, ImageOff, Plus, RotateCcw, ScanFace, UserX, X } from "lucide-react";
+import { Check, ExternalLink, EyeOff, ImageOff, Maximize, Minus, Plus, RotateCcw, ScanFace, UserMinus, UserX, X, ZoomIn } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -8,14 +8,81 @@ import { ApiError, post, request } from "@/lib/api";
 import { usePersisted } from "@/lib/hooks";
 
 type Box = [number, number, number, number];
-type Face = { id: number; box: Box; key: string; name: string; source: string; group: number };
+type Face = { id: number; box: Box; key: string; name: string; source: string; group: number; stranger: boolean };
 type InPhoto = { file_id: number; path: string; faces: Face[] };
 type Named = { key: string; name: string; faces: number[] };
 type Look = { face: { box: Box; score: number; picture: string } | null; same: { id: number; name: string } | null; like: { key: string; name: string; score: number }[] };
 type Kind = "face" | "unseen";
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
 const ADDED: Record<string, string> = { hand: "drawn by hand", maybe: "from the maybe list", unseen: "face not visible" };
-const place = (b: Box) => ({ left: `${b[0] * 100}%`, top: `${b[1] * 100}%`, width: `${(b[2] - b[0]) * 100}%`, height: `${(b[3] - b[1]) * 100}%` });
+const clip = (v: number) => Math.min(1, Math.max(0, v));
+// A box the finder made past the photo's edge (a chin cut off) is drawn up to the edge.
+const place = (b: Box) => ({ left: `${clip(b[0]) * 100}%`, top: `${clip(b[1]) * 100}%`, width: `${(clip(b[2]) - clip(b[0])) * 100}%`, height: `${(clip(b[3]) - clip(b[1])) * 100}%` });
+const MOST = 8;
+type Zoom = { z: number; x: number; y: number };
+
+/** Zoom into the photo: the wheel or a pinch (about the point under it), the buttons, and a drag to move round.
+ * A drag isn't a click: the face under it isn't picked. */
+function useZoom(view: React.RefObject<HTMLDivElement | null>, off: boolean) {
+  const [zoom, setZoom] = useState<Zoom>({ z: 1, x: 0, y: 0 });
+  const touches = useRef(new Map<number, [number, number]>());
+  const last = useRef<{ at: [number, number]; gap: number } | null>(null);
+  const moved = useRef(false);
+  const at = useCallback((factor: number, cx?: number, cy?: number) => setZoom((now) => {
+    const el = view.current;
+    if (!el) return now;
+    const w = el.clientWidth, h = el.clientHeight;
+    const z = Math.min(MOST, Math.max(1, now.z * factor));
+    const px = cx ?? w / 2, py = cy ?? h / 2;
+    const x = px - (px - now.x) * (z / now.z), y = py - (py - now.y) * (z / now.z);
+    return { z, x: Math.min(0, Math.max(w - w * z, x)), y: Math.min(0, Math.max(h - h * z, y)) };
+  }), [view]);
+  const by = useCallback((dx: number, dy: number) => setZoom((now) => {
+    const el = view.current;
+    if (!el || now.z === 1) return now;
+    const w = el.clientWidth, h = el.clientHeight;
+    return { ...now, x: Math.min(0, Math.max(w - w * now.z, now.x + dx)), y: Math.min(0, Math.max(h - h * now.z, now.y + dy)) };
+  }), [view]);
+  useEffect(() => {
+    const el = view.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      at(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025)), e.clientX - r.left, e.clientY - r.top);
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [view, at]);
+  const where = () => {
+    const p = [...touches.current.values()];
+    const mid: [number, number] = p.length > 1 ? [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2] : p[0];
+    return { at: mid, gap: p.length > 1 ? Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) : 0 };
+  };
+  const handlers = off ? {} : {
+    onPointerDown: (e: React.PointerEvent) => {
+      touches.current.set(e.pointerId, [e.clientX, e.clientY]);
+      moved.current = false;
+      last.current = where();
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      if (!touches.current.has(e.pointerId) || !last.current) return;
+      touches.current.set(e.pointerId, [e.clientX, e.clientY]);
+      const now = where(), was = last.current;
+      if (!moved.current && Math.hypot(now.at[0] - was.at[0], now.at[1] - was.at[1]) < 5 && !(now.gap && was.gap && Math.abs(now.gap - was.gap) > 5)) return;
+      if (!moved.current) view.current?.setPointerCapture(e.pointerId);
+      moved.current = true;
+      const r = view.current!.getBoundingClientRect();
+      if (now.gap && was.gap) at(now.gap / was.gap, now.at[0] - r.left, now.at[1] - r.top);
+      by(now.at[0] - was.at[0], now.at[1] - was.at[1]);
+      last.current = now;
+    },
+    onPointerUp: (e: React.PointerEvent) => { touches.current.delete(e.pointerId); last.current = touches.current.size ? where() : null; },
+    onPointerCancel: (e: React.PointerEvent) => { touches.current.delete(e.pointerId); last.current = null; },
+    onClickCapture: (e: React.MouseEvent) => { if (moved.current) { e.stopPropagation(); e.preventDefault(); moved.current = false; } },
+  };
+  return { zoom, at, fit: () => setZoom({ z: 1, x: 0, y: 0 }), handlers };
+}
 
 /** The whole photo a face comes from, to see who is with whom and where: each face found in it framed, the
  * one looked at in colour, with its name when known. A frame can be hidden (Faces). A click on a face says
@@ -31,6 +98,18 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId
   const [note, setNote] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const root = useCopyRoot();
+  const view = useRef<HTMLDivElement>(null);
+  const { zoom, at, fit, handlers } = useZoom(view, drawing !== null);
+  // Sharper when zoomed in: the 2560 px picture, swapped in once it has come.
+  const [src, setSrc] = useState(`/api/v1/files/${fileId}/thumb.jpg?big=true`);
+  const sharp = zoom.z > 1.4;
+  useEffect(() => {
+    if (!sharp) return;
+    const huge = `/api/v1/files/${fileId}/thumb.jpg?huge=true`;
+    const img = new Image();
+    img.onload = () => setSrc(huge);
+    img.src = huge;
+  }, [sharp, fileId]);
   const load = useCallback(() => {
     request<InPhoto>(`/photos/${fileId}/faces`).then(setData, (e) => setProblem(said(e)));
   }, [fileId]);
@@ -59,12 +138,13 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId
   return (
     <div className="lightbox" role="dialog" aria-modal="true" aria-label="The whole photo" onClick={() => { if (!busy) onClose(); }}>
       <figure onClick={(e) => e.stopPropagation()}>
-        <div className="photo-frame">
-          <img src={`/api/v1/files/${fileId}/thumb.jpg?big=true`} alt="The whole photo" draggable={false} />
+        <div ref={view} className={`photo-zoom${zoom.z > 1 ? " zoomed" : ""}`} {...handlers}>
+        <div className="photo-frame" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.z})`, "--z": zoom.z } as React.CSSProperties}>
+          <img src={src} alt="The whole photo" draggable={false} />
           {boxes === "on" && data?.faces.map((f) => {
             const mine = f.id === faceId;
-            const label = f.name || (mine ? "this face" : "?");
-            const cls = `face-box${mine ? " mine" : ""}${f.source === "unseen" ? " unseen" : ""}`;
+            const label = f.name || (f.stranger ? "not family" : mine ? "this face" : "?");
+            const cls = `face-box${mine ? " mine" : ""}${f.source === "unseen" ? " unseen" : ""}${f.stranger ? " stranger" : ""}`;
             const added = ADDED[f.source] ? ` (added: ${ADDED[f.source]})` : "";
             return (
               <span key={f.id} className={`face-box-wrap${picked === f.id ? " picked" : ""}`} style={place(f.box)}>
@@ -79,6 +159,14 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId
           {drawn && <span className="face-box drawn" style={place(drawn.box)} />}
           {found && <span className="face-box found" style={place(found)} />}
           {mark && <span className="face-box maybe" style={place(mark)} title="The maybe face" />}
+        </div>
+          <span className="zoom-tools" onPointerDown={(e) => e.stopPropagation()}>
+            <button className="icon-btn" aria-label="Zoom in" title="Zoom in (or the wheel, or a pinch)" onClick={() => at(1.6)} disabled={zoom.z >= MOST}><Plus size={16} /></button>
+            <button className="icon-btn" aria-label="Zoom out" title="Zoom out" onClick={() => at(1 / 1.6)} disabled={zoom.z <= 1}><Minus size={16} /></button>
+            {zoom.z > 1 && <button className="icon-btn" aria-label="The whole photo" title="Back to the whole photo" onClick={fit}><Maximize size={16} /></button>}
+            {zoom.z > 1 && <span className="zoom-at">{Math.round(zoom.z * 100)}%</span>}
+          </span>
+          {zoom.z === 1 && <span className="zoom-hint" aria-hidden><ZoomIn size={13} />Scroll or pinch to zoom</span>}
         </div>
         <figcaption>
           {data && <span className="sub mono" title={root ? `${root}/${data.path}` : data.path}>{data.path}</span>}
@@ -97,7 +185,7 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId
           onAgain={() => { const k = drawn.kind; setDrawn(null); setDrawing(k); }} onCancel={() => setDrawn(null)}
           onSaved={(text) => { setDrawn(null); setNote(text); load(); onChanged?.(); }} />}
         {picked !== null && data?.faces.find((f) => f.id === picked) && <FacePanel key={picked} face={data.faces.find((f) => f.id === picked)!}
-          onOpen={onClose} onCancel={() => setPicked(null)}
+          onCancel={() => setPicked(null)}
           onSaved={(text) => { setPicked(null); setNote(text); load(); onChanged?.(); }} />}
         {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
         {problem && <Problem text={problem} />}
@@ -178,7 +266,7 @@ function AddPanel({ fileId, box, kind, onFound, onAgain, onCancel, onSaved }: {
 type Done = { key: string; change: number | null; what: string };
 
 /** A face of the photo: who it is (only this face, or its whole group), or not them, or not a face at all. */
-function FacePanel({ face, onOpen, onCancel, onSaved }: { face: Face; onOpen: () => void; onCancel: () => void; onSaved: (text: string) => void }) {
+function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => void; onSaved: (text: string) => void }) {
   const [named, setNamed] = useState<Named[] | null>(null);
   const [like, setLike] = useState<Look["like"]>([]);
   const [who, setWho] = useState<{ key?: string; name: string } | null>(null);
@@ -209,15 +297,19 @@ function FacePanel({ face, onOpen, onCancel, onSaved }: { face: Face; onOpen: ()
     return post<Done>(`/faces/${face.id}/who`, who.key ? { person: who.key } : { name: who.name });
   });
   const notFace = () => act(() => post<Done>(`/faces/${face.id}/remove`, {}));
+  const notFamily = () => act(() => post<Done>(`/faces/${face.id}/not-family`, {}));
   const notThem = () => act(() => post<Done>(`/people/${face.key}/remove`, { faces: [face.id] }));
   return (
     <div ref={here} className="add-face" role="region" aria-label="This face">
       <div className="add-face-found">
         <img src={faceSrc(face.id)} alt="The face" width={96} height={96} />
         <div>
-          <b>{face.name ? face.name : "Not named yet"}</b>
-          <p className="sub">{face.name ? "Not them? Say who it is, or Not " + face.name + "." : group ? `In a group of ${group} faces alike, not named yet.` : "In no group yet."}</p>
-          {face.key && <a className="btn small ghost" href={`#/people/${face.key}`} onClick={onOpen}><ExternalLink size={14} aria-hidden />{face.name ? `Open ${face.name}` : "Open its group"}</a>}
+          <b>{face.name ? face.name : face.stranger ? "Not family" : "Not named yet"}</b>
+          <p className="sub">{face.name ? "Not them? Say who it is, or Not " + face.name + "."
+            : face.stranger ? "Someone in the background: not among the faces to name. Know them after all? Say who it is."
+            : group ? `In a group of ${group} faces alike, not named yet.` : "In no group yet."}</p>
+          {face.key && !face.stranger && <a className="btn small ghost" href={`#/people/${face.key}`} target="_blank" rel="noopener"
+            title="Opens in a new tab"><ExternalLink size={14} aria-hidden />{face.name ? `Open ${face.name}` : "Open its group"}</a>}
         </div>
       </div>
       <WhoPicker named={named} like={like} who={who} setWho={setWho} required />
@@ -231,6 +323,7 @@ function FacePanel({ face, onOpen, onCancel, onSaved }: { face: Face; onOpen: ()
       <div className="add-face-do">
         <button className="btn primary small" onClick={save} disabled={!who || busy}><Check size={14} aria-hidden />{busy ? "Saving…" : who ? `It is ${who.name}` : "Pick who it is"}</button>
         {face.name && <button className="btn small" onClick={notThem} disabled={busy} title={`This face isn't ${face.name}: taken from them, and not suggested to them again`}><UserX size={14} aria-hidden />Not {face.name}</button>}
+        {!face.stranger && <button className="btn small" onClick={notFamily} disabled={busy} title="Someone not of the family, in the background: kept as a face, but not among the faces to name, and given to no one"><UserMinus size={14} aria-hidden />Not family</button>}
         <button className="btn small" onClick={notFace} disabled={busy} title="Not a face, or not one to name: a statue, a poster or painting, someone on TV, an animal. It goes from the photo and the groups."><ImageOff size={14} aria-hidden />Not a face</button>
         <button className="btn small ghost" onClick={onCancel} disabled={busy}>Cancel</button>
       </div>

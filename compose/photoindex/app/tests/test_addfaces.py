@@ -159,6 +159,27 @@ class AddFacesTest(unittest.TestCase):
         mine = next(f for f in shown["faces"] if f["id"] == b)
         self.assertEqual(mine["group"], len(self.faces["B"]))
 
+    def test_someone_not_of_the_family(self):
+        anna = self.name_a()
+        people.set_face(self.c, self.found, str(anna), "t")
+        b = self.faces["B"]
+        grp = f"g{self.group_of(b[0])}"
+        key = people.not_family(self.c, grp, b + [self.found], "t")
+        self.assertEqual(people.history(self.c)[0]["what"], f"Marked {len(b) + 1} faces not family (someone in the background)")
+        # Out of the groups to name and of Anna, still on its photo, marked.
+        self.assertNotIn(grp, [g["key"] for g in people.overview(self.c)["groups"]])
+        self.assertEqual(people.overview(self.c)["strangers"], len(b) + 1)
+        self.assertNotIn(self.found, [f["id"] for f in people.faces_of(self.c, str(anna))["faces"]])
+        shown = people.in_photo(self.c, self.photo)["faces"][0]
+        self.assertEqual((shown["stranger"], shown["name"]), (True, ""))
+        # Named after all: no longer a stranger.
+        people.set_face(self.c, b[0], str(anna), "t")
+        self.assertEqual(people.overview(self.c)["strangers"], len(b))
+        people.undo(self.c, people.history(self.c)[0]["id"], "t")
+        people.undo(self.c, key.change, "t")
+        self.assertEqual(people.overview(self.c)["strangers"], 0)
+        self.assertIn(self.found, [f["id"] for f in people.faces_of(self.c, str(anna))["faces"]])
+
     def test_the_maybe_list(self):
         # The finder at the maybe threshold: one sure face (kept by the finder already), one over the face found,
         # one too small, one maybe.

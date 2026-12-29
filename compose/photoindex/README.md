@@ -158,6 +158,14 @@ only the names starting like what is typed, and nothing at all once the field ho
 first, when the field is empty or holds one; else the ones that start like, contain or look like what is typed.
 They say "The tree writes it …" for one that only looks like it.
 
+### A face in the whole photo
+
+In the photo view a click on a face opens what can be said of it: who it is (searched, or someone new;
+this face only, or with its whole group), not them, **not a face** (a statue, a poster, the TV, an animal:
+marked, out of the groups), or **not family** (a stranger in the background: kept as a face, given to no
+one, out of the faces to name; a mark of its own, -2). The photo zooms (wheel, pinch, buttons; 2560 px
+picture once zoomed). All of it in the history.
+
 ### Faces the finder missed
 
 The finder keeps a face from 50 % sure. Faces turned aside or half behind someone often score less (a

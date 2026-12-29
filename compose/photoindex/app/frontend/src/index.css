@@ -502,6 +502,22 @@ button.face-box:disabled { opacity: 1; cursor: default; }
 .add-face-scope { border: 0; padding: 0; margin: 0; display: flex; gap: 6px 16px; flex-wrap: wrap; }
 .add-face-scope label { display: inline-flex; gap: 6px; align-items: center; }
 .add-face-found .btn { margin-top: 6px; }
+.photo-zoom { position: relative; overflow: hidden; width: fit-content; margin: 0 auto; border-radius: 10px; touch-action: none; }
+.photo-zoom.zoomed { cursor: grab; }
+.photo-zoom.zoomed:active { cursor: grabbing; }
+.photo-zoom .photo-frame { transform-origin: 0 0; will-change: transform; }
+.photo-zoom .photo-frame img { border-radius: 0; }
+.photo-zoom .face-box { border-width: calc(2px / var(--z, 1)); }
+.photo-zoom .face-box.mine, .photo-zoom .face-box-wrap.picked > .face-box { border-width: calc(3px / var(--z, 1)); }
+.photo-zoom .face-box span, .photo-zoom .face-box-x { transform: scale(calc(1 / var(--z, 1))); transform-origin: top left; }
+.photo-zoom .face-box-x { transform-origin: top right; }
+.face-box.stranger { border-style: dotted; border-color: rgba(255,255,255,.45); }
+.face-box.stranger span { background: rgba(0,0,0,.45); color: #ccc; }
+.zoom-tools { position: absolute; top: 8px; left: 8px; display: flex; gap: 4px; align-items: center; line-height: 1; }
+.zoom-tools .icon-btn { background: rgba(0,0,0,.6); color: #fff; border: 0; border-radius: 99px; width: 34px; height: 34px; min-height: 0; padding: 0; justify-content: center; }
+.zoom-tools .icon-btn:hover:not(:disabled) { background: rgba(0,0,0,.8); }
+.zoom-at { background: rgba(0,0,0,.6); color: #fff; border-radius: 99px; padding: 5px 9px; font-size: 12px; }
+.zoom-hint { position: absolute; bottom: 8px; left: 8px; display: inline-flex; gap: 5px; align-items: center; background: rgba(0,0,0,.5); color: #ddd; border-radius: 99px; padding: 4px 9px; font-size: 12px; line-height: 1; pointer-events: none; }
 .add-face .name-list.in-pop { max-height: 220px; }
 
 /* Copies on a phone: one under the other, each with its own facts. */

@@ -212,10 +212,11 @@ def create_app(settings, schedule=True) -> FastAPI:
         return {"copy_root": settings.copy_root}
 
     @api.get("/files/{file_id}/thumb.jpg", tags=["Library"])
-    def thumb(file_id: int, big: bool = False):
+    def thumb(file_id: int, big: bool = False, huge: bool = False):
+        """The photo's small picture; big: 1280 px; huge: 2560 px, to zoom in."""
         c = connection()
         try:
-            data = faces.thumbnail(c, settings.library, settings.thumb_cache, file_id, big)
+            data = faces.thumbnail(c, settings.library, settings.thumb_cache, file_id, "huge" if huge else big)
         finally:
             c.close()
         if data is None:
@@ -635,6 +636,11 @@ def create_app(settings, schedule=True) -> FastAPI:
         """Takes a face off its photo: marked not a face (in the history, so it can be undone)."""
         return done(people_call(lambda c: people.remove(c, f"f{face_id}", [face_id], who.name, not_a_face=True)))
 
+    @api.post("/faces/{face_id}/not-family", tags=["People"])
+    def face_not_family(face_id: int, who=Depends(gate.principal)):
+        """Someone not of the family (in the background, a stranger): out of the faces to name, kept as a face."""
+        return done(people_call(lambda c: people.not_family(c, f"f{face_id}", [face_id], who.name)))
+
     @api.post("/faces/{face_id}/who", tags=["People"])
     def face_who(face_id: int, body: dict, who=Depends(gate.principal)):
         """{person: p12 | name: someone new}: this one face is them (taken from whoever it was given to)."""
@@ -890,6 +896,8 @@ def create_app(settings, schedule=True) -> FastAPI:
         ids = body.get("faces") or []
         if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
             raise HTTPException(422, "faces: a list of face ids.")
+        if body.get("not_family"):
+            return done(people_call(lambda c: people.not_family(c, key, ids, who.name)))
         return done(people_call(lambda c: people.remove(c, key, ids, who.name, bool(body.get("not_a_face")))))
 
     @api.post("/people-merge", tags=["People"])
