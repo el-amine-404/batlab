@@ -927,7 +927,6 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
 /* A filter or effect on a photo */
 .filter-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; border-radius: 999px;
   background: color-mix(in srgb, var(--acc2) 25%, transparent); color: #fff; cursor: help; }
-.face { position: relative; }
 .filter-badge { position: absolute; left: 6px; top: 6px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px;
   background: rgba(0,0,0,.65); color: #fff; cursor: help; }
 /* Strangers in the background, picked at once */
