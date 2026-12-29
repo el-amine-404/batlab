@@ -1,7 +1,7 @@
 /** Organizations (circles: a school or class, a workplace, a club, a neighbourhood) and links to someone on the
  * web. A person's page has their circles (now first), who was there at the same time, and their links; the
  * Organizations page finds who was at a place in a period; admins rename, merge and delete. */
-import { ArrowRight, Building2, Check, ExternalLink, Globe, GraduationCap, Home, Link2, Merge, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
+import { ArrowRight, Building2, Check, ExternalLink, Globe, GraduationCap, Home, Info, Link2, Merge, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { siFacebook, siGithub, siInstagram, siPinterest, siSnapchat, siTelegram, siThreads, siTiktok, siWhatsapp, siX, siYoutube } from "simple-icons";
 
@@ -12,12 +12,19 @@ import { ApiError, post, request } from "@/lib/api";
 import { fmt, useData } from "@/lib/hooks";
 
 export type Membership = { circle: number; name: string; kind: string; place: string; wikidata: string; parent: number | null;
-  parent_name: string; role: string; since: string; until: string; now: boolean };
+  parent_name: string; role: string; since: string; until: string; now: boolean; short_name?: string; logo?: string };
 export type Together = { circle: string; circle_id: number; role: string; since: string; until: string;
   with: { key: string; name: string; role: string; since: string; until: string; part: string }[] };
 export type LinkRow = { url: string; kind: string; handle: string; label: string; site: string };
-type Card = { id: number; name: string; kind: string; place: string; wikidata: string; parent: number | null; parent_name: string; people: number; parts?: number };
-type Known = { qid: string; name: string; about: string; picture: string; url: string };
+type Card = { id: number; name: string; kind: string; place: string; wikidata: string; parent: number | null; parent_name: string; people: number; parts?: number;
+  short_name: string; aka: string[]; about: string; website: string; logo: string };
+type Known = { qid: string; name: string; about: string; match: string };
+/** What Wikidata says of one organization. */
+type Org = { qid: string; name: string; names: string[]; short_names: string[]; aka: string[]; about: string; website: string; logo: string | null;
+  city: string; country: string; founded: string; url: string; wikidata_url: string };
+/** What a circle keeps of it. */
+type Described = { wikidata: string; short_name: string; aka: string[]; about: string; website: string; logo: string };
+const NOTHING: Described = { wikidata: "", short_name: "", aka: [], about: "", website: "", logo: "" };
 type Member = { key: string; name: string; role: string; since: string; until: string; now: boolean; part: string; part_id: number | null };
 type Circle = Card & { path: { id: number; name: string }[]; parts: { id: number; name: string; people: number; parent: number | null }[];
   people: Member[]; alike: Card[] };
@@ -31,6 +38,94 @@ export const day = (d: string) => (d.length === 7 ? `${MONTHS[Number(d.slice(5))
 export const years = (m: { since: string; until: string }) =>
   m.since && m.until ? `${day(m.since)} – ${day(m.until)}` : m.since ? `since ${day(m.since)}` : m.until ? `until ${day(m.until)}` : "";
 const KIND_ICON: Record<string, typeof Building2> = { school: GraduationCap, work: Building2, club: Users, home: Home, other: Users };
+
+/** Its short name first when it has one (ONEE), the full name in the hover. */
+const brief = (c: { name: string; short_name?: string }) => c.short_name || c.name;
+
+export const WIKIDATA_TEXT = "Wikidata is the free database behind Wikipedia, kept by volunteers. Each known organization, place or person has one id there (ONEE is Q3349644), with its official names, abbreviations, logo and website. Linking it here keeps one entry per organization (ONEE, ONE and the full name are the same one) and fills those in for you. Only the name you type is sent, to search it.";
+
+/** An (i) that explains Wikidata, on hover or focus. */
+export function WikidataInfo() {
+  return <span className="info-tip" tabIndex={0} role="note" aria-label={WIKIDATA_TEXT} title={WIKIDATA_TEXT}><Info size={14} aria-hidden /></span>;
+}
+
+/** Searches Wikidata for an organization (abbreviations too: ONEE) and gives what it says of the one picked. */
+function WikidataPick({ initial, onPick, onCancel }: { initial: string; onPick: (o: Org) => void; onCancel: () => void }) {
+  const [text, setText] = useState(initial);
+  const [found, setFound] = useState<Known[] | null | "asking">(null);
+  const [getting, setGetting] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const ask = async () => {
+    if (!text.trim()) return;
+    setFound("asking"); setProblem(null);
+    try { setFound(await request<Known[]>(`/circles/known?q=${encodeURIComponent(text.trim())}`)); }
+    catch (e) { setProblem(said(e)); setFound(null); }
+  };
+  useEffect(() => { if (initial.trim()) ask(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const take = async (k: Known) => {
+    setGetting(k.qid); setProblem(null);
+    try { onPick(await request<Org>(`/circles/known/${k.qid}`)); }
+    catch (e) { setProblem(said(e)); } finally { setGetting(null); }
+  };
+  return (
+    <div className="wd-pick" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
+      <div className="where-search">
+        <label className="tree-search-box"><Search size={15} aria-hidden />
+          <input value={text} onChange={(e) => setText(e.target.value)} maxLength={120} placeholder="Its name or abbreviation: ONEE, Acme…" autoComplete="off"
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); ask(); } }} /></label>
+        <button type="button" className="btn small" onClick={ask} disabled={found === "asking" || !text.trim()}><Search size={14} aria-hidden />{found === "asking" ? "Searching…" : "Search Wikidata"}</button>
+        <WikidataInfo />
+        <button type="button" className="btn small ghost" onClick={onCancel}>Cancel</button>
+      </div>
+      {found === "asking" && <ul className="known-list" aria-busy="true">{[0, 1, 2].map((i) => <li key={i} className="known small"><span className="text-wait" style={{ width: 260, height: 14 }} /></li>)}</ul>}
+      {Array.isArray(found) && (
+        <ul className="known-list">
+          {found.length === 0 && <li className="name-list-head">Nothing on Wikidata by that name. Check the spelling (an abbreviation must be exact), try the full name, or leave it: a small one needs no Wikidata.</li>}
+          {found.map((k) => (
+            <li key={k.qid} className="known small">
+              <span className="known-text"><b>{k.name}</b><span className="sub">{[k.about, k.match && `also called ${k.match}`].filter(Boolean).join(" · ")}</span></span>
+              <span className="about-do">
+                <a className="btn small ghost" href={`https://www.wikidata.org/wiki/${k.qid}`} target="_blank" rel="noopener noreferrer" title="Its Wikidata page (a new tab)">{k.qid}</a>
+                <button type="button" className="btn small primary" onClick={() => take(k)} disabled={getting !== null}>{getting === k.qid ? "Getting it…" : "This one"}</button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {problem && <Problem text={problem} />}
+    </div>
+  );
+}
+
+/** What Wikidata said, to check before saving: the name to use (of its names), the short name, the logo. */
+function Described({ org, name, setName, short, setShort, place, setPlace }: {
+  org: Org; name: string; setName: (n: string) => void; short: string; setShort: (n: string) => void; place: string; setPlace: (p: string) => void;
+}) {
+  return (
+    <div className="wd-found">
+      {org.logo && <img src={org.logo} alt="" className="org-logo" width={64} height={64} />}
+      <div className="wd-found-text">
+        <p><b>{org.name}</b> <span className="sub">{[org.about, org.founded && `since ${org.founded}`, [org.city, org.country].filter(Boolean).join(", ")].filter(Boolean).join(" · ")}</span></p>
+        {org.names.length > 1 && (
+          <label className="sub">Name to use <select value={name} onChange={(e) => setName(e.target.value)}>
+            {[...new Set([name, ...org.names])].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
+        )}
+        <label className="sub">Short name <input value={short} onChange={(e) => setShort(e.target.value)} maxLength={30} placeholder="ONEE" list={`short-${org.qid}`} />
+          <datalist id={`short-${org.qid}`}>{org.short_names.map((n) => <option key={n} value={n} />)}</datalist></label>
+        {org.city && place !== org.city && <p className="note">Its headquarters are in {org.city}. The town here is where they were{place ? ` (${place})` : ""}: <button type="button" className="btn small ghost" onClick={() => setPlace(org.city)}>Use {org.city}</button></p>}
+      </div>
+    </div>
+  );
+}
+
+/** Its other names, without its name and short name, and without those that differ only by capitals or accents. */
+const flat = (n: string) => n.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const others = (c: { name: string; short_name: string; aka: string[] }) => {
+  const seen = new Set([flat(c.name), flat(c.short_name)]);
+  return c.aka.filter((a) => { const f = flat(a); if (!f || seen.has(f)) return false; seen.add(f); return true; });
+};
+
+const describe = (o: Org, short: string): Described => ({ wikidata: o.qid, short_name: short, aka: o.aka, about: o.about, website: o.website, logo: o.logo ?? "" });
 
 function useKinds() {
   return useData<Kinds>("/people-kinds", 3_600_000).data;
@@ -129,8 +224,8 @@ export function LinksPanel({ id, name, links, sites, busy, act }: {
 
 // ---- a person's circles ----------------------------------------------------------------------------------------
 
-type NewCircle = { name: string; kind: string; place: string; wikidata?: string; parent?: number; parent_name?: string };
-type Wanted = { circle?: number; new?: NewCircle; role: string; since: string; until: string; name: string; kind: string; place: string; parent_name: string };
+type NewCircle = { name: string; kind: string; place: string; wikidata?: string; parent?: number; parent_name?: string } & Partial<Omit<Described, "wikidata">>;
+type Wanted = { circle?: number; new?: NewCircle; role: string; since: string; until: string; name: string; kind: string; place: string; parent_name: string; short_name?: string };
 
 /** Where someone is known from: one line per circle and role, with the dates (a year or a month): a classmate
  * (2008–2011), then a coworker (since 2016), is two lines. Now (a start, no end) comes first. */
@@ -141,7 +236,7 @@ export function CirclesPanel({ id, name, circles, together, busy, act }: {
   const [list, setList] = useState<Wanted[]>([]);
   const [adding, setAdding] = useState(false);
   const mine = (c: Membership[]): Wanted[] => c.map((m) => ({ circle: m.circle, role: m.role, since: m.since, until: m.until, name: m.name,
-    kind: m.kind, place: m.place, parent_name: m.parent_name }));
+    kind: m.kind, place: m.place, parent_name: m.parent_name, short_name: m.short_name }));
   useEffect(() => { setList(mine(circles)); setAdding(false); }, [circles]);
   const sig = (w: Wanted[]) => w.map((x) => [x.circle ?? x.name, x.role, x.since, x.until].join("|")).join();
   const dirty = sig(list) !== sig(mine(circles));
@@ -151,7 +246,7 @@ export function CirclesPanel({ id, name, circles, together, busy, act }: {
     circles: list.map((w) => ({ circle: w.circle, new: w.circle ? undefined : w.new, role: w.role, since: w.since, until: w.until })) }) }));
   const first = name ? name.split(" ")[0] : "them";
   const now = circles.filter((m) => m.now);
-  const whole = (w: { name: string; parent_name: string }) => (w.parent_name ? `${w.name}, ${w.parent_name}` : w.name);
+  const whole = (w: { name: string; parent_name: string; short_name?: string }) => (w.parent_name ? `${brief(w)}, ${w.parent_name}` : brief(w));
   return (
     <section className="about circles" aria-labelledby="circles-h">
       <div className="about-head">
@@ -171,7 +266,7 @@ export function CirclesPanel({ id, name, circles, together, busy, act }: {
               <li key={`${w.circle ?? w.name}-${w.role}-${i}`}>
                 <span className="circle-role">{role(w.role)}</span>
                 <Icon size={15} aria-hidden className="sub" />
-                <span><b>{whole(w)}</b>{w.place ? `, ${w.place}` : ""} <span className="sub">{[kindLabel(w.kind), years(w)].filter(Boolean).join(" · ")}</span></span>
+                <span><b title={w.short_name ? w.name : undefined}>{whole(w)}</b>{w.place ? `, ${w.place}` : ""} <span className="sub">{w.short_name ? `${w.name} · ` : ""}{[kindLabel(w.kind), years(w)].filter(Boolean).join(" · ")}</span></span>
                 {w.circle && <a className="sub" href={`#/circles/${w.circle}`} title="Everyone in it">who else</a>}
                 <button type="button" className="icon-btn" aria-label={`Not in ${w.name} as ${role(w.role).toLowerCase()}`} onClick={() => setList(list.filter((_, j) => j !== i))} disabled={busy}><X size={12} /></button>
               </li>
@@ -225,7 +320,7 @@ function CirclePick({ kinds, onPick, placeholder, exclude = [] }: {
           return (
             <li key={c.id} role="option" aria-selected={false}>
               <button type="button" onClick={() => onPick(c)}>
-                <Icon size={16} aria-hidden /><span><b>{c.name}</b>{c.parent_name ? `, ${c.parent_name}` : ""} <span className="sub">{[c.place, kinds.circle_kinds.find((k) => k.id === c.kind)?.label,
+                <Icon size={16} aria-hidden /><span><b>{c.name}</b>{c.short_name ? ` (${c.short_name})` : ""}{c.parent_name ? `, ${c.parent_name}` : ""} <span className="sub">{[c.place, kinds.circle_kinds.find((k) => k.id === c.kind)?.label,
                   `${c.people} ${c.people === 1 ? "person" : "people"}`].filter(Boolean).join(" · ")}</span></span>
               </button>
             </li>
@@ -246,8 +341,8 @@ function CircleAdd({ kinds, onAdd, onCancel }: { kinds: Kinds; onAdd: (w: Wanted
   const [since, setSince] = useState("");
   const [until, setUntil] = useState("");
   const [alike, setAlike] = useState<Card[]>([]);
-  const [known, setKnown] = useState<Known[] | null | "asking">(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [org, setOrg] = useState<Org | null>(null);
+  const [finding, setFinding] = useState(false);
   const [partOf, setPartOf] = useState(false);
   // Names alike, as the new one's name, kind and town are typed.
   useEffect(() => {
@@ -259,18 +354,13 @@ function CircleAdd({ kinds, onAdd, onCancel }: { kinds: Kinds; onAdd: (w: Wanted
   const kind = picked?.kind ?? newOne?.kind ?? "school";
   const roles = [...(kinds.circle_kinds.find((k) => k.id === kind)?.roles ?? []), ...kinds.roles.map((r) => r.id)].filter((r, i, a) => a.indexOf(r) === i);
   const ok = (picked || newOne?.name.trim()) && roleId && DATE.test(since) && DATE.test(until) && !(since && until && (until.length === 7 ? until : `${until}-12`) < (since.length === 7 ? since : `${since}-01`));
-  const ask = async () => {
-    if (!newOne?.name.trim()) return;
-    setKnown("asking"); setProblem(null);
-    try { setKnown(await request<Known[]>(`/circles/known?q=${encodeURIComponent(newOne.name.trim())}`)); }
-    catch (e) { setProblem(said(e)); setKnown(null); }
-  };
   const finish = () => {
     if (!ok) return;
     if (picked) { onAdd({ circle: picked.circle, role: roleId, since, until, name: picked.name, kind: picked.kind, place: picked.place, parent_name: picked.parent_name }); return; }
     const n = newOne!;
-    onAdd({ new: { name: n.name.trim(), kind: n.kind, place: n.place.trim(), wikidata: n.wikidata || undefined, parent: n.parent, parent_name: n.parent ? undefined : n.parent_name },
-      role: roleId, since, until, name: n.name.trim(), kind: n.kind, place: n.place.trim(), parent_name: n.parent_label ?? n.parent_name ?? "" });
+    const told = org ? describe(org, n.short_name ?? "") : null;
+    onAdd({ new: { name: n.name.trim(), kind: n.kind, place: n.place.trim(), parent: n.parent, parent_name: n.parent ? undefined : n.parent_name, ...(told ?? {}), wikidata: told?.wikidata || undefined },
+      role: roleId, since, until, name: n.name.trim(), kind: n.kind, place: n.place.trim(), parent_name: n.parent_label ?? n.parent_name ?? "", short_name: told?.short_name });
   };
   if (!picked && !newOne) {
     return (
@@ -286,7 +376,7 @@ function CircleAdd({ kinds, onAdd, onCancel }: { kinds: Kinds; onAdd: (w: Wanted
     <form className="circle-form" onSubmit={(e) => { e.preventDefault(); finish(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
       {picked ? <b>{picked.name}{picked.parent_name ? `, ${picked.parent_name}` : ""}{picked.place ? ` (${picked.place})` : ""}</b> : newOne && (
         <>
-          <label className="sub">Name <input value={newOne.name} onChange={(e) => setNewOne({ ...newOne, name: e.target.value, wikidata: undefined })} maxLength={120} /></label>
+          <label className="sub">Name <input value={newOne.name} onChange={(e) => setNewOne({ ...newOne, name: e.target.value })} maxLength={120} /></label>
           <label className="sub">What it is
             <select value={newOne.kind} onChange={(e) => { setNewOne({ ...newOne, kind: e.target.value }); setRole(""); }}>
               {kinds.circle_kinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
@@ -308,25 +398,15 @@ function CircleAdd({ kinds, onAdd, onCancel }: { kinds: Kinds; onAdd: (w: Wanted
             </div>
           )}
           <div className="circle-part">
-            <span className="sub">Known organization</span>
-            {newOne.wikidata ? <span className="tree-chip">Wikidata {newOne.wikidata}<button type="button" className="icon-btn" aria-label="Not that one" onClick={() => setNewOne({ ...newOne, wikidata: undefined })}><X size={12} /></button></span>
-              : <button type="button" className="btn small ghost" onClick={ask} disabled={known === "asking" || !newOne.name.trim()} title="Asks Wikipedia with only the name typed">
-                <Globe size={14} aria-hidden />{known === "asking" ? "Asking Wikipedia…" : "Find it on Wikipedia (big companies, universities)"}</button>}
+            <span className="sub">Known organization <WikidataInfo /></span>
+            {org ? <span className="tree-chip">Wikidata {org.qid}<button type="button" className="icon-btn" aria-label="Not that one" onClick={() => { setOrg(null); setNewOne({ ...newOne, short_name: "" }); }}><X size={12} /></button></span>
+              : !finding && <button type="button" className="btn small ghost" onClick={() => setFinding(true)} disabled={!newOne.name.trim()}>
+                <Globe size={14} aria-hidden />Find it on Wikidata (ONEE, big companies, universities)</button>}
           </div>
-          {Array.isArray(known) && !newOne.wikidata && (
-            <ul className="known-list">
-              {known.length === 0 && <li className="name-list-head">Not on Wikipedia by that name: fine for a small one.</li>}
-              {known.map((k) => (
-                <li key={k.qid} className="known small">
-                  <span className="known-text"><b>{k.name}</b><span className="sub">{k.about}</span></span>
-                  <span className="about-do">
-                    <a className="btn small ghost" href={k.url} target="_blank" rel="noopener noreferrer">About</a>
-                    <button type="button" className="btn small" onClick={() => { setNewOne({ ...newOne, wikidata: k.qid, name: k.name }); setKnown(null); }}>This one</button>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+          {finding && !org && <WikidataPick initial={newOne.name} onCancel={() => setFinding(false)}
+            onPick={(o) => { setOrg(o); setFinding(false); setNewOne({ ...newOne, name: o.name, short_name: o.short_names[0] ?? "" }); }} />}
+          {org && <Described org={org} name={newOne.name} setName={(n) => setNewOne({ ...newOne, name: n })} short={newOne.short_name ?? ""}
+            setShort={(v) => setNewOne({ ...newOne, short_name: v })} place={newOne.place} setPlace={(v) => setNewOne({ ...newOne, place: v })} />}
           {alike.length > 0 && (
             <div className="circle-alike" role="status">
               <b>Is it one of these?</b> Using it keeps everyone in one place.
@@ -346,10 +426,9 @@ function CircleAdd({ kinds, onAdd, onCancel }: { kinds: Kinds; onAdd: (w: Wanted
         <label className="sub">Since <input value={since} onChange={(e) => setSince(e.target.value.trim())} maxLength={7} placeholder="2008 or 2008-09" aria-invalid={!DATE.test(since)} /></label>
         <label className="sub">Until <input value={until} onChange={(e) => setUntil(e.target.value.trim())} maxLength={7} placeholder="still there" aria-invalid={!DATE.test(until)} /></label>
       </span>
-      {problem && <Problem text={problem} />}
       <span className="about-do">
         <button className="btn primary small" disabled={!ok}><Plus size={14} aria-hidden />Add</button>
-        <button type="button" className="btn small ghost" onClick={() => { setPicked(null); setNewOne(null); setKnown(null); }}>Back</button>
+        <button type="button" className="btn small ghost" onClick={() => { setPicked(null); setNewOne(null); setOrg(null); }}>Back</button>
         <button type="button" className="btn small ghost" onClick={onCancel}>Cancel</button>
       </span>
       <p className="note">A year (2008) or a month (2008-09); no end if they are still there. Add it once for each role: a classmate, then a coworker, is two lines. Saved with Save below.</p>
@@ -451,10 +530,10 @@ export function OrganizationsPage({ admin }: { admin: boolean }) {
               return (
                 <li key={c.id} className={on ? "on" : ""}>
                   <input type="checkbox" checked={on} onChange={() => toggle(c)} aria-label={`Who was at ${c.name}`} />
-                  <Icon size={16} aria-hidden />
-                  <a href={`#/circles/${c.id}`}><b>{c.name}</b></a>
+                  {c.logo ? <img src={c.logo} alt="" className="org-logo small" width={20} height={20} loading="lazy" /> : <Icon size={16} aria-hidden />}
+                  <a href={`#/circles/${c.id}`}><b>{c.name}</b>{c.short_name ? ` (${c.short_name})` : ""}</a>
                   <span className="sub">{[c.parent_name && `part of ${c.parent_name}`, c.place, kindLabel(c.kind), `${fmt(c.people)} ${c.people === 1 ? "person" : "people"}`,
-                    c.parts ? `${c.parts} ${c.parts === 1 ? "part" : "parts"}` : "", c.wikidata && "known (Wikidata)"].filter(Boolean).join(" · ")}</span>
+                    c.parts ? `${c.parts} ${c.parts === 1 ? "part" : "parts"}` : "", c.wikidata && "on Wikidata"].filter(Boolean).join(" · ")}</span>
                 </li>
               );
             })}
@@ -524,7 +603,13 @@ export function CirclePage({ id, admin }: { id: number; admin: boolean }) {
         {data && kinds && (
           <>
             <div className="about-head">
-              <h2>{data.name}{data.place ? <span className="sub">, {data.place}</span> : null}</h2>
+              <div className="org-head">
+                {data.logo && <img src={data.logo} alt={`${brief(data)} logo`} className="org-logo" width={56} height={56} />}
+                <div>
+                  <h2>{data.name}{data.short_name ? <span className="org-short">{data.short_name}</span> : null}{data.place ? <span className="sub">, {data.place}</span> : null}</h2>
+                  {data.about && <p className="sub">{data.about}</p>}
+                </div>
+              </div>
               {admin && !editing && (
                 <span className="about-do">
                   <button className="btn small" onClick={() => setEditing(true)} disabled={busy}><Pencil size={14} aria-hidden />Change</button>
@@ -534,7 +619,10 @@ export function CirclePage({ id, admin }: { id: number; admin: boolean }) {
               )}
             </div>
             <p className="sub">{kinds.circle_kinds.find((k) => k.id === data.kind)?.label} · {data.people.length} {data.people.length === 1 ? "line" : "lines"}
-              {data.wikidata && <> · <a href={`https://www.wikidata.org/wiki/${data.wikidata}`} target="_blank" rel="noopener noreferrer">Wikidata {data.wikidata}</a></>}</p>
+              {data.website && <> · <a href={data.website} target="_blank" rel="noopener noreferrer">{data.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</a></>}
+              {data.wikidata ? <> · <a href={`https://www.wikidata.org/wiki/${data.wikidata}`} target="_blank" rel="noopener noreferrer">Wikidata {data.wikidata}</a> <WikidataInfo /></>
+                : admin && <> · not linked to Wikidata <WikidataInfo /> (Change finds it)</>}
+              {others(data).length > 0 && <> · also called {others(data).slice(0, 4).join(", ")}</>}</p>
             {note}
             {editing && <CircleEdit circle={data} kinds={kinds} busy={busy} onCancel={() => setEditing(false)}
               onSave={(fields) => { setEditing(false); act(() => request<Done>(`/circles/${id}`, { method: "PUT", body: JSON.stringify(fields) })); }} />}
@@ -578,17 +666,29 @@ function CircleEdit({ circle, kinds, busy, onSave, onCancel }: {
   const [name, setName] = useState(circle.name);
   const [kind, setKind] = useState(circle.kind);
   const [place, setPlace] = useState(circle.place);
-  const [wikidata, setWikidata] = useState(circle.wikidata);
+  const [short, setShort] = useState(circle.short_name);
+  const [told, setTold] = useState<Described>({ wikidata: circle.wikidata, short_name: circle.short_name, aka: circle.aka, about: circle.about, website: circle.website, logo: circle.logo });
+  const [org, setOrg] = useState<Org | null>(null);
+  const [finding, setFinding] = useState(!circle.wikidata);
   const [parent, setParent] = useState<{ id: number; name: string } | null>(circle.parent ? { id: circle.parent, name: circle.parent_name } : null);
   const [picking, setPicking] = useState(false);
-  const ok = name.trim() && /^(Q[1-9]\d*)?$/i.test(wikidata.trim());
+  const ok = name.trim().length > 0;
+  const save = () => onSave({ name: name.trim(), kind, place: place.trim(), parent: parent?.id ?? null, ...told, short_name: short.trim() });
   return (
-    <form className="circle-form" onSubmit={(e) => { e.preventDefault(); if (ok) onSave({ name: name.trim(), kind, place: place.trim(), wikidata: wikidata.trim().toUpperCase(), parent: parent?.id ?? null }); }}
-      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
-      <label className="sub">Name <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoFocus /></label>
+    <form className="circle-form" onSubmit={(e) => { e.preventDefault(); if (ok) save(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
+      <div className="circle-part">
+        <span className="sub">Known organization <WikidataInfo /></span>
+        {told.wikidata ? <span className="tree-chip">Wikidata {told.wikidata}<button type="button" className="icon-btn" aria-label="Not linked to Wikidata"
+          onClick={() => { setTold(NOTHING); setOrg(null); setFinding(true); }}><X size={12} /></button></span>
+          : !finding && <button type="button" className="btn small ghost" onClick={() => setFinding(true)}><Globe size={14} aria-hidden />Find it on Wikidata</button>}
+      </div>
+      {finding && !told.wikidata && <WikidataPick initial={circle.short_name || circle.name} onCancel={() => setFinding(false)}
+        onPick={(o) => { setOrg(o); setFinding(false); setName(o.name); const s = short || o.short_names[0] || ""; setShort(s); setTold(describe(o, s)); }} />}
+      {org && <Described org={org} name={name} setName={setName} short={short} setShort={setShort} place={place} setPlace={setPlace} />}
+      <label className="sub">Name <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} /></label>
+      <label className="sub">Short name <input value={short} onChange={(e) => setShort(e.target.value)} maxLength={30} placeholder="ONEE, or nothing" /></label>
       <label className="sub">What it is <select value={kind} onChange={(e) => setKind(e.target.value)}>{kinds.circle_kinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></label>
-      <label className="sub">Town <input value={place} onChange={(e) => setPlace(e.target.value)} maxLength={80} /></label>
-      <label className="sub">Wikidata id <input value={wikidata} onChange={(e) => setWikidata(e.target.value)} maxLength={14} placeholder="Q95, or nothing" aria-invalid={!ok} /></label>
+      <label className="sub">Town <input value={place} onChange={(e) => setPlace(e.target.value)} maxLength={80} placeholder="where they were" /></label>
       <div className="circle-part"><span className="sub">Part of</span>
         {parent ? <span className="tree-chip">{parent.name}<button type="button" className="icon-btn" aria-label="Not part of it" onClick={() => setParent(null)}><X size={12} /></button></span>
           : !picking && <button type="button" className="btn small ghost" onClick={() => setPicking(true)}>Nothing: pick…</button>}

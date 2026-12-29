@@ -424,9 +424,21 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @api.get("/circles/known", tags=["People"])
     def circle_known(q: str):
-        """Known organizations for what was typed, from Wikipedia (only these words are sent)."""
+        """Known organizations for what was typed, from Wikidata, which knows their abbreviations and other names
+        (only these words are sent)."""
         try:
             return lookup.organizations(q[:120])
+        except lookup.Unreachable as error:
+            raise HTTPException(502, str(error)) from error
+
+    @api.get("/circles/known/{qid}", tags=["People"])
+    def circle_known_one(qid: str):
+        """One known organization from Wikidata: its names to choose from, short names, what it is, logo, site,
+        headquarters town and country."""
+        try:
+            return lookup.organization(qid)
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from error
         except lookup.Unreachable as error:
             raise HTTPException(502, str(error)) from error
 
@@ -440,7 +452,7 @@ def create_app(settings, schedule=True) -> FastAPI:
     @api.put("/circles/{circle_id}", tags=["People"], dependencies=[gate.need("admin")])
     def circle_edit(circle_id: int, body: dict, who=Depends(gate.principal)):
         """Admins: {name, kind, place, wikidata, parent}; what is left out stays."""
-        fields = {k: body[k] for k in ("name", "kind", "place", "wikidata", "parent") if k in body}
+        fields = {k: body[k] for k in ("name", "kind", "place", "wikidata", "parent", *circles.DESCRIBED) if k in body}
         return done(people_call(lambda c: circles.edit(c, circle_id, fields, who.name)))
 
     @api.post("/circles/{circle_id}/merge", tags=["People"], dependencies=[gate.need("admin")])

@@ -55,9 +55,15 @@ CREATE TABLE IF NOT EXISTS circle_different (
     PRIMARY KEY (a, b)
 );
 """
-# Added later: the circle it is part of, and its Wikidata id (Q...).
-COLUMNS = (("parent_id", "INTEGER"), ("wikidata", "TEXT NOT NULL DEFAULT ''"))
-CIRCLE_COLUMNS = "id, name, kind, place, created, by_whom, parent_id, wikidata"
+# Added later: the circle it is part of, its Wikidata id (Q...), and what Wikidata says of it: its short name
+# (ONEE), other names (one per line), what it is, its site and logo (a small Wikimedia picture, through photoindex).
+COLUMNS = (("parent_id", "INTEGER"), ("wikidata", "TEXT NOT NULL DEFAULT ''"), ("short_name", "TEXT NOT NULL DEFAULT ''"),
+           ("aka", "TEXT NOT NULL DEFAULT ''"), ("about", "TEXT NOT NULL DEFAULT ''"), ("website", "TEXT NOT NULL DEFAULT ''"),
+           ("logo", "TEXT NOT NULL DEFAULT ''"))
+CIRCLE_COLUMNS = "id, name, kind, place, created, by_whom, parent_id, wikidata, short_name, aka, about, website, logo"
+DESCRIBED = ("short_name", "aka", "about", "website", "logo")
+LOGO = re.compile(r"^/api/v1/shown/picture\?u=https%3A%2F%2F(upload|thumb)\.wikimedia\.org%2F[A-Za-z0-9%._~-]+$")
+WEBSITE = re.compile(r"^https?://[^\s/]+\.[^\s]+$")
 KINDS = {"school": "School or class", "work": "Workplace", "club": "Club or team", "home": "Neighbourhood or building",
          "other": "Other"}
 ROLES = {"classmate": "Classmate", "student": "Student", "teacher": "Teacher", "coworker": "Coworker",
@@ -189,7 +195,41 @@ def _root(connection, cid, parents):
 def _card(row, names):
     return {"id": row["id"], "name": row["name"], "kind": row["kind"], "place": row["place"],
             "wikidata": row["wikidata"] or "", "parent": row["parent_id"],
-            "parent_name": names.get(row["parent_id"], "") if row["parent_id"] else ""}
+            "parent_name": names.get(row["parent_id"], "") if row["parent_id"] else "",
+            "short_name": row["short_name"], "aka": [a for a in row["aka"].split("\n") if a], "about": row["about"],
+            "website": row["website"], "logo": row["logo"]}
+
+
+def _all_names(row):
+    """Every name it goes by: its name, its short name, its other names."""
+    return [n for n in [row["name"], row["short_name"], *row["aka"].split("\n")] if n]
+
+
+def _described(fields, row=None):
+    """The fields Wikidata fills, checked: {short_name, aka, about, website, logo}."""
+    out = {}
+    for key in DESCRIBED:
+        if key not in fields:
+            out[key] = row[key] if row is not None else ""
+            continue
+        value = fields[key]
+        if key == "aka":
+            names = value if isinstance(value, list) else str(value or "").split("\n")
+            kept, seen = [], set()
+            for n in names[:20]:
+                n = _clean(n, 160, "Another name")
+                if n and plain(n) not in seen:  # one of names that differ only by capitals or accents
+                    seen.add(plain(n))
+                    kept.append(n)
+            value = "\n".join(kept)
+        else:
+            value = _clean(value, {"short_name": 30, "about": 300, "website": 300, "logo": 400}[key], key.replace("_", " ").capitalize())
+        if key == "website" and value and not WEBSITE.match(value):
+            raise _refused("Website: an address such as https://www.example.org.")
+        if key == "logo" and value and not LOGO.match(value):
+            raise _refused("Logo: only a Wikimedia picture, as Wikidata gives it.")
+        out[key] = value
+    return out
 
 
 def _names(connection):
@@ -208,7 +248,7 @@ def search(connection, text="", limit=30, kind=""):
     out = []
     for row in connection.execute(f"SELECT {CIRCLE_COLUMNS} FROM circles" + (" WHERE kind = ?" if kind else ""),
                                   (kind,) if kind else ()):
-        whole = " ".join([plain(row["name"]), plain(row["place"]), plain(names.get(row["parent_id"], "") or "")])
+        whole = " ".join([*(plain(n) for n in _all_names(row)), plain(row["place"]), plain(names.get(row["parent_id"], "") or "")])
         if words and not all(w in whole for w in words):
             continue
         below = descendants(connection, row["id"], parents)
@@ -231,9 +271,10 @@ def of_person(connection, pid):
     names = _names(connection)
     rows = [{"circle": r["id"], "name": r["name"], "kind": r["kind"], "place": r["place"], "wikidata": r["wikidata"] or "",
              "parent": r["parent_id"], "parent_name": names.get(r["parent_id"], "") if r["parent_id"] else "",
-             "role": r["role"], "since": r["since"], "until": r["until"], "now": bool(r["since"] and not r["until"])}
+             "role": r["role"], "since": r["since"], "until": r["until"], "now": bool(r["since"] and not r["until"]),
+             "short_name": r["short_name"], "logo": r["logo"]}
             for r in connection.execute(
-                "SELECT c.id, c.name, c.kind, c.place, c.wikidata, c.parent_id, m.role, m.since, m.until "
+                "SELECT c.id, c.name, c.kind, c.place, c.wikidata, c.parent_id, c.short_name, c.logo, m.role, m.since, m.until "
                 "FROM circle_members m JOIN circles c ON c.id = m.circle_id WHERE m.person_id = ?", (int(pid),))]
     rows.sort(key=lambda r: (not r["now"], -_month(r["until"], True), -_month(r["since"], False), r["name"]))
     return rows
@@ -335,7 +376,7 @@ def similar(connection, name, kind, place="", limit=5):
     place = plain(place)
     out = []
     for row in connection.execute(f"SELECT {CIRCLE_COLUMNS} FROM circles WHERE kind = ?", (kind,)):
-        if alike(name, row["name"]) and (not place or not plain(row["place"]) or plain(row["place"]) == place):
+        if any(alike(name, n) for n in _all_names(row)) and (not place or not plain(row["place"]) or plain(row["place"]) == place):
             out.append(row)
     names = _names(connection)
     counts = dict(connection.execute("SELECT circle_id, COUNT(DISTINCT person_id) FROM circle_members GROUP BY circle_id"))
@@ -362,7 +403,7 @@ def duplicates(connection):
                 continue
             if b["id"] in ancestors(connection, a["id"], parents) or a["id"] in ancestors(connection, b["id"], parents):
                 continue
-            if (a["wikidata"] and a["wikidata"] == b["wikidata"]) or alike(a["name"], b["name"]):
+            if (a["wikidata"] and a["wikidata"] == b["wikidata"]) or any(alike(x, y) for x in _all_names(a) for y in _all_names(b)):
                 out.append({"a": {**_card(a, names), "people": counts.get(a["id"], 0)},
                             "b": {**_card(b, names), "people": counts.get(b["id"], 0)}})
     return out[:200]
@@ -450,6 +491,7 @@ def _find_or_make(connection, new, by, now, depth=0):
         parent = found["id"]
     elif new.get("parent_name") and depth == 0:
         parent = _find_or_make(connection, {"name": new["parent_name"], "kind": kind, "place": place}, by, now, 1)
+    told = _described(new) if wikidata else {k: "" for k in DESCRIBED}
     if wikidata:
         found = connection.execute("SELECT id FROM circles WHERE wikidata = ?", (wikidata,)).fetchone()
         if found:
@@ -458,10 +500,12 @@ def _find_or_make(connection, new, by, now, depth=0):
                                "AND parent_id IS ?", (name, kind, place, parent)).fetchone()
     if found:
         if wikidata:
-            connection.execute("UPDATE circles SET wikidata = ? WHERE id = ? AND wikidata = ''", (wikidata, found["id"]))
+            connection.execute("UPDATE circles SET wikidata = ?, short_name = ?, aka = ?, about = ?, website = ?, logo = ? "
+                               "WHERE id = ? AND wikidata = ''", (wikidata, *[told[k] for k in DESCRIBED], found["id"]))
         return found["id"]
-    return connection.execute("INSERT INTO circles (name, kind, place, created, by_whom, parent_id, wikidata) "
-                              "VALUES (?, ?, ?, ?, ?, ?, ?)", (name, kind, place, now, by, parent, wikidata)).lastrowid
+    return connection.execute(
+        "INSERT INTO circles (name, kind, place, created, by_whom, parent_id, wikidata, short_name, aka, about, website, logo) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (name, kind, place, now, by, parent, wikidata, *[told[k] for k in DESCRIBED])).lastrowid
 
 
 def _said(connection, cid):
@@ -534,7 +578,8 @@ def _one(connection, cid):
 
 
 def edit(connection, cid, fields, by):
-    """An admin changes a circle: {name, kind, place, wikidata, parent (id or null)}; what is left out stays."""
+    """An admin changes a circle: {name, kind, place, wikidata, parent (id or null), short_name, aka, about,
+    website, logo}; what is left out stays."""
     from . import people as P
     ensure(connection)
     with db.transaction(connection):
@@ -558,10 +603,12 @@ def edit(connection, cid, fields, by):
             other = connection.execute("SELECT name FROM circles WHERE wikidata = ? AND id != ?", (wikidata, row["id"])).fetchone()
             if other:
                 raise P.Refused(f"{other['name']} has that Wikidata id: merge the two instead.")
+        told = _described(fields, row)
         people = _scope_circles(connection, [row["id"]])
         before = P._snap(connection, people, [])
-        connection.execute("UPDATE circles SET name = ?, kind = ?, place = ?, wikidata = ?, parent_id = ? WHERE id = ?",
-                           (name, kind, place, wikidata, parent, row["id"]))
+        connection.execute("UPDATE circles SET name = ?, kind = ?, place = ?, wikidata = ?, parent_id = ?, short_name = ?, aka = ?, "
+                           "about = ?, website = ?, logo = ? WHERE id = ?",
+                           (name, kind, place, wikidata, parent, *[told[k] for k in DESCRIBED], row["id"]))
         said = row["name"] if name == row["name"] else f"{row['name']} → {name}"
         return P._record(connection, f"Circle changed: {said}", by, people, [], before, key="")
 
@@ -593,7 +640,8 @@ def merge(connection, source, target, by):
         connection.execute("UPDATE circles SET parent_id = ? WHERE parent_id = ?", (b["id"], a["id"]))
         if a["wikidata"] and not b["wikidata"]:
             connection.execute("UPDATE circles SET wikidata = '' WHERE id = ?", (a["id"],))
-            connection.execute("UPDATE circles SET wikidata = ? WHERE id = ?", (a["wikidata"], b["id"]))
+            connection.execute("UPDATE circles SET wikidata = ?, short_name = ?, aka = ?, about = ?, website = ?, logo = ? WHERE id = ?",
+                               (a["wikidata"], *[a[k] for k in DESCRIBED], b["id"]))
         if not b["place"] and a["place"]:
             connection.execute("UPDATE circles SET place = ? WHERE id = ?", (a["place"], b["id"]))
         connection.execute("DELETE FROM circles WHERE id = ?", (a["id"],))

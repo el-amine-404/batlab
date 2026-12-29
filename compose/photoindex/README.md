@@ -228,7 +228,12 @@ picture once zoomed). All of it in the history.
 - `circles.py`, tables `circles`, `circle_members`, `circle_different`: organizations, as circles: a school
   or class, a workplace, a club, a neighbourhood or building (one per place lived). A circle can be part of
   another (a class of a school, an office of a company; `parent_id`): everyone in its parts is in it too. A
-  known one has its Wikidata id (found on Wikipedia with only the name typed), so it is there once.
+  known one has its Wikidata id, so it is there once: Find it on Wikidata (when adding one, or Change for
+  an admin) searches Wikidata with only the name typed, abbreviations and other names too (ONEE finds the
+  Office national de l'électricité et de l'eau potable, Q3349644). The one picked fills its name (chosen
+  among its labels and Wikipedia titles), short name, other names, what it is, website and logo (a small
+  Wikimedia picture, through photoindex), all checked before saving; its headquarters' town is offered,
+  the town kept being where the person was. Search and names alike use every name it goes by.
 - A person is in one with a role (classmate, student, teacher, coworker, manager, neighbour, member) and
   dates, a year (2008) or a month (2008-09), as many times as it was true: a classmate, later a coworker,
   is two lines, so no new kind of person is needed. A start with no end is now, shown first on their page

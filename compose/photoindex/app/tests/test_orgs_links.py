@@ -134,6 +134,25 @@ class OrganizationsTest(unittest.TestCase):
         people.undo(self.c, gone.change, "admin")
         self.assertEqual([m["name"] for m in circles.of_person(self.c, self.ids(self.anna))], ["Acme Testville"])
 
+    def test_what_wikidata_says_is_kept_and_found_by_its_short_name(self):
+        logo = "/api/v1/shown/picture?u=https%3A%2F%2Fthumb.wikimedia.org%2Fwikipedia%2Fcommons%2Fthumb%2Fa%2Fab%2FX.png%2F250px-X.png"
+        circles.set_for(self.c, self.anna, [{"new": {"name": "Office national de test", "kind": "work", "wikidata": "Q100",
+                                                     "short_name": "ONT", "aka": ["Office National de Test", "ONT"],
+                                                     "about": "a made-up office", "logo": logo}, "role": "coworker"}], "t")
+        found = circles.search(self.c, "ont")
+        self.assertEqual([(c["name"], c["short_name"], c["aka"], c["logo"]) for c in found],
+                         [("Office national de test", "ONT", ["Office National de Test", "ONT"], logo)])
+        self.assertEqual([c["name"] for c in circles.similar(self.c, "ONT", "work")], ["Office national de test"])
+        cid = found[0]["id"]
+        circles.edit(self.c, cid, {"short_name": "ONTE", "website": "https://ont.example"}, "admin")
+        self.assertEqual((circles.members(self.c, cid)["short_name"], circles.members(self.c, cid)["website"]), ("ONTE", "https://ont.example"))
+        for bad in ({"logo": "https://elsewhere.example/x.png"}, {"website": "javascript:alert(1)"}, {"short_name": "x" * 40}):
+            with self.assertRaises(people.Refused):
+                circles.edit(self.c, cid, bad, "admin")
+        # Undone, the short name is back.
+        people.undo(self.c, people.history(self.c)[0]["id"], "admin")
+        self.assertEqual(circles.members(self.c, cid)["short_name"], "ONT")
+
     def test_a_part_keeps_its_whole_and_the_whole_goes_with_its_last_part(self):
         done = circles.set_for(self.c, self.anna, [{"new": {"name": "Rabat office", "kind": "work", "parent_name": "Acme"},
                                                     "role": "coworker"}], "t")

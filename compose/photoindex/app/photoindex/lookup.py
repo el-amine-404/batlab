@@ -22,6 +22,7 @@ import urllib.request
 AGENT = "photoindex/1.0 (self-hosted photo index)"
 WIKIPEDIA = "https://en.wikipedia.org/w/api.php"
 WIKIDATA = "https://www.wikidata.org/w/api.php"
+COMMONS = "https://commons.wikimedia.org/w/api.php"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 OSM_PAGE = "https://www.openstreetmap.org/{}/{}"
 # Nominatim's rule: at most one question a second, from the whole of photoindex.
@@ -56,6 +57,7 @@ class Unreachable(RuntimeError):
 
 _kept, _lock = {}, threading.Lock()
 _osm_lock, _osm_last = threading.Lock(), [0.0]
+_wd_lock, _wd_last, WD_GAP = threading.Lock(), [0.0], 0.35
 
 
 def _get(url, params):
@@ -64,11 +66,15 @@ def _get(url, params):
         hit = _kept.get(key)
         if hit and hit[0] > time.time():
             return hit[1]
-    source = "OpenStreetMap" if url == NOMINATIM else "Wikipedia"
+    source = {NOMINATIM: "OpenStreetMap", WIKIDATA: "Wikidata", COMMONS: "Wikimedia Commons"}.get(url, "Wikipedia")
     if url == NOMINATIM:  # one at a time, a second apart
         with _osm_lock:
             time.sleep(max(0.0, _osm_last[0] + OSM_GAP - time.time()))
             _osm_last[0] = time.time()
+    elif url in (WIKIDATA, COMMONS):  # a little apart: it says too many when asked several times at once
+        with _wd_lock:
+            time.sleep(max(0.0, _wd_last[0] + WD_GAP - time.time()))
+            _wd_last[0] = time.time()
     request = urllib.request.Request(key, headers={"User-Agent": AGENT, "Accept": "application/json"})
     for attempt in range(2):
         try:
@@ -267,24 +273,97 @@ def search(text, city="", country="", get=_get):
             "found": found[:10], "problem": " ".join(problems)}
 
 
+# What a found item is not, when an organization is looked for (a word, a name, a page of links).
+NOT_ORGS = re.compile(r"\b(given name|family name|surname|word|letter|disambiguation|wikimedia|scientific article|"
+                      r"genus|species|album|song|single by|episode)\b", re.I)
+
+
 def organizations(text, get=_get):
-    """Known organizations for what was typed (a company, a university, a club), from Wikipedia: [{qid, name,
-    about, picture, url}]. Only the words typed are sent. Names unlike what was typed are left out."""
+    """Known organizations for what was typed (ONEE, a company, a university, a club), from Wikidata, which
+    knows their other names and abbreviations: [{qid, name, about, match}], those whose other name is what
+    was typed first. Only the words typed are sent."""
     text = " ".join(str(text or "").split())[:120]
     if not text:
         return []
-    data = get(WIKIPEDIA, {
-        "action": "query", "format": "json", "formatversion": "2", "generator": "search", "gsrsearch": text,
-        "gsrlimit": "10", "prop": "pageimages|description|pageprops|info", "piprop": "thumbnail", "pithumbsize": "160",
-        "ppprop": "wikibase_item", "inprop": "url"})
+    found, seen = [], set()
+    for language in ("en", "fr"):
+        data = get(WIKIDATA, {"action": "wbsearchentities", "format": "json", "search": text, "language": language,
+                              "uselang": "en", "type": "item", "limit": "10"})
+        for row in data.get("search") or []:
+            qid, about = row.get("id", ""), row.get("description") or ""
+            if not QID.fullmatch(qid) or qid in seen or NOT_ORGS.search(about) or (row.get("label") or "").startswith("Category:"):
+                continue
+            seen.add(qid)
+            match = row.get("match") or {}
+            found.append({"qid": qid, "name": row.get("label") or match.get("text") or qid, "about": about,
+                          "match": match.get("text", "") if match.get("type") == "alias" else "",
+                          "exact": _plain(match.get("text", "")) == _plain(text)})
+    found.sort(key=lambda f: not f.pop("exact"))
+    return found[:10]
+
+
+QID = re.compile(r"Q\d{1,12}")
+
+
+def _commons_thumb(name, get, width=160):
+    """A Wikimedia Commons file's small picture (PNG for an SVG), as Commons gives its address; None if it can't."""
+    try:
+        data = get(COMMONS, {"action": "query", "format": "json", "formatversion": "2", "titles": f"File:{name}",
+                             "prop": "imageinfo", "iiprop": "url", "iiurlwidth": str(width)})
+    except Unreachable:
+        return None
+    pages = (data.get("query") or {}).get("pages") or [{}]
+    info = (pages[0].get("imageinfo") or [{}])[0]
+    return info.get("thumburl") or None
+
+
+def _text_claims(entity, prop):
     out = []
-    for page in sorted((data.get("query") or {}).get("pages") or [], key=lambda p: p.get("index", 99)):
-        qid = (page.get("pageprops") or {}).get("wikibase_item")
-        if not qid or _match(text, page["title"]) < 0.5:
-            continue
-        out.append({"qid": qid, "name": page["title"], "about": page.get("description") or "",
-                    "picture": _picture((page.get("thumbnail") or {}).get("source")), "url": page.get("fullurl") or ""})
-    return out[:8]
+    for claim in (entity.get("claims") or {}).get(prop, []):
+        value = (claim.get("mainsnak") or {}).get("datavalue", {}).get("value")
+        if isinstance(value, str):
+            out.append(value)
+        elif isinstance(value, dict) and isinstance(value.get("text"), str):
+            out.append(value["text"])
+    return out
+
+
+def organization(qid, get=_get):
+    """One known organization: {qid, name, names (its labels and Wikipedia titles, to choose from), short_names,
+    aka, about, website, logo, city (its headquarters), country, founded, url, wikidata_url}."""
+    if not QID.fullmatch(str(qid)):
+        raise ValueError("A Wikidata id: Q95.")
+    data = get(WIKIDATA, {"action": "wbgetentities", "format": "json", "ids": qid, "languages": "en|fr",
+                          "props": "labels|aliases|descriptions|claims|sitelinks/urls", "sitefilter": "enwiki|frwiki"})
+    entity = (data.get("entities") or {}).get(qid)
+    if not entity or "missing" in entity:
+        raise ValueError("Not on Wikidata.")
+    labels = [v["value"] for k, v in sorted((entity.get("labels") or {}).items())]
+    sites = entity.get("sitelinks") or {}
+    titles = [urllib.parse.unquote(v["url"].rsplit("/", 1)[-1]).replace("_", " ") for k, v in sorted(sites.items()) if v.get("url")]
+    aliases = [a["value"] for v in (entity.get("aliases") or {}).values() for a in v]
+    names = list(dict.fromkeys(titles + labels))
+    short = list(dict.fromkeys(_text_claims(entity, "P1813")
+                               + [a for a in aliases if a.isupper() and 2 <= len(a) <= 12 and " " not in a]))
+    descriptions = entity.get("descriptions") or {}
+    about = (descriptions.get("en") or descriptions.get("fr") or {}).get("value", "")
+    logo = (_text_claims(entity, "P154") or _text_claims(entity, "P18") or [None])[0]
+    places = (_claims(entity, "P159")[:1] or []) + _claims(entity, "P17")[:1]
+    named = {}
+    if places:
+        found = get(WIKIDATA, {"action": "wbgetentities", "format": "json", "ids": "|".join(places), "props": "labels",
+                               "languages": "en"}).get("entities") or {}
+        named = {k: _label(v) for k, v in found.items()}
+    head, country = _claims(entity, "P159")[:1], _claims(entity, "P17")[:1]
+    founded = next((c["mainsnak"]["datavalue"]["value"]["time"][1:5] for c in (entity.get("claims") or {}).get("P571", [])
+                    if c.get("mainsnak", {}).get("datavalue")), "")
+    return {"qid": qid, "name": names[0] if names else qid, "names": names, "short_names": short,
+            "aka": list(dict.fromkeys(aliases + labels)), "about": about,
+            "website": (_text_claims(entity, "P856") or [""])[0],
+            "logo": _picture(_commons_thumb(logo, get)) if logo else None,
+            "city": named.get(head[0], "") if head else "", "country": named.get(country[0], "") if country else "",
+            "founded": founded, "url": (sites.get("enwiki") or sites.get("frwiki") or {}).get("url", ""),
+            "wikidata_url": f"https://www.wikidata.org/wiki/{qid}"}
 
 
 def _entities(ids, props, get):
