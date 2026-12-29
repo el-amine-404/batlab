@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import addfaces, borders, browse, circles, exif, links, filtered, lookup, nearby, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
+from . import addfaces, borders, browse, circles, details, exif, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -260,6 +260,103 @@ def create_app(settings, schedule=True) -> FastAPI:
             raise HTTPException(404, "No such photo or video.")
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
+    def _file(c, file_id):
+        row = c.execute("SELECT f.id, f.path, f.kind, f.size, f.mtime_ns, m.date_taken, m.date_offset, m.date_tag, m.live_id "
+                        "FROM files f LEFT JOIN meta m ON m.file_id = f.id WHERE f.id = ? AND f.present = 1 "
+                        "AND f.kind IN ('photo', 'video')", (int(file_id),)).fetchone()
+        if not row:
+            raise HTTPException(404, "No such photo or video.")
+        return row
+
+    seen_details, seen_probe = {}, {}
+    details_lock = threading.Lock()
+
+    def _probe(path, stamp):
+        with details_lock:
+            if (path, stamp) in seen_probe:
+                return seen_probe[(path, stamp)]
+        info = play.probe(path)
+        with details_lock:
+            if len(seen_probe) > 256:
+                seen_probe.pop(next(iter(seen_probe)))
+            seen_probe[(path, stamp)] = info
+        return info
+
+    copies = play.Copies(os.path.join(os.path.dirname(settings.thumb_cache), "play"),
+                         temperature=lambda: thermal.read(sensor) if sensor else None,
+                         pause_at=settings.pause_at, resume_at=settings.resume_at)
+
+    @api.get("/files/{file_id}/details", tags=["Library"])
+    def file_details(file_id: int):
+        """Everything technical of a photo or video, in plain words with what each means: the file, the picture,
+        the camera and its settings, the video and its sound, how the camera was held (with the angles to draw
+        it); for a video, the type a browser is asked about to play it (play.codecs)."""
+        c = connection()
+        try:
+            row = _file(c, file_id)
+        finally:
+            c.close()
+        path = os.path.join(settings.library, row["path"])
+        stamp = f"{row['size']}-{row['mtime_ns']}"
+        with details_lock:
+            if (file_id, stamp) in seen_details:
+                return seen_details[(file_id, stamp)]
+        try:
+            tags = (read_tags([path], details.TAGS) or [{}])[0]
+        except (RuntimeError, OSError):
+            tags = {}
+        info = _probe(path, stamp) if row["kind"] == "video" else None
+        out = details.describe(row["kind"], row["path"], row["size"], row["mtime_ns"] / 1e9, tags, info, dict(row))
+        out["kind"] = row["kind"]
+        if info is not None:
+            out["play"] = {"type": play.codecs(info), "mime": play.mime(path),
+                           "copy": copies.ready(file_id, stamp) is not None}
+        with details_lock:
+            if len(seen_details) > 256:
+                seen_details.pop(next(iter(seen_details)))
+            seen_details[(file_id, stamp)] = out
+        return out
+
+    @api.get("/files/{file_id}/video", tags=["Library"])
+    def file_video(file_id: int):
+        """The video file itself, sent in the ranges the player asks for (to start at once and skip)."""
+        c = connection()
+        try:
+            row = _file(c, file_id)
+        finally:
+            c.close()
+        if row["kind"] != "video":
+            raise HTTPException(404, "Not a video.")
+        path = os.path.join(settings.library, row["path"])
+        return FileResponse(path, media_type=play.mime(path), headers={"Cache-Control": "private, max-age=86400"})
+
+    @api.post("/files/{file_id}/play", tags=["Library"])
+    def file_play_ask(file_id: int):
+        """Asks for the copy a browser can play (H.264, made once on lab2): its state, and how far it is."""
+        c = connection()
+        try:
+            row = _file(c, file_id)
+        finally:
+            c.close()
+        if row["kind"] != "video":
+            raise HTTPException(404, "Not a video.")
+        path = os.path.join(settings.library, row["path"])
+        stamp = f"{row['size']}-{row['mtime_ns']}"
+        return copies.ask(file_id, stamp, path, _probe(path, stamp))
+
+    @api.get("/files/{file_id}/play.mp4", tags=["Library"])
+    def file_play(file_id: int):
+        """The copy a browser can play, once made (POST /files/{id}/play)."""
+        c = connection()
+        try:
+            row = _file(c, file_id)
+        finally:
+            c.close()
+        made = copies.ready(file_id, f"{row['size']}-{row['mtime_ns']}")
+        if not made:
+            raise HTTPException(404, "The copy isn't made yet.")
+        return FileResponse(made, media_type="video/mp4", headers={"Cache-Control": "private, max-age=86400"})
+
     maps = tiles.Maps(settings.maps)
 
     @api.get("/borders", tags=["Charts"])
@@ -390,6 +487,29 @@ def create_app(settings, schedule=True) -> FastAPI:
             return out
         return people_call(work)
 
+    items_by_id = {}
+
+    @api.get("/people/{key}/org-hints", tags=["People"])
+    def person_org_hints(key: str):
+        """Where they may have studied or worked, from their photos, to suggest when an organization is added:
+        the places named in their photos, the map's schools and workplaces near where they were on many days,
+        and the towns they were in. Worked out on lab2 (orghints.py)."""
+        key = person_key(key)
+        if not key.startswith("p"):
+            return {"named": [], "map": [], "towns": [], "photos": 0, "with_place": 0}
+        s = snap()
+        if items_by_id.get("snap") is not s:
+            items_by_id.update(snap=s, items={i.id: i for i in s.items})
+
+        def town_of(lat, lon):
+            city = outlines.at(lat, lon).get("city")
+            return borders.town(city["properties"]["name"]) if city else ""
+
+        def work(c):
+            shown.ensure(c)
+            return orghints.hints(c, items_by_id["items"], int(key[1:]), maps.get("detail"), town_of)
+        return people_call(work)
+
     @api.get("/people/{key}", tags=["People"])
     def person_faces(key: str, offset: int = 0, limit: int = 96):
         key = person_key(key)
@@ -447,6 +567,17 @@ def create_app(settings, schedule=True) -> FastAPI:
         """Schools of Morocco's official lists (the Ministry of Education's, kept on lab2) named so: every word
         typed, French or Arabic, those in the town given first. Nothing is asked of another server."""
         return people_call(lambda c: schools.search(c, q[:120], place[:80]))
+
+    @api.get("/circles/split", tags=["People"])
+    def circle_split(q: str = ""):
+        """What was typed as a name and a town when it ends with a town of Morocco's lists: EMSI casablanca →
+        {name: EMSI, place: Casablanca}."""
+        c = connection()
+        try:
+            name, place = schools.split(c, q[:200])
+        finally:
+            c.close()
+        return {"name": name, "place": place}
 
     @api.get("/circles/official/state", tags=["People"])
     def circle_official_state():

@@ -166,6 +166,36 @@ marked, out of the groups), or **not family** (a stranger in the background: kep
 one, out of the faces to name; a mark of its own, -2). The photo zooms (wheel, pinch, buttons; 2560 px
 picture once zoomed). All of it in the history.
 
+### The photo view, details and videos
+
+- One layout on a phone and a computer: a bar on top (close, where it is in the list, what the arrows go
+  through), the photo or video as big as the window allows with the arrows on it, then the name and folder,
+  short facts (date, place, resolution, camera, faces, filter), the actions in one row (Place, Details, Add
+  a face, Someone unseen, Strangers, Frames, Filter; a sideways scroll on a phone), and the panels.
+- **Details** (`details.py`, `GET /files/{id}/details`): everything technical, read with exiftool (and
+  ffprobe for a video), each with what it means: the file (format, size, dates, Live Photo); the picture
+  or the video's frame (resolution as shown, megapixels, shape, how it is stored turned, colour profile
+  and depth, HDR, compression); the camera (lens, focal length and its 35 mm equivalent, angle of view,
+  aperture, shutter, ISO, flash, exposure, software); the video (length, frame rate, codec, dynamic range
+  such as HLG or Dolby Vision, bit rate, sound); how it was held: the compass (GPSImgDirection), the tilt
+  from the horizon (Apple's AccelerationVector: gravity in the phone's axes), the horizon's tilt, which
+  camera. **How the camera saw it** draws it from the side (the height, the tilt, the view's top and bottom
+  to where they meet the ground, a slider for the height, which no phone records: 1.5 m to start with) and
+  from above (where it faced, how wide); the Place panel's map shows the same wedge.
+- **Videos** play in the page. A browser is asked whether it plays the file as it is (its exact codecs:
+  `play.codecs`, such as `hvc1.2.4.L120.B0` for an iPhone's HEVC Main 10): Safari plays iPhone videos as
+  they are, with seeking (`GET /files/{id}/video`, byte ranges). Else a copy it can play is made on lab2
+  (`play.py`, `POST /files/{id}/play`, then `play.mp4`): H.264 and AAC, the short side 1080 at most, the
+  index at the start (faststart, so it starts at once and seeks), HDR mapped to SDR. The coolest way first:
+  all on the Intel graphics chip (VA-API), else decoded there and filtered on the CPU (HDR), else libx264
+  on 2 threads, at nice 19; paused (SIGSTOP) above the heat gate and let go on below it, like the nightly
+  run. The page shows how far along it is. Copies are kept in `cache/play` (20 GB at most,
+  `PHOTOINDEX_PLAY_CACHE_GB`; the least recently watched go first) and named by the file's size and
+  date, so a changed file gets a new one. The compose file gives the container `/dev/dri` (group
+  `RENDER_GID` of the host profile) and the image has Intel's VA-API driver.
+- Tips: an (i) beside a word opens what it means, on hover with a mouse and on a tap on a phone (`Tip.tsx`).
+- The menu: on a narrow screen, one button with the page's name opens every page with what it is for.
+
 ### Who someone is, and the places photos show
 
 - **Kinds** (`people.KINDS`, served at `/people-kinds`, so a new kind needs no page change): family (the
@@ -239,6 +269,10 @@ picture once zoomed). All of it in the history.
   (the eyes-to-mouth line, more than 65°). People lying down give it too, so it is a "maybe".
 - Labels chooses what each photo shows (place, date, faces, people, turned, filter, camera, size,
   folder), kept in the browser; Pictures or List.
+- Laid out like a good shop's list: on a computer the filters are at the side, a group each, ticked boxes
+  with their counts; on a phone a Filters button (with how many are on) beside the order opens them in a
+  sheet from the bottom, with Clear all and Show N files. The filters on are chips over the photos, each
+  taken away with its ×. A computer has pages; a phone has Load more under the photos.
 
 ### Where someone is known from (organizations)
 
@@ -275,6 +309,17 @@ picture once zoomed). All of it in the history.
   Masira, Groupe scolaire and École left out, the town typed first); This one fills the official name,
   the town, the Arabic name and the address, and keeps the entry (`official`). Businesses have OMPIC's
   trade register, which is a search site rather than a list to keep: Wikidata is used for them.
+- **The public universities** too (the Ministry of Higher Education's list on data.gov.ma: each faculty and
+  school, its abbreviation such as ENSA or FST, its university, town and address; about 170), searched by
+  name or abbreviation. Private higher education (HEM, EMSI…) is in no open list: it is added as new, and
+  may be on Wikidata.
+- **Adding one is one search**: as the name is typed, a town at its end is understood (`/circles/split`:
+  EMSI casablanca is EMSI, in Casablanca, with the town spelt as the lists have it), and the results come in groups:
+  already here, the Ministries' lists, where their photos were taken, and a new one with the name and town
+  filled in. Their photos (`orghints.py`, `/people/{key}/org-hints`): the map's schools, universities and
+  workplaces within 150 m of where photos of them were taken on two days or more, the places named in
+  their photos, and the towns they were in, most days first, to pick the town. Worked out on lab2 from the
+  index and the map; nothing is asked of another server.
 
 ### On the web (links)
 

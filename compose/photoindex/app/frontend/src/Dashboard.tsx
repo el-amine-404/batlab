@@ -1,4 +1,4 @@
-import { FileJson, FileSpreadsheet, Image as ImageIcon, LogOut, User } from "lucide-react";
+import { Building2, CalendarDays, Copy, FileJson, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, LogOut, Map as MapIcon, MapPin, Menu, Network, User, Users, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 
 import { CalendarCard, CamerasCard, catHeight, categorical, FoldersCard, FormatsCard, TimelineCard } from "@/cards/Charts";
@@ -20,6 +20,67 @@ import { post, type Faces, type Fix, type Health, type Heat, type Job, type Me, 
 import { fmt, palette, reduceMotion, useData, useDark, usePersisted, type Palette } from "@/lib/hooks";
 
 // ---- the top bar -------------------------------------------------------------------------------
+
+// Every page, in the menu's order. Overview, Map, Timeline and Health are parts of the first page.
+const SECTIONS = [
+  { href: "#overview", label: "Overview", icon: LayoutDashboard, hint: "How much there is, and what is left to do" },
+  { href: "#map", label: "Map", icon: MapIcon, hint: "Where the photos were taken" },
+  { href: "#time", label: "Timeline", icon: CalendarDays, hint: "When they were taken" },
+  { href: "#/photos", label: "Photos", icon: Images, hint: "Find and fix any photo or video" },
+  { href: "#/people", label: "People", icon: Users, hint: "The faces, named" },
+  { href: "#/tree", label: "Family", icon: Network, hint: "The family tree" },
+  { href: "#/places", label: "Places", icon: MapPin, hint: "The places photos show" },
+  { href: "#/circles", label: "Organizations", icon: Building2, hint: "Schools, workplaces, clubs" },
+  { href: "#health", label: "Health", icon: HeartPulse, hint: "Damaged, moved or unreadable files" },
+  { href: "#/duplicates", label: "Duplicates", icon: Copy, hint: "Copies of the same photo" },
+];
+const sectionOf = (hash: string) => SECTIONS.find((x) => x.href.startsWith("#/") && (hash === x.href || hash.startsWith(`${x.href}/`) || hash.startsWith(`${x.href}?`)))
+  ?? SECTIONS.find((x) => x.href === hash) ?? null;
+
+/** The pages: a row of links on a wide screen; on a phone, one button with the page's name that opens them all. */
+function Sections() {
+  const [hash, setHash] = useState(location.hash);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const changed = () => { setHash(location.hash); setOpen(false); };
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [open]);
+  const now = sectionOf(hash);
+  const current = (x: typeof SECTIONS[number]) => (now === x ? "page" : undefined);
+  const Now = now?.icon ?? LayoutDashboard;
+  return (
+    <>
+      <nav className="sections" aria-label="Sections">
+        {SECTIONS.map((x) => <a key={x.href} href={x.href} aria-current={current(x)} title={x.hint}>{x.label}</a>)}
+      </nav>
+      <button className="sections-btn" aria-expanded={open} aria-controls="sections-sheet" onClick={() => setOpen(!open)}>
+        {open ? <X size={18} aria-hidden /> : <Menu size={18} aria-hidden />}<Now size={16} aria-hidden /><span>{now?.label ?? "Overview"}</span>
+      </button>
+      {open && (
+        <>
+          <div className="sections-shade" onClick={() => setOpen(false)} aria-hidden />
+          <nav id="sections-sheet" className="sections-sheet" aria-label="Sections">
+            {SECTIONS.map((x) => {
+              const Icon = x.icon;
+              return (
+                <a key={x.href} href={x.href} aria-current={current(x)} onClick={() => setOpen(false)}>
+                  <Icon size={20} aria-hidden /><span><b>{x.label}</b><small>{x.hint}</small></span>
+                </a>
+              );
+            })}
+          </nav>
+        </>
+      )}
+    </>
+  );
+}
 
 function Header({ me, job, heat, p, onSignedOut }: { me: Me; job: Job | null; heat: Heat | null; p: Palette; onSignedOut: () => void }) {
   const [open, setOpen] = useState(false);
@@ -44,10 +105,7 @@ function Header({ me, job, heat, p, onSignedOut }: { me: Me; job: Job | null; he
     <header className="top">
       <div className="wrap bar">
         <div className="logo"><i><ImageIcon size={18} aria-hidden /></i>Photos</div>
-        <nav className="sections" aria-label="Sections">
-          <a href="#overview">Overview</a><a href="#map">Map</a><a href="#time">Timeline</a><a href="#/photos" aria-current={location.hash.startsWith("#/photos") ? "page" : undefined}>Photos</a><a href="#/people" aria-current={location.hash.startsWith("#/people") ? "page" : undefined}>People</a><a href="#/tree" aria-current={location.hash.startsWith("#/tree") ? "page" : undefined}>Family</a><a href="#/places" aria-current={location.hash.startsWith("#/places") ? "page" : undefined}>Places</a><a href="#/circles" aria-current={location.hash.startsWith("#/circles") ? "page" : undefined}>Organizations</a><a href="#health">Health</a>
-          <a href="#/duplicates" aria-current={location.hash === "#/duplicates" ? "page" : undefined}>Duplicates</a>
-        </nav>
+        <Sections />
         <HeatChip heat={heat} job={job} p={p} />
         <div className="menu" ref={menu}>
           <button aria-label="Account and sign out" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}

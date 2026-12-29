@@ -349,7 +349,7 @@ def faces_of(connection, key, offset=0, limit=96):
 
 def in_photo(connection, file_id):
     """One photo and every face in it: where (box, 0-1 of the picture as shown) and who, as far as known."""
-    row = connection.execute("SELECT id, path FROM files WHERE id = ? AND present = 1 AND kind = 'photo'",
+    row = connection.execute("SELECT id, path, kind FROM files WHERE id = ? AND present = 1 AND kind IN ('photo', 'video')",
                              (int(file_id),)).fetchone()
     if not row:
         return None
@@ -374,13 +374,15 @@ def in_photo(connection, file_id):
                     "name": f["name"] or "", "source": f["source"], "stranger": f["id"] in strangers,
                     "group": sizes.get(groups[f["id"]], 0) if key.startswith("g") and f["id"] not in strangers else 0})
     # Its shape as shown (turned upright), so the page keeps the room before the picture comes.
-    size = connection.execute("SELECT width, height, orientation FROM meta WHERE file_id = ?", (row["id"],)).fetchone()
+    size = connection.execute("SELECT width, height, orientation, rotation, duration_s FROM meta WHERE file_id = ?",
+                              (row["id"],)).fetchone()
     width, height = (size["width"], size["height"]) if size and size["width"] and size["height"] else (None, None)
-    if width and size["orientation"] in (5, 6, 7, 8):
+    if width and (size["orientation"] in (5, 6, 7, 8) or (row["kind"] == "video" and abs(size["rotation"] or 0) % 180 == 90)):
         width, height = height, width
     from . import filtered, taken
     at = taken.position(connection, row["id"])
-    return {"file_id": row["id"], "path": row["path"], "faces": out, "width": width, "height": height,
+    return {"file_id": row["id"], "path": row["path"], "kind": row["kind"], "faces": out, "width": width, "height": height,
+            "duration": size["duration_s"] if size else None,
             "filter": filtered.of_photo(connection, row["id"]),
             "gps": {"from": at["from"], "error_m": at["error_m"]} if at else None}
 
@@ -392,7 +394,7 @@ def near(connection, file_id):
     if not row:
         return None
     folder = row["path"].rsplit("/", 1)[0] + "/" if "/" in row["path"] else ""
-    inside = ("present = 1 AND kind = 'photo' AND substr(path, 1, ?) = ? AND instr(substr(path, ? + 1), '/') = 0")
+    inside = ("present = 1 AND kind IN ('photo', 'video') AND substr(path, 1, ?) = ? AND instr(substr(path, ? + 1), '/') = 0")
     args = (len(folder), folder, len(folder))
 
     def one(sql, *more):

@@ -45,6 +45,12 @@ services:
       - ${DATA_ROOT}/photos/library:/library:ro
     networks:
       - home_server
+    # The Intel graphics chip (VAAPI), to make the copies of videos a browser can play (play.py) at a few
+    # watts instead of the CPU's. The whole /dev/dri: the card and render node names differ between hosts.
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${RENDER_GID:?set in hosts/<profile>/compose.env}"
     restart: unless-stopped
     # A run stops between two files; a 4 GB video takes about a minute to hash.
     stop_grace_period: 2m

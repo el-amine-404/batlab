@@ -1,0 +1,239 @@
+"""Videos in the page.
+
+The file itself is sent when the browser says it can play it (it is asked with the video's exact codec:
+iPhone videos are HEVC, which Safari plays and most other browsers don't), in ranges, so it starts at once and
+can be skipped through without being downloaded whole.
+
+Else a copy it can play is made on lab2 once, then kept: H.264 and AAC in MP4, 1080 lines at most, its index at
+the start (it starts at once too), HDR mapped to normal colours. It is made on the graphics chip when there is
+one (VAAPI: lab2's Intel UHD 620 decodes HEVC and encodes H.264, at a few watts), else on two CPU threads at
+the lowest priority. One copy is made at a time; above pause_at °C it is paused (SIGSTOP) until resume_at.
+The copies are kept in cache/play, at most MOST_BYTES, the least recently watched going first."""
+
+import json
+import logging
+import os
+import signal
+import subprocess
+import threading
+import time
+
+log = logging.getLogger(__name__)
+
+MOST_BYTES = int(float(os.environ.get("PHOTOINDEX_PLAY_CACHE_GB", "20")) * 1e9)
+DEVICE = "/dev/dri/renderD128"
+SHORT_SIDE = 1080
+H264_PROFILE = {"Baseline": 0x42, "Constrained Baseline": 0x42, "Main": 0x4D, "Extended": 0x58, "High": 0x64,
+                "High 10": 0x6E, "High 4:2:2": 0x7A, "High 4:4:4 Predictive": 0xF4}
+HDR = ("arib-std-b67", "smpte2084")
+
+
+def probe(path, timeout=30):
+    """ffprobe's JSON for the file: its streams (with side data: rotation, Dolby Vision) and its format."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", path],
+                         capture_output=True, text=True, timeout=timeout)
+    try:
+        return json.loads(out.stdout or "{}")
+    except json.JSONDecodeError:
+        return {}
+
+
+def _streams(info):
+    streams = info.get("streams") or []
+    video = next((s for s in streams if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")), None)
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    return video, audio
+
+
+def codecs(info):
+    """The type a browser is asked about (video/mp4; codecs="hvc1.2.4.L150.B0, mp4a.40.2"), or ""."""
+    video, audio = _streams(info)
+    if not video:
+        return ""
+    name, tag = video.get("codec_name"), (video.get("codec_tag_string") or "").lower()
+    level = int(video.get("level") or 0)
+    if name == "hevc":
+        main10 = "10" in str(video.get("profile") or "")
+        box = tag if tag in ("hvc1", "hev1", "dvh1") else "hvc1"
+        if box == "dvh1":
+            box = "hvc1"  # Dolby Vision 8.4 on an HEVC base: a player of HEVC plays the base
+        part = f"{box}.{2 if main10 else 1}.{4 if main10 else 6}.L{level or 120}.B0"
+    elif name == "h264":
+        part = f"avc1.{H264_PROFILE.get(str(video.get('profile')), 0x64):02X}00{level or 40:02X}"
+    elif name == "av1":
+        part = "av01.0.08M.08"
+    elif name == "vp9":
+        part = "vp09.00.10.08"
+    else:
+        return ""
+    if audio:
+        sound = {"aac": "mp4a.40.2", "mp3": "mp4a.69", "opus": "opus", "ac3": "ac-3", "eac3": "ec-3", "alac": "alac",
+                 "flac": "flac"}.get(audio.get("codec_name"))
+        if sound is None:
+            return ""
+        part += f", {sound}"
+    container = "video/webm" if name == "vp9" and info.get("format", {}).get("format_name", "").startswith("matroska") else "video/mp4"
+    return f'{container}; codecs="{part}"'
+
+
+def mime(path):
+    return {".mov": "video/quicktime", ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mkv": "video/x-matroska",
+            ".avi": "video/x-msvideo", ".3gp": "video/3gpp", ".mts": "video/mp2t", ".m2ts": "video/mp2t"}.get(
+                os.path.splitext(path)[1].lower(), "application/octet-stream")
+
+
+def commands(path, out, info, device=None):
+    """The ways to make the copy, the coolest first: all on the graphics chip; decoded there and filtered on
+    the CPU (HDR mapped down: the UHD 620 can't); all on the CPU. device: the chip (DEVICE by default)."""
+    device = DEVICE if device is None else device
+    video, audio = _streams(info)
+    width, height = int(video.get("width") or 0), int(video.get("height") or 0)
+    # The short side at most 1080 (as stored, before turning: the turn is kept in the copy's tags).
+    if width >= height:
+        size = (-2, min(SHORT_SIDE, height or SHORT_SIDE))
+    else:
+        size = (min(SHORT_SIDE, width or SHORT_SIDE), -2)
+    hdr = video.get("color_transfer") in HDR
+    sound = ["-map", "0:a:0", "-c:a", "aac", "-b:a", "160k", "-ac", "2"] if audio else ["-an"]
+    end = ["-map_metadata", "-1", "-movflags", "+faststart", "-f", "mp4", "-progress", "pipe:1", "-nostats", "-y", out]
+    tonemap = ("zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,"
+               "zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
+    scale_cpu = f"scale={size[0]}:{size[1]}:flags=bicubic"
+    ways = []
+    if device and os.access(device, os.R_OK | os.W_OK):
+        if not hdr:
+            ways.append(["ffmpeg", "-v", "error", "-hwaccel", "vaapi", "-hwaccel_device", device, "-hwaccel_output_format", "vaapi",
+                         "-i", path, "-map", "0:v:0", "-vf", f"scale_vaapi=w={size[0]}:h={size[1]}:format=nv12",
+                         "-c:v", "h264_vaapi", "-qp", "23", *sound, *end])
+        ways.append(["ffmpeg", "-v", "error", "-vaapi_device", device, "-hwaccel", "vaapi", "-hwaccel_device", device, "-i", path,
+                     "-map", "0:v:0", "-vf", f"{scale_cpu},{tonemap + ',' if hdr else ''}format=nv12,hwupload",
+                     "-c:v", "h264_vaapi", "-qp", "23", *sound, *end])
+    ways.append(["ffmpeg", "-v", "error", "-threads", "2", "-i", path, "-map", "0:v:0",
+                 "-vf", f"{scale_cpu}{',' + tonemap if hdr else ',format=yuv420p'}", "-c:v", "libx264", "-preset", "veryfast",
+                 "-crf", "23", "-threads", "2", *sound, *end])
+    return ways
+
+
+class Copies:
+    """The copies a browser can play: made one at a time in the background, kept within MOST_BYTES."""
+
+    def __init__(self, folder, temperature=None, pause_at=90.0, resume_at=86.0, most_bytes=MOST_BYTES, run=subprocess.Popen):
+        self.folder, self.temperature, self.pause_at, self.resume_at = folder, temperature, pause_at, resume_at
+        self.most_bytes, self._run = most_bytes, run
+        self.lock = threading.Lock()
+        self.state = {}  # file_id: {state: waiting | making | paused | ready | failed, progress, problem}
+        self.queue = []
+        self.worker = None
+
+    def name(self, file_id, stamp):
+        return os.path.join(self.folder, f"{int(file_id)}-{stamp}.mp4")
+
+    def ready(self, file_id, stamp):
+        """The copy's path when made (and marked as just watched), else None."""
+        path = self.name(file_id, stamp)
+        if os.path.exists(path):
+            try:
+                os.utime(path)
+            except OSError:
+                pass
+            return path
+        return None
+
+    def ask(self, file_id, stamp, path, info):
+        """Asks for the copy (once): its state."""
+        with self.lock:
+            if self.ready(file_id, stamp):
+                return {"state": "ready", "progress": 1}
+            now = self.state.get(file_id)
+            if now and now["state"] in ("waiting", "making", "paused"):
+                return {**now, "ahead": max(0, next((i for i, q in enumerate(self.queue) if q[0] == file_id), 0))}
+            if now and now["state"] == "failed" and time.time() - now.get("at", 0) < 600:
+                return now
+            self.state[file_id] = {"state": "waiting", "progress": 0}
+            self.queue.append((file_id, stamp, path, info))
+            if not self.worker or not self.worker.is_alive():
+                self.worker = threading.Thread(target=self._work, name="play-copies", daemon=True)
+                self.worker.start()
+            return {**self.state[file_id], "ahead": len(self.queue) - 1}
+
+    def _work(self):
+        while True:
+            with self.lock:
+                if not self.queue:
+                    return
+                file_id, stamp, path, info = self.queue.pop(0)
+                self.state[file_id] = {"state": "making", "progress": 0}
+            try:
+                self._make(file_id, stamp, path, info)
+                with self.lock:
+                    self.state[file_id] = {"state": "ready", "progress": 1}
+                self._trim()
+            except Exception as error:  # noqa: BLE001 - said to the page, tried again in 10 minutes
+                log.warning("play copy of %s: %s", file_id, error)
+                with self.lock:
+                    self.state[file_id] = {"state": "failed", "progress": 0, "problem": str(error)[:300], "at": time.time()}
+
+    def _hot(self):
+        return self.temperature() if self.temperature else None
+
+    def _make(self, file_id, stamp, path, info):
+        os.makedirs(self.folder, exist_ok=True)
+        out = self.name(file_id, stamp)
+        part = out + ".part"
+        length = float((info.get("format") or {}).get("duration") or 0)
+        problems = []
+        for way in commands(path, part, info):
+            way = [*way[:-1], part]
+            process = self._run(["nice", "-n", "19", *way], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            watch = threading.Thread(target=self._cool, args=(process, file_id), daemon=True)
+            watch.start()
+            for line in process.stdout:
+                key, _, value = line.strip().partition("=")
+                if key == "out_time_us" and length and value.isdigit():
+                    with self.lock:
+                        now = self.state.get(file_id, {})
+                        now["progress"] = min(0.99, int(value) / 1e6 / length)
+            error = process.stderr.read()
+            if process.wait() == 0 and os.path.exists(part) and os.path.getsize(part) > 0:
+                os.replace(part, out)
+                return
+            problems.append((error.strip().splitlines() or ["ffmpeg failed"])[-1])
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+        raise RuntimeError("; ".join(problems))
+
+    def _cool(self, process, file_id):
+        """Pauses ffmpeg while lab2 is too hot, and lets it go on once cool again."""
+        stopped = False
+        while process.poll() is None:
+            degrees = self._hot()
+            if degrees is not None and not stopped and degrees > self.pause_at:
+                process.send_signal(signal.SIGSTOP)
+                stopped = True
+                with self.lock:
+                    self.state.setdefault(file_id, {})["state"] = "paused"
+            elif stopped and (degrees is None or degrees <= self.resume_at):
+                process.send_signal(signal.SIGCONT)
+                stopped = False
+                with self.lock:
+                    self.state.setdefault(file_id, {})["state"] = "making"
+            time.sleep(2)
+
+    def _trim(self):
+        """The least recently watched copies out, down to most_bytes."""
+        try:
+            files = [os.path.join(self.folder, n) for n in os.listdir(self.folder) if n.endswith(".mp4")]
+        except OSError:
+            return
+        files = sorted(((os.stat(f).st_mtime, os.path.getsize(f), f) for f in files))
+        total = sum(size for _, size, _ in files)
+        for _, size, f in files:
+            if total <= self.most_bytes:
+                break
+            try:
+                os.remove(f)
+                total -= size
+            except OSError:
+                pass

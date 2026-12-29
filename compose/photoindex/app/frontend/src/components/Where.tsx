@@ -1,8 +1,10 @@
-import { Check, Globe, Info, MapPin, RotateCcw, Search, X } from "lucide-react";
+import { Check, Globe, MapPin, RotateCcw, Search, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 
 import type { Done } from "@/components/History";
 import { Problem } from "@/components/ui";
+import { Term } from "@/components/Tip";
+import { useDetails } from "@/components/Details";
 import { ApiError, post, request } from "@/lib/api";
 import { fmt, palette, useDark } from "@/lib/hooks";
 
@@ -53,6 +55,8 @@ export function WherePanel({ fileId, onClose, onSaved }: { fileId: number; onClo
   const [tags, setTags] = useState(false);
   const dark = useDark();
   const p = palette(dark);
+  const det = useDetails(fileId);
+  const cone = gps?.direction != null ? { direction: gps.direction, across: det.data?.geometry?.angles?.horizontal ?? 60 } : null;
   const load = () => request<Gps>(`/photos/${fileId}/gps`).then((g) => { setGps(g); if (!g.at) setEditing(true); }, (e) => setProblem(said(e)));
   useEffect(() => { load(); }, [fileId]); // eslint-disable-line react-hooks/exhaustive-deps
   const at = gps?.at;
@@ -75,19 +79,19 @@ export function WherePanel({ fileId, onClose, onSaved }: { fileId: number; onClo
           <div className="where-facts">
             <p className="where-town"><b>{[gps.city, gps.country].filter(Boolean).join(", ") || "A place with no town known here"}</b></p>
             <dl className="where-dl">
-              <dt title="How far north (N) or south (S) of the equator, in degrees: 0 at the equator, 90 at the pole">Latitude <Info size={12} aria-hidden /></dt>
+              <dt><Term tip="How far north (N) or south (S) of the equator, in degrees: 0 at the equator, 90 at the pole">Latitude</Term></dt>
               <dd className="mono">{Math.abs(at.lat).toFixed(6)}° {at.lat >= 0 ? "N" : "S"}</dd>
-              <dt title="How far east (E) or west (W) of Greenwich (London), in degrees: 0 there, 180 on the other side of the Earth">Longitude <Info size={12} aria-hidden /></dt>
+              <dt><Term tip="How far east (E) or west (W) of Greenwich (London), in degrees: 0 there, 180 on the other side of the Earth">Longitude</Term></dt>
               <dd className="mono">{Math.abs(at.lon).toFixed(6)}° {at.lon >= 0 ? "E" : "W"}</dd>
-              {at.alt != null && <><dt title="Height above the sea, as the phone measured it: often 10 to 30 m off">Altitude <Info size={12} aria-hidden /></dt>
+              {at.alt != null && <><dt><Term tip="Height above the sea, as the phone measured it: often 10 to 30 m off">Altitude</Term></dt>
                 <dd>{fmt(Math.round(at.alt))} m above the sea</dd></>}
-              {gps.direction != null && <><dt title="Where the camera pointed, in degrees: 0 north, 90 east, 180 south, 270 west">Facing <Info size={12} aria-hidden /></dt>
-                <dd>{compass(gps.direction)} ({Math.round(gps.direction)}°)</dd></>}
-              <dt title="A point is in two numbers, like 48.858370, 2.294481: latitude then longitude, minus for south and west">Both <Info size={12} aria-hidden /></dt>
+              {gps.direction != null && <><dt><Term tip="Where the camera pointed, in degrees: 0 north, 90 east, 180 south, 270 west">Facing</Term></dt>
+                <dd>{compass(gps.direction)} ({Math.round(gps.direction)}°){cone ? <span className="sub"> · the shaded wedge on the map, {Math.round(cone.across)}° wide</span> : null}</dd></>}
+              <dt><Term tip="A point is in two numbers, like 48.858370, 2.294481: latitude then longitude, minus for south and west">Both</Term></dt>
               <dd className="mono">{at.lat.toFixed(6)}, {at.lon.toFixed(6)}</dd>
             </dl>
             <div className="where-scale" role="group" aria-label="How sure the place is">
-              <span className="where-scale-name" title="How far off the point may be: the photo's GPSHPositioningError tag">How sure <Info size={12} aria-hidden /></span>
+              <span className="where-scale-name"><Term tip={<>How far off the point may be (the GPSHPositioningError tag). Tap a step to see every photo and video so.<ul className="tip-list">{LEVELS.map((l) => <li key={l.id}><b>{l.label}</b>: {l.hint}</li>)}</ul></>}>How sure</Term></span>
               <span className="scale">
                 {LEVELS.map((l) => (
                   <a key={l.id} href={`#/photos?place=${l.id}`} className={`scale-step${gps.level === l.id ? " on" : ""}`} aria-current={gps.level === l.id ? "true" : undefined}
@@ -97,7 +101,7 @@ export function WherePanel({ fileId, onClose, onSaved }: { fileId: number; onClo
               <span className="sub">{gps.sure}</span>
             </div>
             <div className="where-scale" role="group" aria-label="Where the place comes from">
-              <span className="where-scale-name" title="Who said where it was taken">Comes from <Info size={12} aria-hidden /></span>
+              <span className="where-scale-name"><Term tip={<>Who said where it was taken. Tap a step to see every photo and video so.<ul className="tip-list">{SOURCES.map((x) => <li key={x.id}><b>{x.label}</b>: {x.hint}</li>)}</ul></>}>Comes from</Term></span>
               <span className="scale">
                 {SOURCES.map((x) => (
                   <a key={x.id} href={`#/photos?from=${x.id}`} className={`scale-step${at.from === x.id ? " on" : ""}`} aria-current={at.from === x.id ? "true" : undefined}
@@ -130,7 +134,7 @@ export function WherePanel({ fileId, onClose, onSaved }: { fileId: number; onClo
                 title="OpenStreetMap, in a new tab: that site then sees this point"><Globe size={13} aria-hidden /> Open in OpenStreetMap</a>
             </span>
           </div>
-          <Suspense fallback={<span className="pin-map pic-wait" />}><PinMap pin={{ lat: at.lat, lon: at.lon, error_m: at.error_m }} dark={dark} p={p} /></Suspense>
+          <Suspense fallback={<span className="pin-map pic-wait" />}><PinMap pin={{ lat: at.lat, lon: at.lon, error_m: at.error_m }} dark={dark} p={p} cone={cone} /></Suspense>
           {tags && (
             <table className="gps-tags">
               <thead><tr><th>In</th><th>Tag</th><th>Value</th></tr></thead>

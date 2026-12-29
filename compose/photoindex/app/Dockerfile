@@ -1,7 +1,8 @@
 # photoindex (compose/photoindex/README.md): the photo library's index and its
 # dashboard: the page, built with Node, and the server on a slim Python with
-# exiftool. The base images are pinned in compose/versions.env, where Renovate
-# keeps them current; compose passes them in.
+# exiftool, ffmpeg and Intel's VAAPI driver (the copies of videos a browser
+# can play). The base images are pinned in compose/versions.env, where
+# Renovate keeps them current; compose passes them in.
 ARG BASE_IMAGE
 ARG NODE_IMAGE
 
@@ -16,6 +17,7 @@ FROM ${BASE_IMAGE} AS app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libimage-exiftool-perl ffmpeg \
+      $(if [ "$(dpkg --print-architecture)" = amd64 ]; then echo intel-media-va-driver; fi) \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/photoindex

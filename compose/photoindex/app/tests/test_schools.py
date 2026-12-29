@@ -14,10 +14,10 @@ from photoindex import circles, db, people, schools
 HEAD = ["NOM_ETABL", "NOM_ETABA", "AdresseL", "AdresseA", "LL_COM", "LL_PROV", "LL_REG"]
 
 
-def xlsx(rows):
+def xlsx(rows, head=None):
     """A small .xlsx: shared strings, one sheet, as Excel writes them."""
     strings, sheet = [], []
-    for r, row in enumerate([HEAD] + rows, 1):
+    for r, row in enumerate((head if head is not None else [HEAD]) + rows, 1):
         cells = []
         for c, text in enumerate(row):
             strings.append(text)
@@ -39,13 +39,21 @@ HIGH = [["LQ AL MOUTANABI", "ثانوية المتنبي", "Quartier Test", "", 
        [[f"LQ NUMBER {i}", "", "", "", "Otherville (Mun.)", "", ""] for i in range(10)]
 
 
+# The Ministry of Higher Education's list: a title row, then its own header.
+UNI_HEAD = [["Etablissements de l'enseignement supérieur universitaire public, made up"],
+            ["Université", "Etablissement", "Etablissement (Abr)", "Effectifs", "المؤسسة", "الجامعة", "Ville", "Adresse"]]
+UNI = [["Université Test - Testville -", "Faculté des Sciences Testville", "FS Testville", "100", "كلية العلوم", "جامعة", "Testville", "Avenue Test"]] + \
+      [["Université Test - Testville -", f"Ecole Supérieure {i}", f"ES{i}", "1", "", "", "Otherville", ""] for i in range(10)]
+
+
 class SchoolsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.c = db.connect(os.path.join(self.tmp, "index.db"))
         people.ensure(self.c)
         self.asked = []
-        self.files = {"liste-des-etablissements-prives-2023": xlsx(PRIVATE), "liste-des-etablissements-publics-qualifiants": xlsx(HIGH)}
+        self.files = {"liste-des-etablissements-prives-2023": xlsx(PRIVATE), "liste-des-etablissements-publics-qualifiants": xlsx(HIGH),
+                      "etablissements-de-l-enseignement-superieur-universitaire-public-ouverts": xlsx(UNI, UNI_HEAD)}
         self.release = "r1"
         schools.log.disabled = True  # the lists not given in a test are said missing
 
@@ -68,10 +76,10 @@ class SchoolsTest(unittest.TestCase):
 
     def test_the_lists_are_kept_and_a_missing_one_is_tried_again_tomorrow(self):
         out = schools.refresh(self.c, get=self.get)
-        self.assertEqual(out["lists"], {"private": 13, "high": 11})
+        self.assertEqual(out["lists"], {"private": 13, "high": 11, "university": 11})
         self.assertEqual(len(out["problems"]), 5)  # the five other lists: not there in this test
         state = schools.state(self.c)
-        self.assertEqual({x["level"]: x["schools"] for x in state["lists"] if x["schools"]}, {"private": 13, "high": 11})
+        self.assertEqual({x["level"]: x["schools"] for x in state["lists"] if x["schools"]}, {"private": 13, "high": 11, "university": 11})
         self.assertLess(state["checked"], __import__("time").time() - schools.EVERY + 2 * 86400)
         self.asked.clear()
         self.assertEqual(schools.refresh(self.c, get=self.get), {"checked": False})  # not a day later
@@ -109,3 +117,22 @@ class SchoolsTest(unittest.TestCase):
         self.assertEqual(tuple(row), ("Al Testoussia", "Testville", s["key"], "N° 1, Rue Test", "التستية", "Private school"))
         with self.assertRaises(people.Refused):
             circles.set_for(self.c, f"p{pid}", [{"new": {"name": "X", "kind": "school", "official": "made up"}, "role": "student"}], "t")
+
+
+class UniversitiesAndTownsTest(SchoolsTest):
+    """The universities' list (a title row first, its abbreviations and universities), and a town typed after a
+    name."""
+
+    def test_a_university_is_found_by_its_abbreviation_with_its_university(self):
+        schools.refresh(self.c, get=self.get)
+        found = schools.search(self.c, "FS Testville")[0]
+        self.assertEqual((found["name"], found["short_name"], found["parent"], found["level"]),
+                         ("Faculté des Sciences Testville", "FS Testville", "Université Test - Testville", "university"))
+        self.assertTrue(found["key"].startswith("mesrsi:university:"))
+        self.assertIn("Higher Education", found["source"])
+
+    def test_a_town_at_the_end_is_split_off(self):
+        schools.refresh(self.c, get=self.get)
+        self.assertEqual(schools.split(self.c, "Acme school testville"), ("Acme school", "Testville"))
+        self.assertEqual(schools.split(self.c, "Acme school"), ("Acme school", ""))
+        self.assertEqual(schools.split(self.c, "Testville"), ("Testville", ""))  # the name alone is never taken

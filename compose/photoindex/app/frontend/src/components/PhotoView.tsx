@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, ExternalLink, EyeOff, ImageOff, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, UserMinus, UserX, X, ZoomIn } from "lucide-react";
+import { Calendar, Camera, Check, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Sparkles, UserMinus, UserX, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -8,11 +8,13 @@ import { ApiError, post, request } from "@/lib/api";
 import { usePersisted } from "@/lib/hooks";
 import { ShownRow, type Shown } from "@/components/Shown";
 import { WherePanel } from "@/components/Where";
+import { DetailsPanel, VideoPlayer, fact, useDetails } from "@/components/Details";
+import { Tip } from "@/components/Tip";
 
 type Box = [number, number, number, number];
 type Face = { id: number; box: Box; key: string; name: string; source: string; group: number; stranger: boolean };
 export const FILTER_TEXT = "A filter or effect changed how this photo looks (like in Snapchat or Instagram: outlines, colours, a changed face), so the person may look different here.";
-type InPhoto = { file_id: number; path: string; faces: Face[]; shown?: Shown[]; width: number | null; height: number | null;
+type InPhoto = { file_id: number; path: string; kind?: "photo" | "video"; duration?: number | null; faces: Face[]; shown?: Shown[]; width: number | null; height: number | null;
   filter?: { filtered: boolean; found: boolean; by_hand: number | null }; gps?: { from: string; error_m: number | null } | null };
 type Named = { key: string; name: string; faces: number[] };
 type Look = { face: { box: Box; score: number; picture: string } | null; same: { id: number; name: string } | null; like: { key: string; name: string; score: number }[] };
@@ -102,7 +104,7 @@ function useZoom(view: React.RefObject<HTMLDivElement | null>, off: boolean) {
  * and what is found is shown before anything is kept; so can someone whose face can't be seen, by name. */
 type Near = { folder: string; at: number; total: number; prev: number | null; next: number | null };
 type Step = { file_id: number; face_id?: number };
-type Nav = { prev?: () => void; next?: () => void; bar: ReactNode };
+type Nav = { prev?: () => void; next?: () => void; bar: ReactNode; where: string };
 
 /** The photo view with arrows (and the arrow keys): through the photos of the page it was opened from (a
  * person's faces, to check them one after another), or through the photos of its folder, in order (an
@@ -131,28 +133,23 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged, list, pers
   if (walk === "page" && list) {
     if (i > 0) prev = () => setHere(list[i - 1]);
     if (i < list.length - 1) next = () => setHere(list[i + 1]);
-    where = i >= 0 ? `Photo ${i + 1} of ${list.length} on the page` : "Not one of the page's photos";
+    where = i >= 0 ? `${i + 1} of ${list.length} on the page` : "Not one of the page's photos";
   } else if (near) {
     if (near.prev) prev = () => setHere({ file_id: near.prev! });
     if (near.next) next = () => setHere({ file_id: near.next! });
-    where = `Photo ${near.at} of ${near.total} in ${near.folder.split("/").pop() || "the library"}`;
+    where = `${near.at} of ${near.total} in ${near.folder.split("/").pop() || "the library"}`;
   }
-  const bar = (
-    <span className="photo-walk">
-      <span className="sub">{where}</span>
-      {list && list.length > 1 && (
-        <label className="sub">Arrows go through{" "}
-          <select value={mode} onChange={(e) => setMode(e.target.value as "page" | "folder")}>
-            <option value="page">this page's photos</option>
-            <option value="folder">the photo's folder</option>
-          </select>
-        </label>
-      )}
-    </span>
-  );
+  const bar = list && list.length > 1 ? (
+    <label className="photo-walk"><span className="sr-only">The arrows go through</span>
+      <select value={mode} onChange={(e) => setMode(e.target.value as "page" | "folder")} title="What the arrows (and ← →) go through">
+        <option value="page">This page's photos</option>
+        <option value="folder">Its folder</option>
+      </select>
+    </label>
+  ) : null;
   const first = here.file_id === fileId && here.face_id === faceId;
   return <OnePhoto key={`${here.file_id}:${here.face_id ?? ""}`} fileId={here.file_id} faceId={here.face_id} mark={first ? mark : undefined}
-    person={person} nav={{ prev, next, bar }} onClose={onClose} onChanged={onChanged} />;
+    person={person} nav={{ prev, next, bar, where }} onClose={onClose} onChanged={onChanged} />;
 }
 
 function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
@@ -168,6 +165,13 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
   const [note, setNote] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const [where, setWhere] = useState(false);
+  const [about, setAbout] = useState(false);
+  const det = useDetails(fileId);
+  const [videoRatio, setVideoRatio] = useState<number | null>(null);
+  useEffect(() => {
+    document.body.classList.add("no-scroll");
+    return () => document.body.classList.remove("no-scroll");
+  }, []);
   // Strangers in the background: the faces picked to mark not family at once (null: not picking).
   const [crowd, setCrowd] = useState<Set<number> | null>(null);
   const root = useCopyRoot();
@@ -191,7 +195,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
     request<InPhoto>(`/photos/${fileId}/faces`).then(setData, (e) => setProblem(said(e)));
   }, [fileId]);
   useEffect(load, [load]);
-  const busy = drawing !== null || drawn !== null || picked !== null || where || crowd !== null;
+  const busy = drawing !== null || drawn !== null || picked !== null || where || about || crowd !== null;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
@@ -201,7 +205,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
         return;
       }
       if (e.key !== "Escape") return;
-      if (busy) { setDrawing(null); setDrawn(null); setPicked(null); setWhere(false); setCrowd(null); } else onClose();
+      if (busy) { setDrawing(null); setDrawn(null); setPicked(null); setWhere(false); setAbout(false); setCrowd(null); } else onClose();
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
@@ -240,15 +244,32 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
   const others = faceId === undefined ? 0 : data?.faces.filter((f) => f.id !== faceId).length ?? 0;
   // The picture's own shape wins once it has come (the index may not know how it is turned).
   const ratio = natural ?? (data?.width && data?.height ? data.width / data.height : null);
+  const video = data?.kind === "video";
+  const name = data ? data.path.split("/").pop() ?? data.path : "";
+  const folder = data ? data.path.split("/").slice(0, -1).join("/") : "";
+  const taken = fact(det.data, "File", "Taken");
+  const size = fact(det.data, data?.kind === "video" ? "Frame" : "Picture", "Resolution");
+  const camera = fact(det.data, "Camera", "Camera");
+  const length = fact(det.data, "Video", "Length");
+  const open = (panel: "where" | "about") => { setPicked(null); setCrowd(null); setDrawing(null); setDrawn(null); setWhere(panel === "where" ? !where : false); setAbout(panel === "about" ? !about : false); };
+  // The size: as wide as the window allows, as high as the room under the top bar (see .lb-media in index.css).
+  const sized = (r: number) => ({ "--r": r, aspectRatio: String(r) }) as React.CSSProperties;
   return (
-    <div className="lightbox" role="dialog" aria-modal="true" aria-label="The whole photo" onClick={() => { if (!busy) onClose(); }}>
+    <div className="lightbox" role="dialog" aria-modal="true" aria-label={video ? "The video" : "The whole photo"} onClick={() => { if (!busy) onClose(); }}>
+      <div className="lb-top" onClick={(e) => e.stopPropagation()}>
+        <button className="lb-close" aria-label="Close" title="Close (Escape)" onClick={onClose}><X size={20} /></button>
+        <span className="lb-where">{nav.where}</span>
+        {nav.bar}
+      </div>
       <figure onClick={(e) => e.stopPropagation()}>
+        <div className="lb-stage">
+        {video ? <VideoPlayer fileId={fileId} ratio={videoRatio ?? (data?.width && data?.height ? data.width / data.height : null)} onRatio={setVideoRatio} /> : (
         <div ref={view} className={`photo-zoom${zoom.z > 1 ? " zoomed" : ""}`} {...handlers}>
         <div className="photo-frame" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.z})`, "--z": zoom.z } as React.CSSProperties}>
-          {data || natural ? <img src={src} alt="The whole photo" draggable={false} className={shown ? "" : "loading"}
-            style={ratio ? { width: `min(1232px, calc(100vw - 48px), calc((100vh - 140px) * ${ratio}))`, aspectRatio: String(ratio), height: "auto" } : undefined}
+          {data || natural ? <img src={src} alt="The whole photo" draggable={false} className={`lb-media${shown ? "" : " loading"}`}
+            style={ratio ? sized(ratio) : undefined}
             onLoad={(e) => { const i = e.currentTarget; if (i.naturalWidth && i.naturalHeight) setNatural(i.naturalWidth / i.naturalHeight); setShownPic(true); }} />
-            : <span className="photo-wait" style={{ width: "min(1232px, calc(100vw - 48px), calc((100vh - 140px) * 1.5))", aspectRatio: "1.5" }} aria-hidden />}
+            : <span className="photo-wait lb-media" style={sized(1.5)} aria-hidden />}
           {boxes === "on" && data?.faces.map((f) => {
             const mine = f.id === faceId || (!!person && f.key === person);
             const label = f.name || (f.stranger ? "not family" : mine ? "this face" : "?");
@@ -265,7 +286,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
                       setCrowd(next);
                       return;
                     }
-                    setNote(null); setWhere(false); setPicked(picked === f.id ? null : f.id);
+                    setNote(null); setWhere(false); setAbout(false); setPicked(picked === f.id ? null : f.id);
                   }}
                   title={(f.name ? `${f.name}: name it, or not them` : "Who is it? Name it, or not a face") + added}><span>{label}</span></button>
                 {f.source && !busy && <button className="face-box-x" aria-label="Take this face off the photo" title="Take this face off the photo" onClick={() => takeAway(f.id)}><X size={12} /></button>}
@@ -285,33 +306,56 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
               title={minimap === "on" ? "Hide the small map of where you are" : "Show a small map of where you are"} onClick={() => setMinimap(minimap === "on" ? "off" : "on")}><MapIcon size={16} /></button>}
             {zoom.z > 1 && <span className="zoom-at">{Math.round(zoom.z * 100)}%</span>}
           </span>
-          {zoom.z === 1 && <span className="zoom-hint" aria-hidden><ZoomIn size={13} />Scroll or pinch to zoom</span>}
           {zoom.z > 1 && ratio && minimap === "on" && <ZoomMap fileId={fileId} ratio={ratio} zoom={zoom} onAt={center}
             size={[view.current?.clientWidth || 1, view.current?.clientHeight || 1]} />}
+        </div>)}
+        {nav.prev && <button className="nav prev" aria-label="The one before" title="The one before (←)" onClick={nav.prev}><ChevronLeft size={24} /></button>}
+        {nav.next && <button className="nav next" aria-label="The one after" title="The one after (→)" onClick={nav.next}><ChevronRight size={24} /></button>}
         </div>
-        <figcaption>
-          {!data && <span className="text-wait" style={{ width: 340 }} aria-hidden />}
-          {data && <span className="sub mono" title={root ? `${root}/${data.path}` : data.path}>{data.path}</span>}
-          {data && <CopyPath path={data.path} root={root} />}
-          {data && <span className="sub">{data.faces.length === 1 ? "1 face found" : `${data.faces.length} faces found`}{others ? `, ${others} besides this one` : ""}{data.faces.length ? ". Click a face to name it, or to say it isn't one" : ""}</span>}
-          <span className="photo-add">
-            <button className={`btn small${drawing === "face" ? " primary" : ""}`} onClick={() => start("face")} aria-pressed={drawing === "face"}
-              title="A face that wasn't found: draw a box round it"><ScanFace size={14} aria-hidden />Add a face</button>
-            <button className={`btn small${drawing === "unseen" ? " primary" : ""}`} onClick={() => start("unseen")} aria-pressed={drawing === "unseen"}
-              title="Someone in the photo whose face can't be seen (back turned, blurred): a box and their name"><EyeOff size={14} aria-hidden />Someone, face not visible</button>
-            {loose.length >= 2 && <button className={`btn small${crowd ? " primary" : ""}`} onClick={() => (crowd ? setCrowd(null) : startCrowd())} aria-pressed={crowd !== null}
-              title="Mark many faces at once as strangers in the background (not family): you see and change the choice first"><Users size={14} aria-hidden />Strangers in the background…</button>}
-            {data && <button className={`btn small${where ? " primary" : ""}`} onClick={() => { setPicked(null); setCrowd(null); setWhere(!where); }} aria-expanded={where}
-              title={data.gps ? `Where it was taken: ${placeWords(data.gps)}.\nClick to see the point, how sure, a map, or to change it` : "Nothing says where it was taken.\nClick to add it: on a map, or by a place or town searched"}>
-              <MapPin size={14} aria-hidden />{data.gps ? <>Taken at: <b>{placeShort(data.gps)}</b></> : <>No place yet · <b>Add it</b></>}</button>}
-          </span>
-          {data && <label className="photo-toggle" title={FILTER_TEXT}>
-            <input type="checkbox" checked={!!data.filter?.filtered} onChange={(e) => sayFilter(e.target.checked)} />
-            Filter or effect{data.filter?.filtered && data.filter.by_hand === null ? " (found by the computer)" : ""}</label>}
-          {nav.bar}
-          <label className="photo-toggle" title="Draw a frame round each face found, with its name"><input type="checkbox" checked={boxes === "on"} onChange={(e) => setBoxes(e.target.checked ? "on" : "off")} />Frame the faces</label>
-        </figcaption>
-        {drawing && <p className="photo-hint">{drawing === "face" ? "Drag a box round the face. Roughly is enough: the face in it is found exactly, and shown before anything is kept." : "Drag a box round the person, then say who it is."} Escape to stop.</p>}
+        <div className="lb-info">
+          <div className="lb-name">
+            {!data ? <span className="text-wait" style={{ width: 280 }} aria-hidden /> : <>
+              <b className="mono" title={root ? `${root}/${data.path}` : data.path}>{name}</b>
+              <span className="sub mono">{folder}</span>
+              <CopyPath path={data.path} root={root} />
+            </>}
+          </div>
+          {data && (
+            <ul className="lb-facts" aria-label="In short">
+              <li><Calendar size={14} aria-hidden />{taken ?? (det.data ? "no date" : "…")}</li>
+              <li><button className={`lb-fact${data.gps ? "" : " missing"}`} onClick={() => open("where")} aria-expanded={where}
+                title={data.gps ? `Where it was taken: ${placeWords(data.gps)}` : "Nothing says where it was taken: add it"}>
+                <MapPin size={14} aria-hidden />{data.gps ? placeShort(data.gps) : "No place · add it"}</button></li>
+              {video ? <li><Film size={14} aria-hidden />{[length, size?.split(" pixels")[0]].filter(Boolean).join(" · ") || "video"}</li>
+                : size && <li><Frame size={14} aria-hidden />{size.split(" (")[0].replace(" pixels", "")}</li>}
+              {camera && <li><Camera size={14} aria-hidden />{camera}</li>}
+              {!video && <li><ScanFace size={14} aria-hidden />{data.faces.length === 1 ? "1 face" : `${data.faces.length} faces`}{others ? `, ${others} besides this one` : ""}</li>}
+              {data.filter?.filtered && <li className="warn"><Sparkles size={14} aria-hidden />filter or effect</li>}
+            </ul>
+          )}
+          <div className="lb-tools" role="toolbar" aria-label="What to do with it">
+            {data && <button className={`btn small${where ? " primary" : ""}`} onClick={() => open("where")} aria-expanded={where}
+              title="Where it was taken: the point, how sure, a map; or add or change it"><MapPin size={15} aria-hidden />Place</button>}
+            <button className={`btn small${about ? " primary" : ""}`} onClick={() => open("about")} aria-expanded={about}
+              title="Everything technical: size, resolution, camera and its settings, video and sound, and how the camera was held"><Info size={15} aria-hidden />Details</button>
+            {!video && <>
+              <button className={`btn small${drawing === "face" ? " primary" : ""}`} onClick={() => start("face")} aria-pressed={drawing === "face"}
+                title="A face that wasn't found: draw a box round it"><ScanFace size={15} aria-hidden />Add a face</button>
+              <button className={`btn small${drawing === "unseen" ? " primary" : ""}`} onClick={() => start("unseen")} aria-pressed={drawing === "unseen"}
+                title="Someone in the photo whose face can't be seen (back turned, blurred): a box and their name"><EyeOff size={15} aria-hidden />Someone unseen</button>
+              {loose.length >= 2 && <button className={`btn small${crowd ? " primary" : ""}`} onClick={() => (crowd ? setCrowd(null) : startCrowd())} aria-pressed={crowd !== null}
+                title="Mark many faces at once as strangers in the background (not family): you see and change the choice first"><Users size={15} aria-hidden />Strangers…</button>}
+              <button className={`btn small toggle${boxes === "on" ? " on" : ""}`} aria-pressed={boxes === "on"} onClick={() => setBoxes(boxes === "on" ? "off" : "on")}
+                title="A frame round each face found, with its name"><Frame size={15} aria-hidden />Frames</button>
+              {data && <span className="lb-toggle">
+                <button className={`btn small toggle${data.filter?.filtered ? " on" : ""}`} aria-pressed={!!data.filter?.filtered} onClick={() => sayFilter(!data.filter?.filtered)}>
+                  <Sparkles size={15} aria-hidden />Filter or effect{data.filter?.filtered && data.filter.by_hand === null ? " (found)" : ""}</button>
+                <Tip text={<>{FILTER_TEXT} Pressed: it has one{data.filter?.filtered && data.filter.by_hand === null ? " (the computer found it; press to say it hasn't)" : ""}. History can undo it.</>} label="Filter or effect" />
+              </span>}
+            </>}
+          </div>
+          {drawing && <p className="photo-hint">{drawing === "face" ? "Drag a box round the face. Roughly is enough: the face in it is found exactly, and shown before anything is kept." : "Drag a box round the person, then say who it is."} Escape to stop.</p>}
+          {!video && data && data.faces.length > 0 && !busy && <p className="lb-hint sub">Tap a face to name it, or to say it isn&apos;t one. Pinch or scroll to zoom.</p>}
         {drawn && <AddPanel key={drawn.box.join()} fileId={fileId} box={drawn.box} kind={drawn.kind} onFound={setFound}
           onAgain={() => { const k = drawn.kind; setDrawn(null); setDrawing(k); }} onCancel={() => setDrawn(null)}
           onSaved={(text) => { setDrawn(null); setNote(text); load(); onChanged?.(); }} />}
@@ -328,15 +372,14 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
           </div>
         )}
         {where && <WherePanel fileId={fileId} onClose={() => setWhere(false)} onSaved={(text) => { setWhere(false); setNote(text); load(); onChanged?.(); }} />}
+        {about && <DetailsPanel fileId={fileId} onClose={() => setAbout(false)} />}
         {picked !== null && data?.faces.find((f) => f.id === picked) && <FacePanel key={picked} face={data.faces.find((f) => f.id === picked)!}
           onCancel={() => setPicked(null)}
           onSaved={(text) => { setPicked(null); setNote(text); load(); onChanged?.(); }} />}
         {<ShownRow fileId={fileId} ready={!!data} shown={data?.shown ?? []} onChanged={(text) => { setNote(text); load(); onChanged?.(); }} />}
         {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
         {problem && <Problem text={problem} />}
-        {nav.prev && <button className="nav prev" aria-label="The photo before" title="The photo before (←)" onClick={nav.prev}><ChevronLeft size={24} /></button>}
-        {nav.next && <button className="nav next" aria-label="The photo after" title="The photo after (→)" onClick={nav.next}><ChevronRight size={24} /></button>}
-        <button className="close" aria-label="Close" onClick={onClose}><X size={20} /></button>
+        </div>
       </figure>
     </div>
   );

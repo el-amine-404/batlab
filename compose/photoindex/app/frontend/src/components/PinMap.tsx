@@ -12,6 +12,22 @@ import type { Palette } from "@/lib/hooks";
 maplibregl.setWorkerUrl(workerUrl);
 
 export type Pin = { lat: number; lon: number; error_m: number | null };
+/** Where the camera looked: its direction (degrees from north) and how wide it saw (degrees across). */
+export type Cone = { direction: number; across: number };
+
+const NONE = { type: "FeatureCollection" as const, features: [] };
+/** The camera's view as a wedge from the point, CONE_M long. */
+const CONE_M = 60;
+function wedge(pin: Pin, cone: Cone) {
+  const ring: [number, number][] = [[pin.lon, pin.lat]];
+  const half = Math.min(cone.across, 170) / 2;
+  for (let i = 0; i <= 24; i++) {
+    const a = ((cone.direction - half + (i / 24) * 2 * half) * Math.PI) / 180;
+    ring.push([pin.lon + (CONE_M * Math.sin(a)) / (111320 * Math.cos((pin.lat * Math.PI) / 180)), pin.lat + (CONE_M * Math.cos(a)) / 110540]);
+  }
+  ring.push([pin.lon, pin.lat]);
+  return { type: "FeatureCollection" as const, features: [{ type: "Feature" as const, properties: {}, geometry: { type: "Polygon" as const, coordinates: [ring] } }] };
+}
 
 /** A circle of so many metres round a point, as a polygon (64 corners). */
 function circle(pin: Pin) {
@@ -27,18 +43,20 @@ function circle(pin: Pin) {
 /** How near to show a place known within so many metres. */
 const zoomFor = (m: number | null) => (!m || m < 50 ? 17 : m < 300 ? 16 : m < 1500 ? 14 : m < 6000 ? 12 : m < 60000 ? 9 : 6);
 
-function style(dark: boolean, p: Palette, pin: Pin | null): StyleSpecification {
+function style(dark: boolean, p: Palette, pin: Pin | null, cone?: Cone | null): StyleSpecification {
   return baseStyle(dark, {
-    sources: { sure: { type: "geojson", data: pin ? circle(pin) : { type: "FeatureCollection", features: [] } } },
+    sources: { sure: { type: "geojson", data: pin ? circle(pin) : NONE }, cone: { type: "geojson", data: pin && cone ? wedge(pin, cone) : NONE } },
     layers: [
+      { id: "cone-fill", type: "fill", source: "cone", paint: { "fill-color": p.acc, "fill-opacity": 0.22 } },
+      { id: "cone-line", type: "line", source: "cone", paint: { "line-color": p.acc, "line-width": 1.5, "line-opacity": 0.8 } },
       { id: "sure-fill", type: "fill", source: "sure", paint: { "fill-color": p.acc2, "fill-opacity": 0.14 } },
       { id: "sure-line", type: "line", source: "sure", paint: { "line-color": p.acc2, "line-width": 1.5, "line-dasharray": [2, 1.5] } },
     ],
   });
 }
 
-export default function PinMap({ pin, dark, p, onPick, nearZoom }: {
-  pin: Pin | null; dark: boolean; p: Palette; onPick?: (lat: number, lon: number, zoom: number) => void; nearZoom?: number;
+export default function PinMap({ pin, dark, p, onPick, nearZoom, cone }: {
+  pin: Pin | null; dark: boolean; p: Palette; onPick?: (lat: number, lon: number, zoom: number) => void; nearZoom?: number; cone?: Cone | null;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
@@ -49,7 +67,7 @@ export default function PinMap({ pin, dark, p, onPick, nearZoom }: {
   useEffect(() => {
     if (!box.current) return;
     const made = new maplibregl.Map({
-      container: box.current, style: style(dark, p, pin), attributionControl: { compact: true },
+      container: box.current, style: style(dark, p, pin, cone), attributionControl: { compact: true },
       center: pin ? [pin.lon, pin.lat] : [2, 30], zoom: pin ? (nearZoom ?? zoomFor(pin.error_m)) : 1.5, maxZoom: 19,
       dragRotate: false, pitchWithRotate: false, fadeDuration: 0,
     });
@@ -66,7 +84,10 @@ export default function PinMap({ pin, dark, p, onPick, nearZoom }: {
   useEffect(() => {
     const m = map.current;
     if (!m) return;
-    const put = () => (m.getSource("sure") as GeoJSONSource | undefined)?.setData(pin ? circle(pin) : { type: "FeatureCollection", features: [] });
+    const put = () => {
+      (m.getSource("sure") as GeoJSONSource | undefined)?.setData(pin ? circle(pin) : NONE);
+      (m.getSource("cone") as GeoJSONSource | undefined)?.setData(pin && cone ? wedge(pin, cone) : NONE);
+    };
     if (m.isStyleLoaded()) put(); else m.once("load", put);
     if (!pin) { marker.current?.remove(); marker.current = null; return; }
     if (!marker.current) {
@@ -76,12 +97,12 @@ export default function PinMap({ pin, dark, p, onPick, nearZoom }: {
       marker.current.setLngLat([pin.lon, pin.lat]);
     }
     if (!m.getBounds().contains([pin.lon, pin.lat])) m.easeTo({ center: [pin.lon, pin.lat], zoom: Math.max(m.getZoom(), zoomFor(pin.error_m)), duration: 400 });
-  }, [pin?.lat, pin?.lon, pin?.error_m]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pin?.lat, pin?.lon, pin?.error_m, cone?.direction, cone?.across]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
-    map.current?.setStyle(style(dark, p, pin));
+    map.current?.setStyle(style(dark, p, pin, cone));
   }, [dark, p]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div ref={box} className="pin-map" role="region" aria-label={onPick ? "Map: click where it was taken" : "Map of where it was taken"} />;

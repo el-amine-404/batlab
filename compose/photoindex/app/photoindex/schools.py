@@ -1,7 +1,9 @@
-"""Morocco's official lists of schools, from the Ministry of Education (MENPS) on data.gov.ma (ODbL): every
+"""Morocco's official lists of schools, on data.gov.ma (ODbL): from the Ministry of Education (MENPS) every
 private school, every public primary, middle (collège) and high school (lycée), and the preparatory (CPGE) and
-technician (BTS) classes, each with its name and address in French and Arabic, its commune, province and region.
-About 18,500 schools.
+technician (BTS) classes, each with its name and address in French and Arabic, its commune, province and region;
+from the Ministry of Higher Education every faculty and school of the public universities, with its
+abbreviation and its university. About 18,700 in all. Private higher education has no open list: such a school
+is added by hand.
 
 A school added on a person's page is suggested from them as it is typed, so it gets its official name, its
 Arabic name and its address. The lists are fetched on lab2 (only the public files are asked for: nothing of
@@ -24,7 +26,9 @@ from . import db
 log = logging.getLogger(__name__)
 
 API = "https://www.data.gov.ma/data/api/3/action/package_show?id="
-# The Ministry's datasets, and what their schools are.
+MENPS = "Ministry of Education (MENPS), data.gov.ma, ODbL"
+HIGHER = "Ministry of Higher Education, data.gov.ma, ODbL"
+# The datasets, and what their schools are.
 DATASETS = {
     "liste-des-etablissements-prives-2023": ("private", "Private school"),
     "liste-des-etablissements-publics-primaire": ("primary", "Public primary school"),
@@ -33,10 +37,16 @@ DATASETS = {
     "liste-des-etablissements-publics-cpge-2013-2014": ("cpge", "Public preparatory classes (CPGE)"),
     "liste-des-etablissements-prive-cpge": ("cpge_private", "Private preparatory classes (CPGE)"),
     "liste-des-etablissements-publics-bts-2013-2014": ("bts", "Public technician classes (BTS)"),
+    "etablissements-de-l-enseignement-superieur-universitaire-public-ouverts": ("university", "Public university (faculty or school)"),
 }
+SOURCES = {"university": HIGHER}
+# The columns kept, by their name in the header: the Ministry of Education's, then Higher Education's.
 COLUMNS = {"NOM_ETABL": "name", "NOM_ETABA": "name_ar", "AdresseL": "address", "AdresseA": "address_ar",
-           "LL_COM": "commune", "LL_PROV": "province", "LL_REG": "region"}
-SOURCE = "Ministry of Education (MENPS), data.gov.ma, ODbL"
+           "LL_COM": "commune", "LL_PROV": "province", "LL_REG": "region",
+           "Etablissement": "name", "المؤسسة": "name_ar", "Adresse": "address", "Ville": "commune",
+           "Etablissement (Abr)": "short_name", "Université": "parent"}
+FIELDS = ["name", "name_ar", "address", "address_ar", "commune", "province", "region", "short_name", "parent"]
+SOURCE = MENPS
 EVERY = 30 * 86400  # looked at again after a month
 MOST_BYTES = 30_000_000
 SCHEMA = """
@@ -49,7 +59,9 @@ CREATE TABLE IF NOT EXISTS official_schools (
     address_ar  TEXT NOT NULL DEFAULT '',
     commune     TEXT NOT NULL DEFAULT '',
     province    TEXT NOT NULL DEFAULT '',
-    region      TEXT NOT NULL DEFAULT ''
+    region      TEXT NOT NULL DEFAULT '',
+    short_name  TEXT NOT NULL DEFAULT '',  -- the university lists' abbreviation (FSJES Agdal Rabat)
+    parent      TEXT NOT NULL DEFAULT ''   -- and their university
 );
 CREATE INDEX IF NOT EXISTS official_schools_level ON official_schools(level);
 """
@@ -64,6 +76,10 @@ KIND_WORDS = {"ecole", "école", "groupe", "scolaire", "gs", "lycee", "lycée", 
 def ensure(connection):
     if not connection.in_transaction:
         connection.executescript(SCHEMA)
+        have = {r[1] for r in connection.execute("PRAGMA table_info(official_schools)")}
+        for column in ("short_name", "parent"):
+            if column not in have:
+                connection.execute(f"ALTER TABLE official_schools ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
 
 
 def plain(text):
@@ -122,18 +138,24 @@ def read_xlsx(data):
 
 
 def schools_of(data):
-    """The schools of one of the Ministry's files: [{name, name_ar, address, address_ar, commune, province,
-    region}], by the header's names (the columns may move)."""
+    """The schools of one of the Ministries' files: [{FIELDS}], by the header's names (the columns may move;
+    the header may come after a title row)."""
     rows = read_xlsx(data)
-    head = next(rows, None) or {}
-    where = {letter: COLUMNS[text.strip()] for letter, text in head.items() if text.strip() in COLUMNS}
+    where = {}
+    for _ in range(6):
+        head = next(rows, None)
+        if head is None:
+            break
+        where = {letter: COLUMNS[" ".join(text.split())] for letter, text in head.items() if " ".join(str(text).split()) in COLUMNS}
+        if "name" in where.values():
+            break
     if "name" not in where.values():
-        raise ValueError("Not the Ministry's list: no NOM_ETABL column.")
+        raise ValueError("Not a Ministry's list: no NOM_ETABL or Etablissement column.")
     out = []
     for row in rows:
         school = {key: " ".join(str(row.get(letter, "")).split()) for letter, key in where.items()}
         if school.get("name"):
-            out.append({k: school.get(k, "") for k in COLUMNS.values()})
+            out.append({k: school.get(k, "") for k in FIELDS})
     return out
 
 
@@ -183,8 +205,8 @@ def refresh(connection, get=_get, force=False):
             with db.transaction(connection):
                 connection.execute("DELETE FROM official_schools WHERE level = ?", (level,))
                 connection.executemany(
-                    f"INSERT INTO official_schools (level, {', '.join(COLUMNS.values())}) VALUES (?, {', '.join('?' * len(COLUMNS))})",
-                    [(level, *[s[k] for k in COLUMNS.values()]) for s in schools])
+                    f"INSERT INTO official_schools (level, {', '.join(FIELDS)}) VALUES (?, {', '.join('?' * len(FIELDS))})",
+                    [(level, *[s[k] for k in FIELDS]) for s in schools])
             state["releases"][dataset] = release
             done[level] = len(schools)
         except Exception as error:  # noqa: BLE001 - one list that can't be had keeps the one kept
@@ -208,7 +230,7 @@ def _all(connection):
         if _cache.get("key") != tuple(count):
             rows = [dict(r) for r in connection.execute("SELECT * FROM official_schools")]
             for r in rows:
-                r["words"] = {loose(w) for w in plain(f"{r['name']} {r['name_ar']}").split()}
+                r["words"] = {loose(w) for w in plain(f"{r['name']} {r['name_ar']} {r['short_name']}").split()}
                 r["core"] = _core(r["name"])
                 r["town"] = plain(commune(r["commune"]))
             _cache.update(key=tuple(count), rows=rows)
@@ -217,10 +239,13 @@ def _all(connection):
 
 def card(row):
     level = next(label for lv, label in DATASETS.values() if lv == row["level"])
-    return {"key": f"menps:{row['level']}:{row['name']}|{commune(row['commune'])}", "name": nice(row["name"]),
+    source = SOURCES.get(row["level"], MENPS)
+    prefix = "mesrsi" if source == HIGHER else "menps"
+    return {"key": f"{prefix}:{row['level']}:{row['name']}|{commune(row['commune'])}", "name": nice(row["name"]),
             "official_name": row["name"], "name_ar": row["name_ar"], "address": row["address"],
             "address_ar": row["address_ar"], "commune": commune(row["commune"]), "province": row["province"],
-            "region": row["region"], "level": row["level"], "level_label": level, "source": SOURCE}
+            "region": row["region"], "level": row["level"], "level_label": level, "source": source,
+            "short_name": row.get("short_name") or "", "parent": " ".join(str(row.get("parent") or "").split()).strip(" -")}
 
 
 def search(connection, text, place="", limit=8):
@@ -238,9 +263,38 @@ def search(connection, text, place="", limit=8):
         if not all(any(x.startswith(w) for x in r["words"]) for w in sounds):
             continue
         town_words = r["town"] + " " + plain(r["province"])
-        found.append(((r["core"] != core), not (town and town in town_words), len(r["core"]), r["name"], r))
+        found.append(((r["core"] != core and plain(r["short_name"]) != core), not (town and town in town_words), len(r["core"]),
+                      r["name"], r))
     found.sort(key=lambda f: f[:4])
     return [card(f[-1]) for f in found[:limit]]
+
+
+def towns(connection):
+    """{plain name: the name as written} of every commune and province of the lists (the cache's)."""
+    rows = _all(connection)
+    if _cache.get("towns_key") != _cache.get("key"):
+        out = {}
+        for r in rows:
+            for name in (commune(r["commune"]), re.sub(r"^\s*(Préfecture|Prefecture|Province)\s*(d'arrondissements)?\s*:?\s*(de |d'|du )?", "", str(r["province"] or ""), flags=re.I)):
+                name = " ".join(str(name or "").split())
+                if name and plain(name) not in out:
+                    out[plain(name)] = nice(name) if not name.isupper() else " ".join(w.capitalize() for w in name.split())
+        _cache.update(towns=out, towns_key=_cache.get("key"))
+    return _cache["towns"]
+
+
+def split(connection, text):
+    """What was typed, as a name and a town, when it ends with a town of the lists: EMSI casablanca → (EMSI, Casablanca).
+    The town as written in the lists; ("…", "") when no town ends it."""
+    ensure(connection)
+    words = " ".join(str(text or "").split()).split(" ")
+    known = towns(connection)
+    for n in (3, 2, 1):
+        if len(words) > n:
+            tail = plain(" ".join(words[-n:]))
+            if tail in known:
+                return " ".join(words[:-n]).strip(" ,-"), known[tail]
+    return " ".join(words), ""
 
 
 def state(connection):
@@ -248,7 +302,7 @@ def state(connection):
     ensure(connection)
     counts = dict(connection.execute("SELECT level, COUNT(*) FROM official_schools GROUP BY level").fetchall())
     s = _state(connection)
-    return {"checked": s.get("checked") or None, "source": SOURCE,
+    return {"checked": s.get("checked") or None, "source": f"{MENPS}; {HIGHER}",
             "lists": [{"level": lv, "label": label, "schools": counts.get(lv, 0)} for lv, label in DATASETS.values()]}
 
 

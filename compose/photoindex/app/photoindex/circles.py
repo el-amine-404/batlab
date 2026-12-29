@@ -64,7 +64,7 @@ CIRCLE_COLUMNS = ("id, name, kind, place, created, by_whom, parent_id, wikidata,
                   "address, official")
 # What a known organization brings (Wikidata, or an official list such as the Ministry of Education's schools).
 DESCRIBED = ("short_name", "aka", "about", "website", "logo", "address", "official")
-OFFICIAL = re.compile(r"^menps:[a-z_]+:[^\n]{1,200}$")
+OFFICIAL = re.compile(r"^(menps|mesrsi):[a-z_]+:[^\n]{1,200}$")
 LOGO = re.compile(r"^/api/v1/shown/picture\?u=https%3A%2F%2F(upload|thumb)\.wikimedia\.org%2F[A-Za-z0-9%._~-]+$")
 WEBSITE = re.compile(r"^https?://[^\s/]+\.[^\s]+$")
 KINDS = {"school": "School or class", "work": "Workplace", "club": "Club or team", "home": "Neighbourhood or building",

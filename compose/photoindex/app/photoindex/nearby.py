@@ -108,8 +108,9 @@ def _first_point(geometry):
     return zig(geometry[1]), zig(geometry[2])
 
 
-def places_in_tile(data, z, x, y):
-    """The named places of a tile a photo can show: [{props, lat, lon}]."""
+def places_in_tile(data, z, x, y, kinds=None):
+    """The named places of a tile of those kinds (by default, the ones a photo can show): [{props, lat, lon}]."""
+    kinds = KINDS_TEXT if kinds is None else kinds
     if data[:2] == b"\x1f\x8b":
         data = gzip.decompress(data)
     data = memoryview(data)
@@ -134,7 +135,7 @@ def places_in_tile(data, z, x, y):
                     geometry = _packed(fv)
             props = {keys[tags[i]]: values[tags[i + 1]] for i in range(0, len(tags) - 1, 2)
                      if tags[i] < len(keys) and tags[i + 1] < len(values)}
-            if props.get("kind") not in KINDS_TEXT:
+            if props.get("kind") not in kinds:
                 continue
             point = _first_point(geometry)
             if not point or not props.get("name"):
@@ -178,14 +179,14 @@ def _name(props):
 _tiles, _tiles_lock = {}, threading.Lock()
 
 
-def _places(archive, x, y):
+def _places(archive, x, y, kinds=None):
     """A tile's places, decoded once (the last 512 tiles are kept: a trip's photos ask the same ones)."""
-    key = (archive.path, archive.stamp, x, y)
+    key = (archive.path, archive.stamp, x, y, id(kinds) if kinds is not None else None)
     with _tiles_lock:
         if key in _tiles:
             return _tiles[key]
     data = archive.tile(ZOOM, x, y)
-    places = places_in_tile(data, ZOOM, x, y) if data else []
+    places = places_in_tile(data, ZOOM, x, y, kinds) if data else []
     with _tiles_lock:
         if len(_tiles) >= 512:
             _tiles.pop(next(iter(_tiles)))
@@ -193,8 +194,10 @@ def _places(archive, x, y):
     return places
 
 
-def from_map(archive, lat, lon, radius=NEAR_M):
-    """Named places within radius metres, from the map on lab2: only the tiles that reach that far are read."""
+def from_map(archive, lat, lon, radius=NEAR_M, kinds=None):
+    """Named places within radius metres, from the map on lab2: only the tiles that reach that far are read.
+    kinds: the map's kinds wanted ({kind: words}), by default the ones a photo can show."""
+    words = KINDS_TEXT if kinds is None else kinds
     n = 2 ** ZOOM
     dlat = radius / 111320
     dlon = radius / (111320 * max(math.cos(math.radians(lat)), 0.01))
@@ -203,7 +206,7 @@ def from_map(archive, lat, lon, radius=NEAR_M):
     found, seen = [], set()
     for tx in range(max(x0, 0), min(x1, n - 1) + 1):
         for ty in range(max(y0, 0), min(y1, n - 1) + 1):
-            for place in _places(archive, tx, ty):
+            for place in _places(archive, tx, ty, kinds):
                 props = place["props"]
                 kind = str(props.get("kind") or "")
                 name = _name(props)
@@ -213,7 +216,7 @@ def from_map(archive, lat, lon, radius=NEAR_M):
                     continue
                 seen.add(key)
                 found.append({"key": f"map:{place['lat']:.6f},{place['lon']:.6f}", "source": "map", "qid": "",
-                              "name": name, "about": KINDS_TEXT.get(kind, kind.replace("_", " ").capitalize() or "Place"),
+                              "name": name, "about": words.get(kind, kind.replace("_", " ").capitalize() or "Place"), "kind": kind,
                               "picture": None, "lat": round(place["lat"], 6), "lon": round(place["lon"], 6),
                               "url": f"https://www.openstreetmap.org/?mlat={place['lat']:.6f}&mlon={place['lon']:.6f}#map=18/"
                                      f"{place['lat']:.6f}/{place['lon']:.6f}",

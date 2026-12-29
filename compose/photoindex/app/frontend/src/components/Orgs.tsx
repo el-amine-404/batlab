@@ -1,12 +1,13 @@
 /** Organizations (circles: a school or class, a workplace, a club, a neighbourhood) and links to someone on the
  * web. A person's page has their circles (now first), who was there at the same time, and their links; the
  * Organizations page finds who was at a place in a period; admins rename, merge and delete. */
-import { Building2, Check, MapPin, ExternalLink, Globe, GraduationCap, Home, Info, Link2, Merge, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
+import { Building2, Check, MapPin, ExternalLink, Globe, GraduationCap, Home, Link2, Merge, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { siFacebook, siGithub, siInstagram, siPinterest, siSnapchat, siTelegram, siThreads, siTiktok, siWhatsapp, siX, siYoutube } from "simple-icons";
 
 import type { Kinds } from "@/components/About";
 import { Crumbs } from "@/components/Crumbs";
+import { Tip } from "@/components/Tip";
 import { LastNote, type Done, type Last } from "@/components/History";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
@@ -28,9 +29,16 @@ type Described = { wikidata: string; short_name: string; aka: string[]; about: s
 const NOTHING: Described = { wikidata: "", short_name: "", aka: [], about: "", website: "", logo: "", address: "", official: "" };
 /** A school of Morocco's official lists (the Ministry of Education's): schools.card. */
 type Official = { key: string; name: string; official_name: string; name_ar: string; address: string; address_ar: string; commune: string;
-  province: string; region: string; level: string; level_label: string; source: string };
+  province: string; region: string; level: string; level_label: string; source: string; short_name?: string; parent?: string };
+/** Where they may have studied or worked, from their photos (orghints.py). */
+type Hints = { named: { name: string; city: string; photos: number }[]; map: { name: string; kind: string; circle: string; town: string; days: number }[];
+  towns: { name: string; days: number }[]; photos: number; with_place: number };
+type NewPick = { name: string; kind: string; place: string; official?: Official };
+const PRIVATE_TEXT = "Private schools of higher education (HEM, EMSI, Sup de Co…) and schools abroad are in no open list: "
+  + "the Ministry of Higher Education only publishes the public universities. Add it as new: Wikidata may know it, in the next step.";
 const OFFICIAL_TEXT = "Morocco's Ministry of Education publishes the list of every school (private, and public primary, middle and high schools) with "
-  + "its name and address in French and Arabic: data.gov.ma, open licence (ODbL). photoindex keeps a copy on lab2 and fetches it again each month, so a search here asks no other server.";
+  + "its name and address in French and Arabic; the Ministry of Higher Education, the public universities and their faculties and schools (ENSA, FST, ENCG…). "
+  + "Both on data.gov.ma, open licence (ODbL). photoindex keeps a copy on lab2 and fetches them again each month, so a search here asks no other server.";
 type Member = { key: string; name: string; role: string; since: string; until: string; now: boolean; part: string; part_id: number | null };
 type Circle = Card & { path: { id: number; name: string; short_name: string }[]; parts: { id: number; name: string; people: number; parent: number | null }[];
   people: Member[]; alike: Card[] };
@@ -52,7 +60,7 @@ export const WIKIDATA_TEXT = "Wikidata is the free database behind Wikipedia, ke
 
 /** An (i) that explains Wikidata, on hover or focus. */
 export function WikidataInfo() {
-  return <span className="info-tip" tabIndex={0} role="note" aria-label={WIKIDATA_TEXT} title={WIKIDATA_TEXT}><Info size={14} aria-hidden /></span>;
+  return <Tip text={WIKIDATA_TEXT} label="Wikidata" />;
 }
 
 /** Searches Wikidata for an organization (abbreviations too: ONEE) and gives what it says of the one picked. */
@@ -279,7 +287,7 @@ export function CirclesPanel({ id, name, circles, together, busy, act }: {
           })}
         </ul>
       )}
-      {adding && kinds && <CircleAdd kinds={kinds} onAdd={(w) => { keep([...list, w]); setAdding(false); }} onCancel={() => setAdding(false)} />}
+      {adding && kinds && <CircleAdd kinds={kinds} person={id} onAdd={(w) => { keep([...list, w]); setAdding(false); }} onCancel={() => setAdding(false)} />}
       {together.length > 0 && (
         <div className="together">
           <b className="sub">There at the same time</b>
@@ -333,7 +341,117 @@ function CirclePick({ kinds, onPick, placeholder, exclude = [] }: {
   );
 }
 
-function CircleAdd({ kinds, onAdd, onCancel }: { kinds: Kinds; onAdd: (w: Wanted) => void; onCancel: () => void }) {
+/** The first step of adding an organization: one search over everything known of it. As the name is typed (a
+ * town at its end is understood: "EMSI casablanca" is EMSI, in Casablanca), it shows the ones already here, the Ministries'
+ * lists (schools, public universities), the schools and workplaces where their photos were taken on many days,
+ * and a new one with the name and town worked out. Typed nothing yet: what their photos suggest. */
+function OrgFinder({ kinds, person, onPick, onNew }: {
+  kinds: Kinds; person?: string; onPick: (c: Card) => void; onNew: (n: NewPick) => void;
+}) {
+  const [text, setText] = useState("");
+  const [here, setHere] = useState<Card[] | null>(null);
+  const [split, setSplit] = useState<{ name: string; place: string }>({ name: "", place: "" });
+  const [town, setTown] = useState<string | null>(null);  // picked from their photos' towns; else the typed one
+  const [lists, setLists] = useState<Official[] | null>(null);
+  const [hints, setHints] = useState<Hints | null>(null);
+  useEffect(() => {
+    if (!person) return;
+    request<Hints>(`/people/${person}/org-hints`).then(setHints, () => setHints(null));
+  }, [person]);
+  const typed = text.trim().replace(/\s+/g, " ");
+  useEffect(() => {
+    const t = setTimeout(() => {
+      request<Card[]>(`/circles?q=${encodeURIComponent(typed)}&limit=6`).then(setHere, () => setHere([]));
+      if (typed.length < 2) { setSplit({ name: typed, place: "" }); setLists(null); return; }
+      request<{ name: string; place: string }>(`/circles/split?q=${encodeURIComponent(typed)}`).then(setSplit, () => setSplit({ name: typed, place: "" }));
+    }, 200);
+    return () => clearTimeout(t);
+  }, [typed]);
+  const name = split.name || typed;
+  const place = town ?? split.place;
+  useEffect(() => {
+    if (name.length < 2) { setLists(null); return; }
+    const t = setTimeout(() => request<Official[]>(`/circles/official?q=${encodeURIComponent(name)}&place=${encodeURIComponent(place)}`)
+      .then(setLists, () => setLists([])), 120);
+    return () => clearTimeout(t);
+  }, [name, place]);
+  const words = name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(" ").filter(Boolean);
+  const fits = (n: string) => { const w = n.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); return words.every((x) => w.includes(x)); };
+  const fromPhotos = [
+    ...(hints?.named ?? []).map((h) => ({ name: h.name, kind: "school", town: h.city, what: "named in their photos", n: `${h.photos} photos` })),
+    ...(hints?.map ?? []).map((h) => ({ name: h.name, kind: h.circle, town: h.town, what: h.kind, n: `${h.days} days` })),
+  ].filter((h) => !words.length || fits(h.name)).slice(0, typed ? 5 : 8);
+  const shownHere = (here ?? []).slice(0, typed ? 6 : 4);
+  const kindLabel = (k: string) => kinds.circle_kinds.find((x) => x.id === k)?.label ?? k;
+  const asked = typed.length >= 2;
+  return (
+    <div className="org-finder">
+      <label className="tree-search-box"><Search size={15} aria-hidden />
+        <input autoFocus value={text} onChange={(e) => setText(e.target.value)} maxLength={120} autoComplete="off" enterKeyHint="search"
+          placeholder="Its name, and the town if you like: EMSI casablanca, Lycée Ibn Sina…" aria-label="The organization's name" /></label>
+      {(place || (hints?.towns.length ?? 0) > 0) && (
+        <div className="org-towns">
+          <span className="sub">Town:</span>
+          {place && <span className="tree-chip on">{place}<button type="button" className="icon-btn" aria-label="Any town"
+            onClick={() => { setTown(""); }}><X size={12} /></button></span>}
+          {(hints?.towns ?? []).filter((t) => t.name !== place).slice(0, 5).map((t) => (
+            <button key={t.name} type="button" className="chip-btn" onClick={() => setTown(t.name)} title={`Their photos were taken in ${t.name} on ${t.days} days`}>
+              {t.name} <span className="sub">{t.days} d</span></button>
+          ))}
+          {hints && hints.towns.length > 0 && <Tip text="The towns their photos were taken in, most days first: pick one to look there first, and to fill in the town of a new one." label="Town" size={13} />}
+        </div>
+      )}
+      <div className="org-results" role="listbox" aria-label="Organizations found" aria-busy={here === null}>
+        {shownHere.length > 0 && <OrgGroup title={typed ? "Already here" : "Already here, most people first"}>
+          {shownHere.map((c) => {
+            const Icon = KIND_ICON[c.kind] ?? Users;
+            return <OrgRow key={`c${c.id}`} icon={<Icon size={16} aria-hidden />} onClick={() => onPick(c)}
+              title={<>{c.name}{c.short_name ? ` (${c.short_name})` : ""}{c.parent_name ? `, ${c.parent_name}` : ""}</>}
+              sub={[c.place, kindLabel(c.kind), `${c.people} ${c.people === 1 ? "person" : "people"}`].filter(Boolean).join(" · ")} />;
+          })}
+        </OrgGroup>}
+        {asked && lists && lists.length > 0 && <OrgGroup title="In the Ministries' lists" tip={OFFICIAL_TEXT}>
+          {lists.slice(0, 6).map((o) => <OrgRow key={o.key} icon={<GraduationCap size={16} aria-hidden />} onClick={() => onNew({ name: o.name, kind: "school", place: o.commune, official: o })}
+            title={<>{o.name}{o.short_name ? ` (${o.short_name})` : ""}{o.parent ? <span className="sub">, {o.parent}</span> : null}</>}
+            sub={[o.level_label, o.commune, o.address].filter(Boolean).join(" · ")} extra={o.name_ar ? <bdi className="sub" dir="rtl" lang="ar">{o.name_ar}</bdi> : null} />)}
+        </OrgGroup>}
+        {fromPhotos.length > 0 && <OrgGroup title={typed ? "Where their photos were taken" : "Maybe: where their photos were taken on many days"}
+          tip="Schools and workplaces of the map within 150 m of where their photos were taken (on two days or more), and the places named in their photos. Only a suggestion: pick it if it is right.">
+          {fromPhotos.map((h) => { const Icon = KIND_ICON[h.kind] ?? Building2;
+            return <OrgRow key={`h${h.name}${h.town}`} icon={<Icon size={16} aria-hidden />} onClick={() => onNew({ name: h.name, kind: h.kind, place: h.town })}
+              title={<>{h.name}</>} sub={[h.what, h.town, h.n].filter(Boolean).join(" · ")} />; })}
+        </OrgGroup>}
+        {typed && !shownHere.some((c) => c.name.toLowerCase() === name.toLowerCase()) && (
+          <OrgGroup title="Not found?">
+            <OrgRow icon={<Plus size={16} aria-hidden />} onClick={() => onNew({ name, kind: "school", place })}
+              title={<>New: “{name}”{place ? ` in ${place}` : ""}</>} sub="Its kind, its town, and Wikidata in the next step" />
+          </OrgGroup>
+        )}
+        {asked && lists && lists.length === 0 && <p className="note org-none"><b>Not in the Ministries' lists.</b> {PRIVATE_TEXT}</p>}
+        {!typed && here !== null && !shownHere.length && !fromPhotos.length && <p className="note">Type its name: the ones already here, the Ministries' lists and the map are searched.</p>}
+      </div>
+    </div>
+  );
+}
+
+function OrgGroup({ title, tip, children }: { title: string; tip?: string; children: React.ReactNode }) {
+  return (
+    <div className="org-group" role="group" aria-label={title}>
+      <span className="org-group-title">{title}{tip && <Tip text={tip} label={title} size={13} />}</span>
+      {children}
+    </div>
+  );
+}
+
+function OrgRow({ icon, title, sub, extra, onClick }: { icon: React.ReactNode; title: React.ReactNode; sub: string; extra?: React.ReactNode; onClick: () => void }) {
+  return (
+    <button type="button" role="option" aria-selected={false} className="org-row" onClick={onClick}>
+      {icon}<span className="org-row-text"><b>{title}</b><span className="sub">{sub}</span>{extra}</span>
+    </button>
+  );
+}
+
+function CircleAdd({ kinds, person, onAdd, onCancel }: { kinds: Kinds; person?: string; onAdd: (w: Wanted) => void; onCancel: () => void }) {
   const [picked, setPicked] = useState<{ circle?: number; name: string; kind: string; place: string; parent_name: string } | null>(null);
   const [newOne, setNewOne] = useState<NewCircle & { parent_label?: string } | null>(null);
   const [roleId, setRole] = useState("");
@@ -377,9 +495,9 @@ function CircleAdd({ kinds, onAdd, onCancel }: { kinds: Kinds; onAdd: (w: Wanted
   if (!picked && !newOne) {
     return (
       <div className="circle-add" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
-        <CirclePick kinds={kinds} placeholder="The school, class, workplace, club or building: Lycée…, Acme…"
-          onPick={(c) => ("new" in c ? setNewOne({ name: c.new, kind: "school", place: "" })
-            : setPicked({ circle: c.id, name: c.name, kind: c.kind, place: c.place, parent_name: c.parent_name }))} />
+        <OrgFinder kinds={kinds} person={person}
+          onPick={(c) => setPicked({ circle: c.id, name: c.name, kind: c.kind, place: c.place, parent_name: c.parent_name })}
+          onNew={(n) => { setNewOne({ name: n.name, kind: n.kind, place: n.place, short_name: n.official?.short_name || undefined }); if (n.official) setOfficial(n.official); }} />
         <span className="about-do"><button type="button" className="btn small ghost" onClick={onCancel}>Cancel</button></span>
       </div>
     );
@@ -411,7 +529,7 @@ function CircleAdd({ kinds, onAdd, onCancel }: { kinds: Kinds; onAdd: (w: Wanted
           )}
           {newOne.kind === "school" && (
             <div className="circle-part official">
-              <span className="sub">Official list <span className="info-tip" tabIndex={0} role="note" aria-label={OFFICIAL_TEXT} title={OFFICIAL_TEXT}><Info size={14} aria-hidden /></span></span>
+              <span className="sub">Official list <Tip text={OFFICIAL_TEXT} label="Official list" /></span>
               {official ? (
                 <span className="official-chosen">
                   <span className="official-text"><span><Check size={14} aria-hidden /> <b>{official.name}</b> <span className="sub">· {official.level_label}</span></span>
@@ -663,7 +781,7 @@ export function CirclePage({ id, admin }: { id: number; admin: boolean }) {
                 : admin && <> · not linked to Wikidata <WikidataInfo /> (Change finds it)</>}
               {others(data).length > 0 && <> · also called {others(data).slice(0, 4).join(", ")}</>}</p>
             {data.official && <p className="sub org-official"><Check size={14} aria-hidden /> In the Ministry of Education's list{data.address ? `: ${data.address}` : ""}
-              {" "}<span className="info-tip" tabIndex={0} role="note" aria-label={OFFICIAL_TEXT} title={OFFICIAL_TEXT}><Info size={14} aria-hidden /></span></p>}
+              {" "}<Tip text={OFFICIAL_TEXT} label="Official list" /></p>}
             {note}
             {editing && <CircleEdit circle={data} kinds={kinds} busy={busy} onCancel={() => setEditing(false)}
               onSave={(fields) => { setEditing(false); act(() => request<Done>(`/circles/${id}`, { method: "PUT", body: JSON.stringify(fields) })); }} />}
