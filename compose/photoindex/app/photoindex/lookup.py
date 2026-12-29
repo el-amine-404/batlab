@@ -1,7 +1,7 @@
 """Known places looked up on the web, to name a place shown right (Eiffel Tower, not "eifel tower"): Wikipedia's
 search (it corrects spelling) for the famous ones, then Wikidata for the picked one's town, country and point;
-and OpenStreetMap's (Nominatim) for every beach, café or square on a map (Plage Almina, Restinga), which is
-tried in a few spellings since it doesn't guess ("al mina beach": also "almina beach", "almina").
+and OpenStreetMap's (Nominatim) for every beach, café or square on a map (a small beach), which is
+tried in a few spellings since it doesn't guess ("el bahr beach": also "elbahr beach", "elbahr").
 
 Only what was typed is sent (the words, and a town or country if given): never a photo, its GPS or a name of
 someone. Asked on request only (a button), answers kept an hour. Pictures come through here too (the page
@@ -34,8 +34,8 @@ ISO2 = {"morocco": "ma", "france": "fr", "spain": "es", "belgium": "be", "algeri
         "greece": "gr", "ireland": "ie", "maroc": "ma", "espagne": "es", "belgique": "be", "algérie": "dz"}
 # Not places a photo shows: roads, borders, railway lines, power lines (a street of that name is no beach).
 ROADS = {"highway", "boundary", "railway", "power", "route"}
-# Words joined to the next in place names (al mina: almina), and words saying what a place is, left out on a
-# last try (almina beach: almina), in the languages of the library.
+# Words joined to the next in place names (el bahr: elbahr), and words saying what a place is, left out on a
+# last try (elbahr beach: elbahr), in the languages of the library.
 JOINED = {"al", "el", "ar", "as", "at", "ad", "an", "ash", "es", "et"}
 KINDS = {"beach", "plage", "playa", "praia", "the", "of", "de", "du", "la", "le", "les", "tower", "tour", "mosque",
          "mosquée", "mosquee", "park", "parc", "square", "place", "plaza", "garden", "jardin", "lake", "lac",
@@ -114,8 +114,8 @@ def _alike(word, other):
 
 
 def _match(asked, name):
-    """How much of what was asked is in a found place's name, 0 to 1 (al mina beach: Plage Almina is 1; Dubai 0).
-    Joined words count (al mina: almina); words saying what it is count for less."""
+    """How much of what was asked is in a found place's name, 0 to 1 (el bahr beach: Plage Elbahr is 1; Dubai 0).
+    Joined words count (el bahr: elbahr); words saying what it is count for less."""
     asked = _words(asked)
     have = _words(name)
     have = have + ["".join(pair) for pair in zip(have, have[1:])]
@@ -153,7 +153,7 @@ def _tries(text):
 
 def _osm_name(row):
     """A place's name as written on the map: in English or French when given, else its name, the Latin part
-    when it is written in two scripts (Plage almina شاطئ ألمينا: Plage almina)."""
+    when it is written in two scripts (Plage X شاطئ: Plage X)."""
     names = row.get("namedetails") or {}
     name = names.get("name:en") or names.get("name:fr") or names.get("name") or row.get("name") or ""
     latin = " ".join(w for w in name.split() if all(ord(c) < 0x0370 for c in w))
