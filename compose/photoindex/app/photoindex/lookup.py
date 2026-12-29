@@ -267,6 +267,26 @@ def search(text, city="", country="", get=_get):
             "found": found[:10], "problem": " ".join(problems)}
 
 
+def organizations(text, get=_get):
+    """Known organizations for what was typed (a company, a university, a club), from Wikipedia: [{qid, name,
+    about, picture, url}]. Only the words typed are sent. Names unlike what was typed are left out."""
+    text = " ".join(str(text or "").split())[:120]
+    if not text:
+        return []
+    data = get(WIKIPEDIA, {
+        "action": "query", "format": "json", "formatversion": "2", "generator": "search", "gsrsearch": text,
+        "gsrlimit": "10", "prop": "pageimages|description|pageprops|info", "piprop": "thumbnail", "pithumbsize": "160",
+        "ppprop": "wikibase_item", "inprop": "url"})
+    out = []
+    for page in sorted((data.get("query") or {}).get("pages") or [], key=lambda p: p.get("index", 99)):
+        qid = (page.get("pageprops") or {}).get("wikibase_item")
+        if not qid or _match(text, page["title"]) < 0.5:
+            continue
+        out.append({"qid": qid, "name": page["title"], "about": page.get("description") or "",
+                    "picture": _picture((page.get("thumbnail") or {}).get("source")), "url": page.get("fullurl") or ""})
+    return out[:8]
+
+
 def _entities(ids, props, get):
     data = get(WIKIDATA, {"action": "wbgetentities", "format": "json", "ids": "|".join(ids), "props": props,
                           "languages": "en", "sitefilter": "enwiki"})

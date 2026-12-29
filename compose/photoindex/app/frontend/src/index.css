@@ -960,3 +960,36 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
 .circle-form input, .circle-form select { font: inherit; }
 .circle-years { display: flex; gap: 10px; }
 .circle-years input { width: 90px; }
+/* Links to someone on the web */
+.link-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.link-list li { display: inline-flex; align-items: center; gap: 2px; }
+.site-link { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; text-decoration: none; color: inherit; }
+.site-link:hover { border-color: var(--acc); }
+.site-icon { flex: none; }
+.site-in { display: inline-grid; place-items: center; border-radius: 4px; font-weight: 700; line-height: 1; }
+.site-in { color: inherit; background: none; border: 1.6px solid currentColor; }
+.link-add { display: grid; gap: 8px; max-width: 560px; }
+.link-add > input { font: inherit; }
+/* Organizations */
+.circle-now { margin: 0 0 6px; }
+.together { display: grid; gap: 4px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.together p { margin: 0; }
+.circle-part { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.circle-alike { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 10px; border-radius: 10px;
+  background: color-mix(in srgb, var(--acc2) 14%, transparent); }
+.circle-path { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+.circle-parts { margin: 6px 0; }
+.orgs-period { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.orgs-period label { display: inline-flex; gap: 6px; align-items: center; }
+.orgs-period input[type=text], .orgs-period input:not([type]) { width: 120px; font: inherit; }
+.orgs-found { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+.orgs-found caption { text-align: left; padding: 4px 0; }
+.orgs-found th, .orgs-found td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.orgs-filter { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+.orgs-filter .tree-search-box { flex: 1 1 260px; }
+.orgs-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.orgs-list li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 6px 8px; border-radius: 8px; }
+.orgs-list li.on { background: color-mix(in srgb, var(--acc) 12%, transparent); }
+.orgs-dupes { margin: 10px 0; padding: 10px 12px; border-radius: 12px; border: 1px dashed var(--acc2); }
+.orgs-dupes ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; }
+.orgs-dupes li { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }

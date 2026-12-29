@@ -223,15 +223,34 @@ picture once zoomed). All of it in the history.
   added with the point rounded to about 1 km (2 km around, kept within 500 m of the real point on
   lab2, answers kept a day); `PHOTOINDEX_NEARBY_ONLINE=0` turns that off.
 
-### Where someone is known from (circles)
+### Where someone is known from (organizations)
 
-- `circles.py`, tables `circles` and `circle_members`: a school or class, a workplace, a club, a
-  neighbourhood or building (one per place lived). A person is in one with a role (classmate, student,
-  teacher, coworker, manager, neighbour, member) and years, as many times as it was true: a classmate,
-  later a coworker, is two lines, so no new kind of person is needed. Kind (family, friend, known
-  figure) stays apart; ties between two people are friend of and met through. The words follow
-  schema.org (alumniOf, worksFor, memberOf, knows). `#/circles/<id>` lists a circle's people. All in
-  the history.
+- `circles.py`, tables `circles`, `circle_members`, `circle_different`: organizations, as circles: a school
+  or class, a workplace, a club, a neighbourhood or building (one per place lived). A circle can be part of
+  another (a class of a school, an office of a company; `parent_id`): everyone in its parts is in it too. A
+  known one has its Wikidata id (found on Wikipedia with only the name typed), so it is there once.
+- A person is in one with a role (classmate, student, teacher, coworker, manager, neighbour, member) and
+  dates, a year (2008) or a month (2008-09), as many times as it was true: a classmate, later a coworker,
+  is two lines, so no new kind of person is needed. A start with no end is now, shown first on their page
+  (Now: coworker at Acme), with who was there at the same time (the same organization or its parts, dates
+  that overlap). Kind (family, friend, known figure) stays apart; ties between two people are friend of
+  and met through. The words follow schema.org (alumniOf, worksFor, memberOf, subOrganization, knows).
+- **Organizations page** (`#/circles`): every one, searched and by kind; tick some and give a period (2015
+  to 2018, months too) to list who was there at some point in it (`/circles/period`). `#/circles/<id>`:
+  one, what it is part of, its parts, everyone in it.
+- **Kept clean:** a circle is picked from those there first; a new one of a name alike (no case, accents
+  or Inc./Groupe; one within the other; or near) is shown before it is made (`/circles/alike`); the same
+  Wikidata id, or the same name, kind, town and parent, is that one. Anyone signed in may add one; only
+  admins rename, merge (the people and parts go to the one kept), delete, and see Maybe the same (names
+  alike, the same kind and town), where two can also be said to be different. All in the history.
+
+### On the web (links)
+
+- `links.py`, table `person_links`: someone's Instagram, Facebook, LinkedIn, X, TikTok, YouTube, GitHub,
+  WhatsApp, Telegram, Snapchat, Threads, Pinterest or own site, in their order. What each is, and the name
+  in it (@name), is worked out from the address when it is saved; the page draws the logo (Simple Icons,
+  CC0, built in; LinkedIn, whose logo isn't in such sets, an "in"). Nothing is asked of those sites: a link
+  opens in a new tab when clicked. schema.org's sameAs. In the history.
 
 ### Faces the finder missed
 
@@ -420,4 +439,4 @@ The page (`app/frontend`): React, Vite and ECharts, built in the image.
 - `faces`: box, landmarks, score, size and ArcFace vector; `person_id` later.
 - `similar`: candidate pairs: exact, same-picture, copy, similar-shot,
   look-alike, video-copy, video-overlap, filtered-copy.
-- `photo_filter`, `gps_set`, `circles`, `circle_members`: above.
+- `photo_filter`, `gps_set`, `circles`, `circle_members`, `circle_different`, `person_links`: above.

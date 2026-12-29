@@ -111,11 +111,12 @@ def ensure(connection):
                         if "duplicate column" not in str(error):
                             raise
         # The other parts of a change (photos' places, filters, GPS set here): their tables too.
-        from . import circles, filtered, shown, taken
+        from . import circles, filtered, links, shown, taken
         connection.executescript(shown.SCHEMA)
         filtered.ensure(connection)
         taken.ensure(connection)
         circles.ensure(connection)
+        links.ensure(connection)
 
 
 def _usable(connection):
@@ -513,8 +514,8 @@ def _snap(connection, people, faces, files=None, places=None):
                               faces) + _rows(connection, "SELECT face_id, person_id, at, by_whom FROM face_marks "
                                                          "WHERE person_id IN ({})", people)),
     }
-    from . import circles
-    out.update(circles.snap_people(connection, people))
+    for part in _person_parts():
+        out.update(part.snap_people(connection, people))
     if files is not None or places is not None:
         for part in _parts():
             out.update(part.snap(connection, files or [], places or []))
@@ -526,6 +527,13 @@ def _parts():
     snap(), put_back() and SAME, the rows compared (on their first n columns) to tell whether undo is safe."""
     from . import filtered, shown, taken
     return (shown, filtered, taken)
+
+
+def _person_parts():
+    """What a person has besides their row (circles, links): each with snap_people(), put_back_people(),
+    same_people() and move()."""
+    from . import circles, links
+    return (circles, links)
 
 
 def _same(now, then):
@@ -544,7 +552,7 @@ def _same(now, then):
     return (people(now) == people(then) and now["faces"] == then["faces"] and marks(now) == marks(then)
             and ("ties" not in then or rest(now, "ties", 4) == rest(then, "ties", 4))
             and ("places" not in then or now.get("places") == then["places"])
-            and ("members" not in then or rest(now, "members", 5) == rest(then, "members", 5))
+            and all(part.same_people(now, then) for part in _person_parts())
             and all(key not in then or rest(now, key, n) == rest(then, key, n)
                     for part in _parts() for key, n in getattr(part, "SAME", {}).items()))
 
@@ -626,8 +634,8 @@ def undo(connection, change_id, by):
             connection.executemany("DELETE FROM person_ties WHERE to_person = ?", [(p,) for p in people])
             connection.executemany("INSERT OR REPLACE INTO person_ties (person_id, rel, to_gramps, to_person, at, by_whom) "
                                    "VALUES (?, ?, ?, ?, ?, ?)", before["ties"])
-        from . import circles
-        circles.put_back_people(connection, before, people)
+        for part in _person_parts():
+            part.put_back_people(connection, before, people)
         if files is not None or places is not None:
             for part in _parts():
                 part.put_back(connection, before, files or [], places or [])
@@ -916,8 +924,8 @@ def merge(connection, keys, into, by, sure=False):
             connection.execute("UPDATE OR IGNORE person_ties SET to_person = ? WHERE to_person = ?", (target, source))
             connection.execute("DELETE FROM person_ties WHERE person_id = ? OR to_person = ?", (source, source))
             connection.execute("DELETE FROM person_ties WHERE person_id = ? AND to_person = ?", (target, target))
-            from . import circles
-            circles.move(connection, source, target)
+            for part in _person_parts():
+                part.move(connection, source, target)
             connection.execute("DELETE FROM people WHERE id = ?", (source,))
         return _record(connection, f"Joined {', '.join(whos)} into {target_who}", by, people, faces, before,
                        key=f"p{target}")

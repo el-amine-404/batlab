@@ -1,0 +1,604 @@
+/** Organizations (circles: a school or class, a workplace, a club, a neighbourhood) and links to someone on the
+ * web. A person's page has their circles (now first), who was there at the same time, and their links; the
+ * Organizations page finds who was at a place in a period; admins rename, merge and delete. */
+import { ArrowRight, Building2, Check, ExternalLink, Globe, GraduationCap, Home, Link2, Merge, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { siFacebook, siGithub, siInstagram, siPinterest, siSnapchat, siTelegram, siThreads, siTiktok, siWhatsapp, siX, siYoutube } from "simple-icons";
+
+import type { Kinds } from "@/components/About";
+import { LastNote, type Done, type Last } from "@/components/History";
+import { Problem, Skeleton } from "@/components/ui";
+import { ApiError, post, request } from "@/lib/api";
+import { fmt, useData } from "@/lib/hooks";
+
+export type Membership = { circle: number; name: string; kind: string; place: string; wikidata: string; parent: number | null;
+  parent_name: string; role: string; since: string; until: string; now: boolean };
+export type Together = { circle: string; circle_id: number; role: string; since: string; until: string;
+  with: { key: string; name: string; role: string; since: string; until: string; part: string }[] };
+export type LinkRow = { url: string; kind: string; handle: string; label: string; site: string };
+type Card = { id: number; name: string; kind: string; place: string; wikidata: string; parent: number | null; parent_name: string; people: number; parts?: number };
+type Known = { qid: string; name: string; about: string; picture: string; url: string };
+type Member = { key: string; name: string; role: string; since: string; until: string; now: boolean; part: string; part_id: number | null };
+type Circle = Card & { path: { id: number; name: string }[]; parts: { id: number; name: string; people: number; parent: number | null }[];
+  people: Member[]; alike: Card[] };
+type Found = { key: string; name: string; role: string; since: string; until: string; now: boolean; circle: string; circle_id: number; dates_known: boolean };
+
+const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DATE = /^((19|20)\d\d(-(0[1-9]|1[0-2]))?)?$/;
+/** 2008-09 → Sep 2008. */
+export const day = (d: string) => (d.length === 7 ? `${MONTHS[Number(d.slice(5)) - 1]} ${d.slice(0, 4)}` : d);
+export const years = (m: { since: string; until: string }) =>
+  m.since && m.until ? `${day(m.since)} – ${day(m.until)}` : m.since ? `since ${day(m.since)}` : m.until ? `until ${day(m.until)}` : "";
+const KIND_ICON: Record<string, typeof Building2> = { school: GraduationCap, work: Building2, club: Users, home: Home, other: Users };
+
+function useKinds() {
+  return useData<Kinds>("/people-kinds", 3_600_000).data;
+}
+
+// ---- links ---------------------------------------------------------------------------------------------------
+
+const LOGOS: Record<string, { path: string; hex: string }> = {
+  instagram: siInstagram, facebook: siFacebook, x: siX, tiktok: siTiktok, youtube: siYoutube, github: siGithub,
+  whatsapp: siWhatsapp, telegram: siTelegram, snapchat: siSnapchat, threads: siThreads, pinterest: siPinterest,
+};
+// The same table as the server's (links.py), for the icon while typing; the server's is what is saved.
+const HOSTS: [string, string][] = [["instagram.com", "instagram"], ["instagr.am", "instagram"], ["facebook.com", "facebook"], ["fb.com", "facebook"],
+  ["fb.me", "facebook"], ["linkedin.com", "linkedin"], ["lnkd.in", "linkedin"], ["x.com", "x"], ["twitter.com", "x"], ["tiktok.com", "tiktok"],
+  ["youtube.com", "youtube"], ["youtu.be", "youtube"], ["github.com", "github"], ["wa.me", "whatsapp"], ["whatsapp.com", "whatsapp"],
+  ["t.me", "telegram"], ["telegram.me", "telegram"], ["snapchat.com", "snapchat"], ["threads.net", "threads"], ["threads.com", "threads"],
+  ["pinterest.com", "pinterest"]];
+function kindOf(text: string) {
+  try {
+    const host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`).hostname.toLowerCase().replace(/^www\./, "");
+    return HOSTS.find(([h]) => host === h || host.endsWith(`.${h}`))?.[1] ?? "website";
+  } catch { return "website"; }
+}
+
+/** A site's mark: its logo (Simple Icons, CC0), "in" for LinkedIn (which asks for its logo not to be in such
+ * sets), a globe for a website. Drawn here: nothing is fetched from the site. */
+export function SiteIcon({ kind, size = 18 }: { kind: string; size?: number }) {
+  const logo = LOGOS[kind];
+  if (logo) return <svg className="site-icon" width={size} height={size} viewBox="0 0 24 24" role="img" aria-hidden><path d={logo.path} fill="currentColor" /></svg>;
+  if (kind === "linkedin") return <span className="site-icon site-in" style={{ width: size, height: size, fontSize: size * 0.62 }} aria-hidden>in</span>;
+  return <Globe className="site-icon" size={size} aria-hidden />;
+}
+
+export function LinksPanel({ id, name, links, sites, busy, act }: {
+  id: string; name: string; links: LinkRow[]; sites: { id: string; label: string }[]; busy: boolean; act: (work: () => Promise<Done | null>) => void;
+}) {
+  const [list, setList] = useState<{ url: string; label: string }[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [url, setUrl] = useState("");
+  const [label, setLabel] = useState("");
+  useEffect(() => { setList(links.map((l) => ({ url: l.url, label: l.label }))); setAdding(false); }, [links]);
+  const dirty = list.map((l) => l.url + "|" + l.label).join() !== links.map((l) => l.url + "|" + l.label).join();
+  const site = (k: string) => sites.find((s) => s.id === k)?.label ?? "Website";
+  const typed = url.trim();
+  const okUrl = /^([a-z][a-z0-9+.-]*:\/\/)?[^\s/]+\.[^\s/]+(\/\S*)?$/i.test(typed) && (!/^[a-z][a-z0-9+.-]*:\/\//i.test(typed) || /^https?:\/\//i.test(typed));
+  const add = () => { if (okUrl && !list.some((l) => l.url === typed)) setList([...list, { url: typed, label: label.trim() }]); setUrl(""); setLabel(""); setAdding(false); };
+  const save = () => act(() => request<Done>(`/people/${id}/links`, { method: "PUT", body: JSON.stringify({ links: list }) }));
+  const first = name ? name.split(" ")[0] : "them";
+  const saved = new Map(links.map((l) => [l.url, l]));
+  return (
+    <section className="about" aria-labelledby="links-h">
+      <div className="about-head">
+        <b id="links-h"><Link2 size={16} aria-hidden /> {first} on the web</b>
+        {!adding && <button type="button" className="btn small" onClick={() => setAdding(true)} disabled={busy}><Plus size={14} aria-hidden />A link</button>}
+      </div>
+      {list.length === 0 && !adding && <p className="note">No links yet: Instagram, Facebook, LinkedIn, their own site. Only the address is kept; nothing is asked of those sites until a link is clicked.</p>}
+      {list.length > 0 && (
+        <ul className="link-list">
+          {list.map((l, i) => {
+            const s = saved.get(l.url);
+            const kind = s?.kind ?? kindOf(l.url);
+            return (
+              <li key={l.url}>
+                <a href={/^https?:\/\//i.test(l.url) ? l.url : `https://${l.url}`} target="_blank" rel="noopener noreferrer nofollow" className={`site-link site-${kind}`}
+                  title={`${l.url} (a new tab: that site then sees the visit)`}>
+                  <SiteIcon kind={kind} /><span><b>{l.label || site(kind)}</b>{s?.handle ? <span className="sub"> {s.handle}</span> : null}</span>
+                  <ExternalLink size={12} aria-hidden />
+                </a>
+                <button type="button" className="icon-btn" aria-label={`Take away ${l.label || site(kind)}`} onClick={() => setList(list.filter((_, j) => j !== i))} disabled={busy}><X size={12} /></button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {adding && (
+        <form className="link-add" onSubmit={(e) => { e.preventDefault(); add(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setAdding(false); } }}>
+          <label className="tree-search-box"><SiteIcon kind={typed ? kindOf(typed) : "website"} size={15} />
+            <input autoFocus value={url} onChange={(e) => setUrl(e.target.value)} maxLength={500} placeholder="Paste the address: instagram.com/name, linkedin.com/in/name…" autoComplete="off" inputMode="url" /></label>
+          {typed && <span className="sub">{okUrl ? site(kindOf(typed)) : "Not a web address yet"}</span>}
+          <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={80} placeholder="A name for it (optional): Her shop" />
+          <span className="about-do">
+            <button className="btn small primary" disabled={!okUrl}><Plus size={14} aria-hidden />Add</button>
+            <button type="button" className="btn small ghost" onClick={() => setAdding(false)}>Cancel</button>
+          </span>
+        </form>
+      )}
+      {dirty && (
+        <div className="about-do">
+          <button className="btn primary small" onClick={save} disabled={busy}><Check size={14} aria-hidden />Save</button>
+          <button className="btn small ghost" onClick={() => setList(links.map((l) => ({ url: l.url, label: l.label })))} disabled={busy}>Cancel</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---- a person's circles ----------------------------------------------------------------------------------------
+
+type NewCircle = { name: string; kind: string; place: string; wikidata?: string; parent?: number; parent_name?: string };
+type Wanted = { circle?: number; new?: NewCircle; role: string; since: string; until: string; name: string; kind: string; place: string; parent_name: string };
+
+/** Where someone is known from: one line per circle and role, with the dates (a year or a month): a classmate
+ * (2008–2011), then a coworker (since 2016), is two lines. Now (a start, no end) comes first. */
+export function CirclesPanel({ id, name, circles, together, busy, act }: {
+  id: string; name: string; circles: Membership[]; together: Together[]; busy: boolean; act: (work: () => Promise<Done | null>) => void;
+}) {
+  const kinds = useKinds();
+  const [list, setList] = useState<Wanted[]>([]);
+  const [adding, setAdding] = useState(false);
+  const mine = (c: Membership[]): Wanted[] => c.map((m) => ({ circle: m.circle, role: m.role, since: m.since, until: m.until, name: m.name,
+    kind: m.kind, place: m.place, parent_name: m.parent_name }));
+  useEffect(() => { setList(mine(circles)); setAdding(false); }, [circles]);
+  const sig = (w: Wanted[]) => w.map((x) => [x.circle ?? x.name, x.role, x.since, x.until].join("|")).join();
+  const dirty = sig(list) !== sig(mine(circles));
+  const role = (r: string) => kinds?.roles.find((x) => x.id === r)?.label ?? r;
+  const kindLabel = (k: string) => kinds?.circle_kinds.find((x) => x.id === k)?.label ?? k;
+  const save = () => act(() => request<Done>(`/people/${id}/circles`, { method: "PUT", body: JSON.stringify({
+    circles: list.map((w) => ({ circle: w.circle, new: w.circle ? undefined : w.new, role: w.role, since: w.since, until: w.until })) }) }));
+  const first = name ? name.split(" ")[0] : "them";
+  const now = circles.filter((m) => m.now);
+  const whole = (w: { name: string; parent_name: string }) => (w.parent_name ? `${w.name}, ${w.parent_name}` : w.name);
+  return (
+    <section className="about circles" aria-labelledby="circles-h">
+      <div className="about-head">
+        <b id="circles-h"><Users size={16} aria-hidden /> Where {first} {name ? "is" : "are"} known from</b>
+        {!adding && <button type="button" className="btn small" onClick={() => setAdding(true)} disabled={busy}><Plus size={14} aria-hidden />A school, work, club or neighbourhood</button>}
+      </div>
+      {now.length > 0 && !dirty && (
+        <p className="circle-now"><span className="sub">Now:</span> {now.map((m, i) => (
+          <span key={`${m.circle}-${m.role}`}>{i > 0 && " · "}{role(m.role).toLowerCase()} at <a href={`#/circles/${m.circle}`}>{whole(m)}</a></span>))}</p>
+      )}
+      {list.length === 0 && !adding && <p className="note">Nowhere said yet. A class, a workplace, a club or a building where you lived: one each, with the role and the dates, so a classmate who became a coworker is both.</p>}
+      {list.length > 0 && (
+        <ul className="circle-list">
+          {list.map((w, i) => {
+            const Icon = KIND_ICON[w.kind] ?? Users;
+            return (
+              <li key={`${w.circle ?? w.name}-${w.role}-${i}`}>
+                <span className="circle-role">{role(w.role)}</span>
+                <Icon size={15} aria-hidden className="sub" />
+                <span><b>{whole(w)}</b>{w.place ? `, ${w.place}` : ""} <span className="sub">{[kindLabel(w.kind), years(w)].filter(Boolean).join(" · ")}</span></span>
+                {w.circle && <a className="sub" href={`#/circles/${w.circle}`} title="Everyone in it">who else</a>}
+                <button type="button" className="icon-btn" aria-label={`Not in ${w.name} as ${role(w.role).toLowerCase()}`} onClick={() => setList(list.filter((_, j) => j !== i))} disabled={busy}><X size={12} /></button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {adding && kinds && <CircleAdd kinds={kinds} onAdd={(w) => { setList([...list, w]); setAdding(false); }} onCancel={() => setAdding(false)} />}
+      {dirty && (
+        <div className="about-do">
+          <button className="btn primary small" onClick={save} disabled={busy}><Check size={14} aria-hidden />Save</button>
+          <button className="btn small ghost" onClick={() => setList(mine(circles))} disabled={busy}>Cancel</button>
+        </div>
+      )}
+      {together.length > 0 && !dirty && (
+        <div className="together">
+          <b className="sub">There at the same time</b>
+          {together.map((t) => (
+            <p key={`${t.circle_id}-${t.role}-${t.since}`}>
+              <a href={`#/circles/${t.circle_id}`}>{t.circle}</a> <span className="sub">({years(t)})</span>:{" "}
+              {t.with.map((o, i) => <span key={o.key}>{i > 0 && ", "}<a href={`#/people/${o.key}`}>{o.name}</a>
+                <span className="sub"> {role(o.role).toLowerCase()}{o.part ? `, ${o.part}` : ""}, {years(o)}</span></span>)}
+            </p>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** One circle to pick: those there first (by name, town, what they are part of); a new one last, with names
+ * alike shown before it is made, and its Wikidata id when it is a known organization. */
+function CirclePick({ kinds, onPick, placeholder, exclude = [] }: {
+  kinds: Kinds; onPick: (c: Card | { new: string }) => void; placeholder: string; exclude?: number[];
+}) {
+  const [text, setText] = useState("");
+  const [found, setFound] = useState<Card[] | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => request<Card[]>(`/circles?q=${encodeURIComponent(text.trim())}&limit=8`).then(setFound, () => setFound([])), 180);
+    return () => clearTimeout(t);
+  }, [text]);
+  const typed = text.trim().replace(/\s+/g, " ");
+  const shown = (found ?? []).filter((c) => !exclude.includes(c.id));
+  return (
+    <>
+      <label className="tree-search-box"><Search size={15} aria-hidden />
+        <input autoFocus value={text} onChange={(e) => setText(e.target.value)} maxLength={120} autoComplete="off" placeholder={placeholder} /></label>
+      <ul className="name-list in-pop" role="listbox" aria-busy={found === null}>
+        {shown.map((c) => {
+          const Icon = KIND_ICON[c.kind] ?? Users;
+          return (
+            <li key={c.id} role="option" aria-selected={false}>
+              <button type="button" onClick={() => onPick(c)}>
+                <Icon size={16} aria-hidden /><span><b>{c.name}</b>{c.parent_name ? `, ${c.parent_name}` : ""} <span className="sub">{[c.place, kinds.circle_kinds.find((k) => k.id === c.kind)?.label,
+                  `${c.people} ${c.people === 1 ? "person" : "people"}`].filter(Boolean).join(" · ")}</span></span>
+              </button>
+            </li>
+          );
+        })}
+        {typed && !shown.some((c) => c.name.toLowerCase() === typed.toLowerCase()) &&
+          <li><button type="button" onClick={() => onPick({ new: typed })}><Plus size={14} aria-hidden /><span><b>New: “{typed}”</b></span></button></li>}
+        {!typed && found !== null && shown.length === 0 && <li className="name-list-head">None yet: type the name of the first.</li>}
+      </ul>
+    </>
+  );
+}
+
+function CircleAdd({ kinds, onAdd, onCancel }: { kinds: Kinds; onAdd: (w: Wanted) => void; onCancel: () => void }) {
+  const [picked, setPicked] = useState<{ circle?: number; name: string; kind: string; place: string; parent_name: string } | null>(null);
+  const [newOne, setNewOne] = useState<NewCircle & { parent_label?: string } | null>(null);
+  const [roleId, setRole] = useState("");
+  const [since, setSince] = useState("");
+  const [until, setUntil] = useState("");
+  const [alike, setAlike] = useState<Card[]>([]);
+  const [known, setKnown] = useState<Known[] | null | "asking">(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [partOf, setPartOf] = useState(false);
+  // Names alike, as the new one's name, kind and town are typed.
+  useEffect(() => {
+    if (!newOne?.name.trim()) { setAlike([]); return; }
+    const t = setTimeout(() => request<Card[]>(`/circles/alike?name=${encodeURIComponent(newOne.name)}&kind=${newOne.kind}&place=${encodeURIComponent(newOne.place)}`)
+      .then(setAlike, () => setAlike([])), 250);
+    return () => clearTimeout(t);
+  }, [newOne?.name, newOne?.kind, newOne?.place]); // eslint-disable-line react-hooks/exhaustive-deps
+  const kind = picked?.kind ?? newOne?.kind ?? "school";
+  const roles = [...(kinds.circle_kinds.find((k) => k.id === kind)?.roles ?? []), ...kinds.roles.map((r) => r.id)].filter((r, i, a) => a.indexOf(r) === i);
+  const ok = (picked || newOne?.name.trim()) && roleId && DATE.test(since) && DATE.test(until) && !(since && until && (until.length === 7 ? until : `${until}-12`) < (since.length === 7 ? since : `${since}-01`));
+  const ask = async () => {
+    if (!newOne?.name.trim()) return;
+    setKnown("asking"); setProblem(null);
+    try { setKnown(await request<Known[]>(`/circles/known?q=${encodeURIComponent(newOne.name.trim())}`)); }
+    catch (e) { setProblem(said(e)); setKnown(null); }
+  };
+  const finish = () => {
+    if (!ok) return;
+    if (picked) { onAdd({ circle: picked.circle, role: roleId, since, until, name: picked.name, kind: picked.kind, place: picked.place, parent_name: picked.parent_name }); return; }
+    const n = newOne!;
+    onAdd({ new: { name: n.name.trim(), kind: n.kind, place: n.place.trim(), wikidata: n.wikidata || undefined, parent: n.parent, parent_name: n.parent ? undefined : n.parent_name },
+      role: roleId, since, until, name: n.name.trim(), kind: n.kind, place: n.place.trim(), parent_name: n.parent_label ?? n.parent_name ?? "" });
+  };
+  if (!picked && !newOne) {
+    return (
+      <div className="circle-add" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
+        <CirclePick kinds={kinds} placeholder="The school, class, workplace, club or building: Lycée…, Acme…"
+          onPick={(c) => ("new" in c ? setNewOne({ name: c.new, kind: "school", place: "" })
+            : setPicked({ circle: c.id, name: c.name, kind: c.kind, place: c.place, parent_name: c.parent_name }))} />
+        <span className="about-do"><button type="button" className="btn small ghost" onClick={onCancel}>Cancel</button></span>
+      </div>
+    );
+  }
+  return (
+    <form className="circle-form" onSubmit={(e) => { e.preventDefault(); finish(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
+      {picked ? <b>{picked.name}{picked.parent_name ? `, ${picked.parent_name}` : ""}{picked.place ? ` (${picked.place})` : ""}</b> : newOne && (
+        <>
+          <label className="sub">Name <input value={newOne.name} onChange={(e) => setNewOne({ ...newOne, name: e.target.value, wikidata: undefined })} maxLength={120} /></label>
+          <label className="sub">What it is
+            <select value={newOne.kind} onChange={(e) => { setNewOne({ ...newOne, kind: e.target.value }); setRole(""); }}>
+              {kinds.circle_kinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+            </select></label>
+          <label className="sub">Town <input value={newOne.place} onChange={(e) => setNewOne({ ...newOne, place: e.target.value })} maxLength={80} placeholder="optional" /></label>
+          <div className="circle-part">
+            <span className="sub">Part of</span>
+            {newOne.parent || newOne.parent_name ? (
+              <span className="tree-chip">{newOne.parent_label ?? newOne.parent_name}{!newOne.parent && " (new)"}
+                <button type="button" className="icon-btn" aria-label="Not part of it" onClick={() => setNewOne({ ...newOne, parent: undefined, parent_name: undefined, parent_label: undefined })}><X size={12} /></button></span>
+            ) : partOf ? null : <button type="button" className="btn small ghost" onClick={() => setPartOf(true)}>Part of a school or company… (a class, an office)</button>}
+          </div>
+          {partOf && !newOne.parent && !newOne.parent_name && (
+            <div className="circle-add">
+              <CirclePick kinds={kinds} placeholder="What it is part of: the school, the company" onPick={(c) => {
+                setPartOf(false);
+                setNewOne("new" in c ? { ...newOne, parent_name: c.new, parent_label: c.new } : { ...newOne, parent: c.id, parent_label: c.name, place: newOne.place || c.place, kind: c.kind });
+              }} />
+            </div>
+          )}
+          <div className="circle-part">
+            <span className="sub">Known organization</span>
+            {newOne.wikidata ? <span className="tree-chip">Wikidata {newOne.wikidata}<button type="button" className="icon-btn" aria-label="Not that one" onClick={() => setNewOne({ ...newOne, wikidata: undefined })}><X size={12} /></button></span>
+              : <button type="button" className="btn small ghost" onClick={ask} disabled={known === "asking" || !newOne.name.trim()} title="Asks Wikipedia with only the name typed">
+                <Globe size={14} aria-hidden />{known === "asking" ? "Asking Wikipedia…" : "Find it on Wikipedia (big companies, universities)"}</button>}
+          </div>
+          {Array.isArray(known) && !newOne.wikidata && (
+            <ul className="known-list">
+              {known.length === 0 && <li className="name-list-head">Not on Wikipedia by that name: fine for a small one.</li>}
+              {known.map((k) => (
+                <li key={k.qid} className="known small">
+                  <span className="known-text"><b>{k.name}</b><span className="sub">{k.about}</span></span>
+                  <span className="about-do">
+                    <a className="btn small ghost" href={k.url} target="_blank" rel="noopener noreferrer">About</a>
+                    <button type="button" className="btn small" onClick={() => { setNewOne({ ...newOne, wikidata: k.qid, name: k.name }); setKnown(null); }}>This one</button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {alike.length > 0 && (
+            <div className="circle-alike" role="status">
+              <b>Is it one of these?</b> Using it keeps everyone in one place.
+              {alike.map((c) => (
+                <button key={c.id} type="button" className="btn small" onClick={() => { setPicked({ circle: c.id, name: c.name, kind: c.kind, place: c.place, parent_name: c.parent_name }); setNewOne(null); }}>
+                  {c.name}{c.parent_name ? `, ${c.parent_name}` : ""}{c.place ? ` (${c.place})` : ""} · {c.people} {c.people === 1 ? "person" : "people"}</button>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+      <span className="sub">As</span>
+      <span className="seg" role="radiogroup" aria-label="Role">
+        {roles.map((r) => <button key={r} type="button" role="radio" aria-checked={roleId === r} className={roleId === r ? "on" : ""} onClick={() => setRole(r)}>{kinds.roles.find((x) => x.id === r)?.label ?? r}</button>)}
+      </span>
+      <span className="circle-years">
+        <label className="sub">Since <input value={since} onChange={(e) => setSince(e.target.value.trim())} maxLength={7} placeholder="2008 or 2008-09" aria-invalid={!DATE.test(since)} /></label>
+        <label className="sub">Until <input value={until} onChange={(e) => setUntil(e.target.value.trim())} maxLength={7} placeholder="still there" aria-invalid={!DATE.test(until)} /></label>
+      </span>
+      {problem && <Problem text={problem} />}
+      <span className="about-do">
+        <button className="btn primary small" disabled={!ok}><Plus size={14} aria-hidden />Add</button>
+        <button type="button" className="btn small ghost" onClick={() => { setPicked(null); setNewOne(null); setKnown(null); }}>Back</button>
+        <button type="button" className="btn small ghost" onClick={onCancel}>Cancel</button>
+      </span>
+      <p className="note">A year (2008) or a month (2008-09); no end if they are still there. Add it once for each role: a classmate, then a coworker, is two lines. Saved with Save below.</p>
+    </form>
+  );
+}
+
+// ---- the Organizations page ---------------------------------------------------------------------------------------
+
+function useAct(after: () => void) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [last, setLast] = useState<Last | null>(null);
+  const act = async (work: () => Promise<Done | null>) => {
+    setBusy(true); setProblem(null);
+    try {
+      const out = await work();
+      if (out) setLast({ text: `${out.what || "Done"}.`, change: out.change });
+      after();
+    } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
+  };
+  const note = (<>{last && !busy && <LastNote last={last} onClose={() => setLast(null)} onUndone={(next) => { setLast(next); after(); }} />}{problem && <Problem text={problem} />}</>);
+  return { busy, act, note };
+}
+
+/** #/circles: every organization, who was at some in a period, and (admins) the ones maybe the same. */
+export function OrganizationsPage({ admin }: { admin: boolean }) {
+  const kinds = useKinds();
+  const [text, setText] = useState("");
+  const [kind, setKind] = useState("");
+  const [list, setList] = useState<Card[] | null>(null);
+  const [chosen, setChosen] = useState<Card[]>([]);
+  const [since, setSince] = useState("");
+  const [until, setUntil] = useState("");
+  const [unknown, setUnknown] = useState(false);
+  const [found, setFound] = useState<Found[] | null | "asking">(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
+  const load = () => request<Card[]>(`/circles?q=${encodeURIComponent(text.trim())}&kind=${kind}&limit=300`).then(setList, (e) => setProblem(said(e)));
+  useEffect(() => { const t = setTimeout(load, 180); return () => clearTimeout(t); }, [text, kind, round]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { busy, act, note } = useAct(() => setRound((n) => n + 1));
+  const dupes = useData<{ a: Card; b: Card }[]>(admin ? `/circles/duplicates?r=${round}` : null, 600_000);
+  const ask = async () => {
+    setFound("asking"); setProblem(null);
+    try {
+      setFound(await request<Found[]>(`/circles/period?ids=${chosen.map((c) => c.id).join(",")}&since=${since}&until=${until}&unknown=${unknown}`));
+    } catch (e) { setProblem(said(e)); setFound(null); }
+  };
+  const toggle = (c: Card) => setChosen(chosen.some((x) => x.id === c.id) ? chosen.filter((x) => x.id !== c.id) : [...chosen, c]);
+  const kindLabel = (k: string) => kinds?.circle_kinds.find((x) => x.id === k)?.label ?? k;
+  const role = (r: string) => kinds?.roles.find((x) => x.id === r)?.label ?? r;
+  const datesOk = DATE.test(since) && DATE.test(until);
+  return (
+    <main className="wrap">
+      <section className="card" aria-labelledby="orgs-h">
+        <h2 id="orgs-h">Organizations</h2>
+        <p className="sub">Schools and classes, workplaces, clubs, neighbourhoods: where people are known from. They are made from a person's page (Where … is known from).</p>
+        {note}
+        {admin && dupes.data && dupes.data.length > 0 && <Duplicates pairs={dupes.data} busy={busy} act={act} kindLabel={kindLabel} />}
+        <div className="orgs-period">
+          <b>Who was there</b>
+          <span className="sub">{chosen.length ? "At " : "Tick the organizations below, then the dates."}</span>
+          {chosen.map((c) => <span key={c.id} className="tree-chip">{c.name}<button type="button" className="icon-btn" aria-label={`Not ${c.name}`} onClick={() => toggle(c)}><X size={12} /></button></span>)}
+          <label className="sub">From <input value={since} onChange={(e) => setSince(e.target.value.trim())} maxLength={7} placeholder="2015 or 2015-09" aria-invalid={!DATE.test(since)} /></label>
+          <label className="sub">To <input value={until} onChange={(e) => setUntil(e.target.value.trim())} maxLength={7} placeholder="2018" aria-invalid={!DATE.test(until)} /></label>
+          <label className="sub"><input type="checkbox" checked={unknown} onChange={(e) => setUnknown(e.target.checked)} /> also those with no dates said</label>
+          <button className="btn small primary" onClick={ask} disabled={!chosen.length || !datesOk || found === "asking"}><Users size={14} aria-hidden />Show who</button>
+        </div>
+        {found === "asking" && <Skeleton height={80} />}
+        {Array.isArray(found) && (
+          <table className="orgs-found">
+            <caption className="sub">{found.length} {found.length === 1 ? "line" : "lines"}{since || until ? `, at some point ${since ? `from ${day(since)}` : ""}${until ? ` to ${day(until)}` : ""}` : ""}</caption>
+            <thead><tr><th>Who</th><th>As</th><th>When</th><th>Where</th></tr></thead>
+            <tbody>
+              {found.map((f, i) => (
+                <tr key={`${f.key}-${f.circle_id}-${f.role}-${i}`} className={f.dates_known ? "" : "sub"}>
+                  <td><a href={`#/people/${f.key}`}>{f.name}</a></td><td>{role(f.role)}</td>
+                  <td>{f.dates_known ? years(f) : "dates not said"}</td><td><a href={`#/circles/${f.circle_id}`}>{f.circle}</a></td>
+                </tr>
+              ))}
+              {found.length === 0 && <tr><td colSpan={4} className="sub">No one with dates in that period.</td></tr>}
+            </tbody>
+          </table>
+        )}
+        {problem && <Problem text={problem} />}
+        <div className="orgs-filter">
+          <label className="tree-search-box"><Search size={15} aria-hidden /><input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search: a name, a town" maxLength={120} /></label>
+          <span className="seg" role="radiogroup" aria-label="What it is">
+            <button type="button" role="radio" aria-checked={!kind} className={!kind ? "on" : ""} onClick={() => setKind("")}>All</button>
+            {kinds?.circle_kinds.map((k) => <button key={k.id} type="button" role="radio" aria-checked={kind === k.id} className={kind === k.id ? "on" : ""} onClick={() => setKind(k.id)}>{k.label}</button>)}
+          </span>
+        </div>
+        {list === null ? <Skeleton height={160} /> : (
+          <ul className="orgs-list">
+            {list.length === 0 && <li className="sub">None yet. Add one from a person's page: Where … is known from.</li>}
+            {list.map((c) => {
+              const Icon = KIND_ICON[c.kind] ?? Users;
+              const on = chosen.some((x) => x.id === c.id);
+              return (
+                <li key={c.id} className={on ? "on" : ""}>
+                  <input type="checkbox" checked={on} onChange={() => toggle(c)} aria-label={`Who was at ${c.name}`} />
+                  <Icon size={16} aria-hidden />
+                  <a href={`#/circles/${c.id}`}><b>{c.name}</b></a>
+                  <span className="sub">{[c.parent_name && `part of ${c.parent_name}`, c.place, kindLabel(c.kind), `${fmt(c.people)} ${c.people === 1 ? "person" : "people"}`,
+                    c.parts ? `${c.parts} ${c.parts === 1 ? "part" : "parts"}` : "", c.wikidata && "known (Wikidata)"].filter(Boolean).join(" · ")}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function Duplicates({ pairs, busy, act, kindLabel }: { pairs: { a: Card; b: Card }[]; busy: boolean; act: (work: () => Promise<Done | null>) => void; kindLabel: (k: string) => string }) {
+  const [asking, setAsking] = useState<{ from: Card; into: Card } | null>(null);
+  const line = (c: Card) => `${c.name}${c.place ? ` (${c.place})` : ""} · ${c.people} ${c.people === 1 ? "person" : "people"}`;
+  return (
+    <div className="orgs-dupes" aria-labelledby="dupes-h">
+      <b id="dupes-h">Maybe the same ({pairs.length})</b> <span className="sub">Names alike, the same kind and town. Only admins see this.</span>
+      <ul>
+        {pairs.slice(0, 20).map(({ a, b }) => (
+          <li key={`${a.id}-${b.id}`}>
+            <span><a href={`#/circles/${a.id}`}>{line(a)}</a> <span className="sub">and</span> <a href={`#/circles/${b.id}`}>{line(b)}</a> <span className="sub">{kindLabel(a.kind)}</span></span>
+            {asking && ((asking.from.id === a.id && asking.into.id === b.id) || (asking.from.id === b.id && asking.into.id === a.id)) ? (
+              <span className="about-do">
+                <span>Everyone in {asking.from.name} goes to {asking.into.name}, and {asking.from.name} goes.</span>
+                <button className="btn small primary" disabled={busy} onClick={() => { const x = asking; setAsking(null); act(() => post<Done>(`/circles/${x.from.id}/merge`, { into: x.into.id })); }}><Check size={14} aria-hidden />Merge</button>
+                <button className="btn small ghost" onClick={() => setAsking(null)}>Cancel</button>
+              </span>
+            ) : (
+              <span className="about-do">
+                <button className="btn small" disabled={busy} onClick={() => setAsking({ from: b, into: a })}><Merge size={14} aria-hidden />One: keep “{a.name}”</button>
+                <button className="btn small" disabled={busy} onClick={() => setAsking({ from: a, into: b })}><Merge size={14} aria-hidden />One: keep “{b.name}”</button>
+                <button className="btn small ghost" disabled={busy} onClick={() => act(async () => { await post(`/circles/${a.id}/different`, { from: b.id }); return null; })}>Different</button>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** #/circles/<id>: one organization, what it is part of and its parts, everyone in it (now first); admins
+ * change it, merge it into another or delete it. */
+export function CirclePage({ id, admin }: { id: number; admin: boolean }) {
+  const kinds = useKinds();
+  const { data, error, reload } = useData<Circle>(`/circles/${id}`, 600_000);
+  const { busy, act, note } = useAct(() => reload());
+  const [editing, setEditing] = useState(false);
+  const [merging, setMerging] = useState<Card | "pick" | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const role = (r: string) => kinds?.roles.find((x) => x.id === r)?.label ?? r;
+  const now = useMemo(() => (data?.people ?? []).filter((p) => p.now), [data]);
+  const before = useMemo(() => (data?.people ?? []).filter((p) => !p.now), [data]);
+  const Row = ({ m }: { m: Member }) => (
+    <li>
+      <span className="circle-role">{role(m.role)}</span>
+      <a href={`#/people/${m.key}`}><b>{m.name}</b></a>
+      {m.part && m.part_id && <a className="sub" href={`#/circles/${m.part_id}`}>{m.part}</a>}
+      <span className="sub">{years(m) || "dates not said"}</span>
+    </li>
+  );
+  if (error && !data) return <main className="wrap"><section className="card"><a className="sub" href="#/circles">← Organizations</a><Problem text={error} /></section></main>;
+  return (
+    <main className="wrap">
+      <section className="card">
+        <nav className="sub circle-path" aria-label="Where it is"><a href="#/circles">Organizations</a>{data?.path.map((p) => <span key={p.id}> <ArrowRight size={12} aria-hidden /> <a href={`#/circles/${p.id}`}>{p.name}</a></span>)}</nav>
+        {!data && <Skeleton height={200} />}
+        {data && kinds && (
+          <>
+            <div className="about-head">
+              <h2>{data.name}{data.place ? <span className="sub">, {data.place}</span> : null}</h2>
+              {admin && !editing && (
+                <span className="about-do">
+                  <button className="btn small" onClick={() => setEditing(true)} disabled={busy}><Pencil size={14} aria-hidden />Change</button>
+                  <button className="btn small" onClick={() => setMerging("pick")} disabled={busy}><Merge size={14} aria-hidden />Merge into…</button>
+                  <button className="btn small ghost" onClick={() => setDeleting(true)} disabled={busy}><Trash2 size={14} aria-hidden />Delete</button>
+                </span>
+              )}
+            </div>
+            <p className="sub">{kinds.circle_kinds.find((k) => k.id === data.kind)?.label} · {data.people.length} {data.people.length === 1 ? "line" : "lines"}
+              {data.wikidata && <> · <a href={`https://www.wikidata.org/wiki/${data.wikidata}`} target="_blank" rel="noopener noreferrer">Wikidata {data.wikidata}</a></>}</p>
+            {note}
+            {editing && <CircleEdit circle={data} kinds={kinds} busy={busy} onCancel={() => setEditing(false)}
+              onSave={(fields) => { setEditing(false); act(() => request<Done>(`/circles/${id}`, { method: "PUT", body: JSON.stringify(fields) })); }} />}
+            {merging === "pick" && (
+              <div className="circle-add">
+                <p className="sub">Merge {data.name} into which one? Everyone in it, and its parts, go there; {data.name} goes. History can undo it.</p>
+                <CirclePick kinds={kinds} placeholder="The organization to keep" exclude={[data.id, ...data.parts.map((p) => p.id)]}
+                  onPick={(c) => { if (!("new" in c)) setMerging(c); }} />
+                <span className="about-do"><button className="btn small ghost" onClick={() => setMerging(null)}>Cancel</button></span>
+              </div>
+            )}
+            {merging && merging !== "pick" && (
+              <p className="circle-alike" role="alert">Everyone in {data.name} goes to {merging.name}, and {data.name} goes.
+                <button className="btn small primary" disabled={busy} onClick={() => { const into = merging; setMerging(null); act(async () => { const out = await post<Done>(`/circles/${id}/merge`, { into: into.id }); location.hash = `#/circles/${into.id}`; return out; }); }}><Check size={14} aria-hidden />Merge</button>
+                <button className="btn small ghost" onClick={() => setMerging(null)}>Cancel</button></p>
+            )}
+            {deleting && (
+              <p className="circle-alike" role="alert">Delete {data.name}? The {data.people.filter((p) => !p.part).length} people in it are no longer in it{data.parts.length ? `; its ${data.parts.length} parts stay` : ""}. History can undo it.
+                <button className="btn small primary" disabled={busy} onClick={() => { setDeleting(false); act(async () => { const out = await post<Done>(`/circles/${id}/delete`, {}); location.hash = data.parent ? `#/circles/${data.parent}` : "#/circles"; return out; }); }}><Trash2 size={14} aria-hidden />Delete</button>
+                <button className="btn small ghost" onClick={() => setDeleting(false)}>Cancel</button></p>
+            )}
+            {data.alike.length > 0 && (
+              <p className="circle-alike">Maybe the same: {data.alike.map((c, i) => <span key={c.id}>{i > 0 && ", "}<a href={`#/circles/${c.id}`}>{c.name}{c.place ? ` (${c.place})` : ""}</a></span>)}
+                {admin ? <span className="sub"> (Merge into… joins them)</span> : <span className="sub"> (an admin can join them)</span>}</p>
+            )}
+            {data.parts.length > 0 && (
+              <div className="circle-parts"><b className="sub">Parts</b> {data.parts.map((p, i) => <span key={p.id}>{i > 0 && " · "}<a href={`#/circles/${p.id}`}>{p.name}</a> <span className="sub">({p.people})</span></span>)}</div>
+            )}
+            {now.length > 0 && <><h3>Now</h3><ul className="circle-list">{now.map((m, i) => <Row key={`${m.key}-${m.role}-${i}`} m={m} />)}</ul></>}
+            {before.length > 0 && <><h3>{now.length ? "Before, or dates not said" : "People"}</h3><ul className="circle-list">{before.map((m, i) => <Row key={`${m.key}-${m.role}-${i}`} m={m} />)}</ul></>}
+          </>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function CircleEdit({ circle, kinds, busy, onSave, onCancel }: {
+  circle: Circle; kinds: Kinds; busy: boolean; onSave: (fields: Record<string, unknown>) => void; onCancel: () => void;
+}) {
+  const [name, setName] = useState(circle.name);
+  const [kind, setKind] = useState(circle.kind);
+  const [place, setPlace] = useState(circle.place);
+  const [wikidata, setWikidata] = useState(circle.wikidata);
+  const [parent, setParent] = useState<{ id: number; name: string } | null>(circle.parent ? { id: circle.parent, name: circle.parent_name } : null);
+  const [picking, setPicking] = useState(false);
+  const ok = name.trim() && /^(Q[1-9]\d*)?$/i.test(wikidata.trim());
+  return (
+    <form className="circle-form" onSubmit={(e) => { e.preventDefault(); if (ok) onSave({ name: name.trim(), kind, place: place.trim(), wikidata: wikidata.trim().toUpperCase(), parent: parent?.id ?? null }); }}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
+      <label className="sub">Name <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoFocus /></label>
+      <label className="sub">What it is <select value={kind} onChange={(e) => setKind(e.target.value)}>{kinds.circle_kinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></label>
+      <label className="sub">Town <input value={place} onChange={(e) => setPlace(e.target.value)} maxLength={80} /></label>
+      <label className="sub">Wikidata id <input value={wikidata} onChange={(e) => setWikidata(e.target.value)} maxLength={14} placeholder="Q95, or nothing" aria-invalid={!ok} /></label>
+      <div className="circle-part"><span className="sub">Part of</span>
+        {parent ? <span className="tree-chip">{parent.name}<button type="button" className="icon-btn" aria-label="Not part of it" onClick={() => setParent(null)}><X size={12} /></button></span>
+          : !picking && <button type="button" className="btn small ghost" onClick={() => setPicking(true)}>Nothing: pick…</button>}
+      </div>
+      {picking && <div className="circle-add"><CirclePick kinds={kinds} placeholder="What it is part of" exclude={[circle.id, ...circle.parts.map((p) => p.id)]}
+        onPick={(c) => { if (!("new" in c)) { setParent({ id: c.id, name: c.name }); setPicking(false); } }} /></div>}
+      <span className="about-do">
+        <button className="btn primary small" disabled={!ok || busy}><Check size={14} aria-hidden />Save</button>
+        <button type="button" className="btn small ghost" onClick={onCancel}>Cancel</button>
+      </span>
+    </form>
+  );
+}

@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import addfaces, borders, circles, exif, filtered, lookup, nearby, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree, treefix
+from . import addfaces, borders, circles, exif, links, filtered, lookup, nearby, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -382,6 +382,8 @@ def create_app(settings, schedule=True) -> FastAPI:
             out["tree"] = known.detail(person) if person else None
             out["ties"], out["tied"] = people.ties_of(c, int(key[1:]), known) if key.startswith("p") else ([], [])
             out["circles"] = circles.of_person(c, int(key[1:])) if key.startswith("p") else []
+            out["together"] = circles.together(c, int(key[1:])) if key.startswith("p") else []
+            out["links"] = links.of_person(c, int(key[1:])) if key.startswith("p") else []
             return out
         return people_call(work)
 
@@ -391,19 +393,85 @@ def create_app(settings, schedule=True) -> FastAPI:
         return {"kinds": [{"id": k, "label": v} for k, v in people.KINDS.items()], "not_tree": list(people.NOT_TREE),
                 "ties": [{"id": k, "label": v} for k, v in people.TIES.items()],
                 "circle_kinds": [{"id": k, "label": v, "roles": circles.ROLES_FOR[k]} for k, v in circles.KINDS.items()],
-                "roles": [{"id": k, "label": v} for k, v in circles.ROLES.items()]}
+                "roles": [{"id": k, "label": v} for k, v in circles.ROLES.items()],
+                "sites": [{"id": k, "label": v} for k, v in links.KINDS.items()]}
 
     @api.get("/circles", tags=["People"])
-    def circle_list(q: str = "", limit: int = 30):
-        """The circles people are known from (schools, workplaces, clubs, neighbourhoods), by name or place."""
-        return people_call(lambda c: circles.search(c, q[:120], min(max(limit, 1), 200)))
+    def circle_list(q: str = "", limit: int = 30, kind: str = ""):
+        """The circles people are known from (schools, workplaces, clubs, neighbourhoods), by name, place or what
+        they are part of, the biggest first."""
+        return people_call(lambda c: circles.search(c, q[:120], min(max(limit, 1), 500), kind[:20]))
+
+    @api.get("/circles/alike", tags=["People"])
+    def circle_alike(name: str, kind: str, place: str = ""):
+        """The circles maybe the same as one about to be made: names alike, the same kind and town."""
+        return people_call(lambda c: circles.similar(c, name[:120], kind[:20], place[:80]))
+
+    @api.get("/circles/period", tags=["People"])
+    def circle_period(ids: str, since: str = "", until: str = "", unknown: bool = False):
+        """Who was in these circles (ids: 1,2; their parts too) at some point from since to until (2015,
+        2015-09; empty: no bound). With unknown, those whose dates aren't said too."""
+        try:
+            wanted = [int(x) for x in ids.split(",") if x.strip()][:50]
+        except ValueError:
+            raise HTTPException(422, "ids: circle ids, such as 1,2.") from None
+        return people_call(lambda c: circles.period(c, wanted, since, until, unknown))
+
+    @api.get("/circles/duplicates", tags=["People"])
+    def circle_duplicates():
+        """Circles that are maybe one (names alike or one Wikidata id, the same kind and town)."""
+        return people_call(circles.duplicates)
+
+    @api.get("/circles/known", tags=["People"])
+    def circle_known(q: str):
+        """Known organizations for what was typed, from Wikipedia (only these words are sent)."""
+        try:
+            return lookup.organizations(q[:120])
+        except lookup.Unreachable as error:
+            raise HTTPException(502, str(error)) from error
 
     @api.get("/circles/{circle_id}", tags=["People"])
     def circle_one(circle_id: int):
         found = people_call(lambda c: circles.members(c, circle_id))
-        if found is None:
-            raise HTTPException(404, "No such circle.")
+        if not found:
+            raise HTTPException(404, "That circle is gone.")
         return found
+
+    @api.put("/circles/{circle_id}", tags=["People"], dependencies=[gate.need("admin")])
+    def circle_edit(circle_id: int, body: dict, who=Depends(gate.principal)):
+        """Admins: {name, kind, place, wikidata, parent}; what is left out stays."""
+        fields = {k: body[k] for k in ("name", "kind", "place", "wikidata", "parent") if k in body}
+        return done(people_call(lambda c: circles.edit(c, circle_id, fields, who.name)))
+
+    @api.post("/circles/{circle_id}/merge", tags=["People"], dependencies=[gate.need("admin")])
+    def circle_merge(circle_id: int, body: dict, who=Depends(gate.principal)):
+        """Admins: {into: id}: this circle's people and parts go to that one, and it goes."""
+        if not isinstance(body.get("into"), int):
+            raise HTTPException(422, "into: a circle id.")
+        return done(people_call(lambda c: circles.merge(c, circle_id, body["into"], who.name)))
+
+    @api.post("/circles/{circle_id}/delete", tags=["People"], dependencies=[gate.need("admin")])
+    def circle_delete(circle_id: int, who=Depends(gate.principal)):
+        """Admins: the circle goes, and no one is in it; its parts stay, part of what it was part of."""
+        return done(people_call(lambda c: circles.remove(c, circle_id, who.name)))
+
+    @api.post("/circles/{circle_id}/different", tags=["People"], dependencies=[gate.need("admin")])
+    def circle_different(circle_id: int, body: dict, who=Depends(gate.principal)):
+        """Admins: {from: id}: these two circles of names alike are not one."""
+        if not isinstance(body.get("from"), int):
+            raise HTTPException(422, "from: a circle id.")
+        people_call(lambda c: circles.different(c, circle_id, body["from"], who.name))
+        return {"ok": True}
+
+    @api.put("/people/{key}/links", tags=["People"])
+    def person_links(key: str, body: dict, who=Depends(gate.principal)):
+        """{links: [{url, label}]}: exactly someone's links (Instagram, LinkedIn, a site), in this order. What
+        each one is, and the name in it, is worked out from the address."""
+        key = person_key(key)
+        wanted = body.get("links")
+        if not (isinstance(wanted, list) and all(isinstance(w, dict) for w in wanted)):
+            raise HTTPException(422, "links: [{url, label}].")
+        return done(people_call(lambda c: links.set_for(c, key, wanted, who.name)))
 
     @api.put("/people/{key}/circles", tags=["People"])
     def person_circles(key: str, body: dict, who=Depends(gate.principal)):
