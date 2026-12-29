@@ -104,7 +104,8 @@ CREATE TABLE IF NOT EXISTS faces (
     score       REAL,
     size_px     INTEGER,
     vector      BLOB,
-    person_id   INTEGER
+    person_id   INTEGER,
+    source      TEXT NOT NULL DEFAULT ''  -- '' found; hand: drawn; maybe: from the maybe list; unseen: no face to see
 );
 CREATE INDEX IF NOT EXISTS faces_file ON faces(file_id);
 CREATE TABLE IF NOT EXISTS similar (
@@ -153,6 +154,12 @@ def connect(path):
     connection.execute("PRAGMA synchronous=NORMAL")
     connection.execute("PRAGMA foreign_keys=ON")
     connection.executescript(SCHEMA)
+    if "source" not in {r[1] for r in connection.execute("PRAGMA table_info(faces)")}:
+        try:
+            connection.execute("ALTER TABLE faces ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+        except sqlite3.OperationalError as error:  # added meanwhile by another connection (the web, a run)
+            if "duplicate column" not in str(error):
+                raise
     found = connection.execute("SELECT value FROM settings WHERE key = 'schema_version'").fetchone()
     if found is None:
         connection.execute("INSERT INTO settings VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))

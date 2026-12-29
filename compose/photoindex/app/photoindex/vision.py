@@ -123,7 +123,9 @@ def _store(connection, row, results):
         changes.stale(connection, row["id"])  # the picture changed: its thumbnails and face pictures too
         connection.execute("DELETE FROM refingerprint WHERE file_id = ?", (row["id"],))
         connection.execute("DELETE FROM fingerprints WHERE file_id = ?", (row["id"],))
-        connection.execute("DELETE FROM faces WHERE file_id = ? AND person_id IS NULL", (row["id"],))
+        # Faces people added (drawn by hand, taken from the maybe list) stay: the finder didn't find them before.
+        connection.execute("DELETE FROM faces WHERE file_id = ? AND person_id IS NULL AND COALESCE(source, '') = ''",
+                           (row["id"],))
         for t, _, (pdq, quality, pdq8), vector, found in results:
             connection.execute("INSERT INTO fingerprints (file_id, t, pdq, pdq_quality, pdq8, sscd) "
                                "VALUES (?, ?, ?, ?, ?, ?)", (row["id"], t, pdq, quality, pdq8, f16(vector)))

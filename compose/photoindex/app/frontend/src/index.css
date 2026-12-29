@@ -466,6 +466,36 @@ body.no-scroll { overflow: hidden; }
 .face-box.mine span { background: var(--acc); color: #000; }
 a.face-box:hover { border-color: #fff; }
 .photo-toggle { display: inline-flex; gap: 6px; align-items: center; color: #eee; font-size: 14px; margin-left: auto; }
+.lightbox { overflow: auto; }
+.face-box-wrap { position: absolute; }
+.face-box-wrap > .face-box { inset: 0; }
+.face-box.unseen { border-style: dashed; }
+.face-box.drawn { border: 2px dashed var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); pointer-events: none; }
+.face-box.maybe { border: 2px dashed #f2c94c; pointer-events: none; }
+.maybes { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 14px; margin-top: 14px; }
+.maybe { margin: 0; display: grid; gap: 6px; }
+.maybe img { width: 100%; height: auto; aspect-ratio: 1; border-radius: 12px; object-fit: cover; }
+.maybe figcaption { display: grid; gap: 6px; }
+.maybe figcaption .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.maybe-do { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.face-box.found { border: 3px solid #3ecf6e; pointer-events: none; }
+.face-box-x { position: absolute; top: -9px; right: -9px; width: 20px; height: 20px; min-height: 0; padding: 0; justify-content: center; border-radius: 99px; border: 0; background: rgba(0,0,0,.75); color: #fff; line-height: 0; }
+.face-box-x:hover { background: #b3261e; }
+.draw-layer { position: absolute; inset: 0; cursor: crosshair; touch-action: none; background: rgba(0,0,0,.12); z-index: 3; }
+.photo-add { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.photo-add .btn { background: rgba(255,255,255,.1); color: #fff; border-color: rgba(255,255,255,.25); }
+.photo-add .btn.primary { background: var(--acc); color: #000; }
+.photo-hint, .photo-note { margin: 0; color: #eee; font-size: 14px; display: flex; gap: 8px; align-items: center; }
+.add-face { background: var(--card); color: var(--ink); border-radius: 14px; padding: 14px 16px; display: grid; gap: 10px; line-height: 1.4; }
+.add-face p { margin: 0; }
+.lightbox .add-face img { max-width: none; max-height: none; margin: 0; border-radius: 8px; }
+.add-face-found { display: flex; gap: 14px; align-items: center; }
+.add-face-found img { border-radius: 12px !important; flex: none; }
+.add-face-pick { display: grid; gap: 8px; max-width: 420px; }
+.add-face-like { display: flex; gap: 6px; flex-wrap: wrap; }
+.add-face-like img { border-radius: 6px !important; }
+.add-face-do { display: flex; gap: 8px; flex-wrap: wrap; }
+.add-face .name-list.in-pop { max-height: 220px; }
 
 /* Copies on a phone: one under the other, each with its own facts. */
 .copies.stacked { display: grid; grid-template-columns: 1fr; gap: 14px; overflow: visible; }

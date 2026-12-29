@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, CircleHelp, SpellCheck, Info, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, Undo2, Unlink, UserPlus, UserX, X } from "lucide-react";
+import { ArrowLeft, Check, CircleHelp, SpellCheck, Info, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, ScanFace, Undo2, Unlink, UserPlus, UserX, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -8,6 +8,7 @@ import { HistoryPanel, LastNote, joinPeople, useAsk, type Done, type Last } from
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 import { Pager } from "@/components/Pager";
+import { Maybes } from "@/components/Maybes";
 import { PhotoView } from "@/components/PhotoView";
 import { AddToTree } from "@/components/TreeForm";
 import { NameMark, TreeFreshness, TreeProfile, TreeSearch, faceSrc, type NameState, type TreeCard, type TreeData, type TreeDetail } from "@/components/TreeBits";
@@ -30,11 +31,12 @@ const go = (hash: string) => { location.hash = hash; };
 /** #/people: everyone the faces were grouped into; #/people/<key>: one of them. */
 export function PeoplePage({ path }: { path: string }) {
   const key = path.split("/")[2];
-  return <main className="wrap">{key ? <Person key={key} id={key} /> : <Everyone />}</main>;
+  return <main className="wrap">{key === "maybe" ? <Maybes /> : key ? <Person key={key} id={key} /> : <Everyone />}</main>;
 }
 
 function Everyone() {
   const { data, error, reload } = useData<Overview>("/people", 120_000);
+  const maybes = useData<{ waiting: number }>("/maybes?limit=1", 300_000);
   // Kept for the tab: open a group, come back, and the page and the ticks are as they were.
   const [picked, setPicked] = useTabState<string[]>("people:picked", []);
   const [page, setPage] = useTabState<number>("people:page", 0);
@@ -145,6 +147,7 @@ function Everyone() {
           <a className="btn" href="#/tree"><GitBranch size={16} aria-hidden />Family tree</a>
           <button className={`btn${namesOpen ? " primary" : ""}`} onClick={() => setNamesOpen(!namesOpen)} aria-expanded={namesOpen}>
             <SpellCheck size={16} aria-hidden />Family names{toFix > 0 && <span className="count-badge" aria-label={`${toFix} to check`}>{toFix}</span>}</button>
+          {(maybes.data?.waiting ?? 0) > 0 && <a className="btn" href="#/people/maybe" title="Faces the finder wasn't sure of: say which are faces"><ScanFace size={16} aria-hidden />Maybe a face?<span className="count-badge" aria-label={`${maybes.data!.waiting} to answer`}>{fmt(maybes.data!.waiting)}</span></a>}
           <button className={`btn${history ? " primary" : ""}`} onClick={() => setHistory(!history)} aria-expanded={history}><HistoryIcon size={16} aria-hidden />History</button>
           <button className="btn" onClick={regroup} disabled={!!busy}><RefreshCw size={16} aria-hidden />Group again</button>
         </div>
@@ -528,7 +531,7 @@ function Person({ id }: { id: string }) {
             ))}
           </div>
           <Pager page={page} size={FACES_PAGE} total={data.total} onPage={turn} label="Pages of faces" sizes={FACE_SIZES.map(Number)} onSize={resize} unit="faces a page" />
-          {whole && <PhotoView fileId={whole.file_id} faceId={whole.id} onClose={() => setWhole(null)} />}
+          {whole && <PhotoView fileId={whole.file_id} faceId={whole.id} onClose={() => setWhole(null)} onChanged={() => { reload(); everyone.reload(); }} />}
         </>
       )}
     </section>

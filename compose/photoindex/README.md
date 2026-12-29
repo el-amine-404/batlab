@@ -158,6 +158,27 @@ only the names starting like what is typed, and nothing at all once the field ho
 first, when the field is empty or holds one; else the ones that start like, contain or look like what is typed.
 They say "The tree writes it …" for one that only looks like it.
 
+### Faces the finder missed
+
+The finder keeps a face from 50 % sure. Faces turned aside or half behind someone often score less (a
+cheek pressed to another face: 37 %), and are added by people, in the photo view (People → a face →
+see the whole photo), with `addfaces.py`:
+
+- **Add a face**: a box drawn roughly round it. The box and a third around it are looked at again, made
+  bigger, from 20 % sure; the face whose middle is in the box, nearest its middle, is shown (framed, with
+  its picture and how sure) with the named people it looks like, before it is kept. Nothing like a face:
+  nothing kept. Over a face already there (overlapping 40 %, the finder's own line): that one, not a copy.
+- **Someone, face not visible** (back turned, too blurred): a box and a name. No face description, so
+  never grouped; it counts as them being in the photo.
+- **Maybe a face?** (People → Maybe a face?): what the finder saw from 30 % to 50 % sure, not over a face
+  there, kept aside in `face_maybes` with a small picture each, to say face or not; answers can be
+  changed. Looked for one folder at a time: `photoindex maybe "<start of the path>"` (about 3.4 s a photo
+  on 2 CPUs; 128 wedding photos gave 71, about a quarter real faces, mostly small or blurred).
+
+Added faces keep `faces.source` (hand, maybe, unseen), are grouped whatever their score, stay when the
+photo is read again, and are in the history: undone, or taken off with the × on their box, they are marked
+not a face (kept, not shown). A face marked not a face isn't shown on the photo any more.
+
 ### History and undo
 
 Every change to people (name, join, take faces out, not a face, put aside, link to the tree) is kept in
@@ -243,6 +264,7 @@ unstable reads. Both go to `#alerts` with the files and what to check.
     docker exec photoindex photoindex status    # the numbers, as JSON
     docker exec photoindex photoindex run       # one run now (waits for none: refused while one runs)
     docker exec photoindex photoindex borders   # after changing the border files
+    docker exec photoindex nice -n 15 photoindex maybe "01 Family/2020 Holidays/"   # the maybe faces of a folder
     docker logs photoindex
 
 ## The dashboard

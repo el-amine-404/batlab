@@ -80,8 +80,8 @@ def ensure(connection):
 def _usable(connection):
     return connection.execute(f"""
         SELECT fa.id, fa.vector FROM faces fa JOIN files f ON f.id = fa.file_id
-        WHERE f.present = 1 AND f.kind = 'photo' AND fa.t = -1 AND fa.size_px >= {MIN_PX} AND fa.score >= {MIN_SCORE}
-          AND fa.vector IS NOT NULL
+        WHERE f.present = 1 AND f.kind = 'photo' AND fa.t = -1 AND fa.vector IS NOT NULL
+          AND (fa.size_px >= {MIN_PX} AND fa.score >= {MIN_SCORE} OR fa.source IN ('hand', 'maybe'))
           AND NOT EXISTS (SELECT 1 FROM face_marks m WHERE m.face_id = fa.id AND m.person_id = 0)
         ORDER BY fa.id""").fetchall()
 
@@ -286,12 +286,14 @@ def in_photo(connection, file_id):
     groups = {r["face_id"]: r["grp"] for r in connection.execute(
         "SELECT g.face_id, g.grp FROM face_groups g JOIN faces fa ON fa.id = g.face_id WHERE fa.file_id = ?", (row["id"],))}
     out = []
-    for f in connection.execute("SELECT fa.id, fa.x1, fa.y1, fa.x2, fa.y2, fa.person_id, p.name FROM faces fa "
+    # Faces marked not a face (found by mistake, or taken away) aren't shown.
+    for f in connection.execute("SELECT fa.id, fa.x1, fa.y1, fa.x2, fa.y2, fa.person_id, fa.source, p.name FROM faces fa "
                                 "LEFT JOIN people p ON p.id = fa.person_id WHERE fa.file_id = ? AND fa.t = -1 "
+                                "AND NOT EXISTS (SELECT 1 FROM face_marks m WHERE m.face_id = fa.id AND m.person_id = 0) "
                                 "ORDER BY fa.x1", (row["id"],)):
         key = f"p{f['person_id']}" if f["person_id"] else (f"g{groups[f['id']]}" if f["id"] in groups else "")
         out.append({"id": f["id"], "box": [round(f[k], 4) for k in ("x1", "y1", "x2", "y2")], "key": key,
-                    "name": f["name"] or ""})
+                    "name": f["name"] or "", "source": f["source"]})
     return {"file_id": row["id"], "path": row["path"], "faces": out}
 
 
@@ -324,6 +326,16 @@ def _person_for(connection, key, by):
         pid = int(key[1:])
         if not connection.execute("SELECT 1 FROM people WHERE id = ?", (pid,)).fetchone():
             raise Refused("That person is gone: reload the page.")
+        return pid
+    if key.startswith("f"):  # one face, added by hand: a new person holding it
+        face = connection.execute("SELECT person_id FROM faces WHERE id = ?", (int(key[1:]),)).fetchone()
+        if not face:
+            raise Refused("That face is gone: reload the page.")
+        if face["person_id"]:
+            raise Refused("That face is named already: reload the page.")
+        now = db.now()
+        pid = connection.execute("INSERT INTO people (created, changed, by_whom) VALUES (?, ?, ?)", (now, now, by)).lastrowid
+        connection.execute("UPDATE faces SET person_id = ? WHERE id = ?", (pid, int(key[1:])))
         return pid
     groups, _, rejected, not_face, _ = _state(connection)
     members = groups.get(int(key[1:]))
@@ -359,6 +371,8 @@ def _scope(connection, keys=(), face_ids=()):
         if key.startswith("p"):
             people.add(int(key[1:]))
             faces.update(r[0] for r in connection.execute("SELECT id FROM faces WHERE person_id = ?", (int(key[1:]),)))
+        elif key.startswith("f"):
+            faces.add(int(key[1:]))
         else:
             faces.update(r[0] for r in connection.execute(
                 "SELECT g.face_id FROM face_groups g JOIN faces fa ON fa.id = g.face_id "
@@ -420,6 +434,8 @@ def _record(connection, what, by, people, faces, before, key=None, undoes=None):
 
 def _who(connection, key):
     """'Anna Test (12 faces)' or 'a group of 40 faces', for the history."""
+    if key.startswith("f"):
+        return "a face added by hand"
     if key.startswith("p"):
         row = connection.execute("SELECT name FROM people WHERE id = ?", (int(key[1:]),)).fetchone()
         n = connection.execute("SELECT COUNT(*) FROM faces WHERE person_id = ?", (int(key[1:]),)).fetchone()[0]
@@ -656,3 +672,61 @@ def remove(connection, key, face_ids, by, not_a_face=False):
         what = f"Marked {n} not a face" if not_a_face else f"Took {n} out of {who}: not them"
         return _record(connection, what, by, people, faces, before,
                        key=key if not_a_face or key.startswith("p") else f"p{pid}")
+
+
+SOURCES = {"hand": "a face drawn by hand", "maybe": "a face from the maybe list", "unseen": "someone whose face can't be seen"}
+
+
+def add_face(connection, file_id, face, source, by, person=None):
+    """A face people add to a photo: face = {box, landmarks, score, size_px, vector} (landmarks and vector None
+    for someone whose face can't be seen); person: the key of who it is (p12), when known. One change in the
+    history: undone, the face is marked not a face, so it goes from the photo and from the groups."""
+    if source not in SOURCES:
+        raise Refused("Unknown kind of face.")
+    with db.transaction(connection):
+        name = connection.execute("SELECT path FROM files WHERE id = ?", (int(file_id),)).fetchone()
+        if not name:
+            raise Refused("That photo is gone: reload the page.")
+        vector = face.get("vector")
+        face_id = connection.execute(
+            "INSERT INTO faces (file_id, t, x1, y1, x2, y2, landmarks, score, size_px, vector, source) "
+            "VALUES (?, -1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (int(file_id), *[float(v) for v in face["box"]],
+             json.dumps(face["landmarks"]) if face.get("landmarks") else None, face.get("score"),
+             int(face.get("size_px") or 0), vector.astype(np.float16).tobytes() if vector is not None else None,
+             source)).lastrowid
+        # Before: the face there but marked not a face, which is what an undo puts back.
+        now = db.now()
+        connection.execute("INSERT INTO face_marks (face_id, person_id, at, by_whom) VALUES (?, 0, ?, ?)", (face_id, now, by))
+        keys = [person] if person else []
+        people, faces = _scope(connection, keys, [face_id])
+        before = _snap(connection, people, faces)
+        connection.execute("DELETE FROM face_marks WHERE face_id = ? AND person_id = 0", (face_id,))
+        what = f"Added {SOURCES[source]} in {name['path'].rsplit('/', 1)[-1]}"
+        if person:
+            pid = _person_for(connection, person, by)
+            connection.execute("UPDATE faces SET person_id = ? WHERE id = ?", (pid, face_id))
+            connection.execute("UPDATE people SET changed = ?, by_whom = ? WHERE id = ?", (now, by, pid))
+            who = connection.execute("SELECT name FROM people WHERE id = ?", (pid,)).fetchone()["name"]
+            what += f": {who or 'someone not named'}"
+        out = _record(connection, what, by, people, faces, before, key=f"f{face_id}")
+    out.face = face_id
+    return out
+
+
+def look_alike(connection, vector, limit=3, least=0.4):
+    """The named people this face description is most like: [{key, name, score}] (the best of their faces)."""
+    rows = connection.execute("SELECT fa.person_id, fa.vector, p.name FROM faces fa JOIN people p ON p.id = fa.person_id "
+                              "WHERE fa.vector IS NOT NULL AND length(fa.vector) = 1024").fetchall()
+    if not rows or vector is None:
+        return []
+    vectors = np.stack([np.frombuffer(r["vector"], np.float16) for r in rows]).astype(np.float32)
+    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+    scores = vectors @ (vector / np.linalg.norm(vector)).astype(np.float32)
+    best = {}
+    for r, sc in zip(rows, scores):
+        pid = r["person_id"]
+        if sc >= least and sc > best.get(pid, (0, ""))[0]:
+            best[pid] = (float(sc), r["name"])
+    ranked = sorted(best.items(), key=lambda x: -x[1][0])[:limit]
+    return [{"key": f"p{pid}", "name": name, "score": round(sc, 2)} for pid, (sc, name) in ranked]

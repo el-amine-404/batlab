@@ -92,7 +92,8 @@ class Faces:
                 "score": score, "size_px": int(size), "vector": self._describe(bgr, points)})
         return found
 
-    def _detect(self, bgr):
+    def _detect(self, bgr, threshold=None):
+        threshold = self.threshold if threshold is None else threshold
         height, width = bgr.shape[:2]
         scale = self.size / max(height, width)
         h, w = int(height * scale), int(width * scale)
@@ -106,7 +107,7 @@ class Faces:
             cells = self.size // stride
             centres = np.stack(np.mgrid[:cells, :cells][::-1], axis=-1).astype(np.float32).reshape(-1, 2) * stride
             centres = np.repeat(centres, 2, axis=0)
-            keep = score >= self.threshold
+            keep = score >= threshold
             c, b, k = centres[keep], box[keep] * stride, kps[keep] * stride
             boxes.append(np.hstack([c - b[:, :2], c + b[:, 2:]]))
             points.append(c[:, None, :] + k.reshape(-1, 5, 2))
@@ -115,7 +116,7 @@ class Faces:
         if not len(scores):
             return []
         rects = np.hstack([boxes[:, :2], boxes[:, 2:] - boxes[:, :2]]).tolist()
-        keep = np.array(cv2.dnn.NMSBoxes(rects, scores.tolist(), self.threshold, 0.4)).ravel().astype(int)
+        keep = np.array(cv2.dnn.NMSBoxes(rects, scores.tolist(), threshold, 0.4)).ravel().astype(int)
         return [(boxes[i], points[i], float(scores[i])) for i in keep]
 
     def _describe(self, bgr, points):

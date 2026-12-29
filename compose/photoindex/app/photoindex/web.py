@@ -21,7 +21,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import borders, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree, treefix
+from . import addfaces, borders, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -569,6 +569,87 @@ def create_app(settings, schedule=True) -> FastAPI:
         if not found:
             raise HTTPException(404, "No such photo.")
         return found
+
+    finder = addfaces.Finder(settings.models, 2)
+
+    def drawn(body):
+        box = body.get("box")
+        if not isinstance(box, list) or len(box) != 4:
+            raise HTTPException(422, "box: [x1, y1, x2, y2], 0-1 of the photo.")
+        kind = body.get("kind") or "face"
+        if kind not in ("face", "unseen"):
+            raise HTTPException(422, "kind: face or unseen.")
+        return box, kind
+
+    @api.post("/photos/{file_id}/faces/look", tags=["People"])
+    def photo_face_look(file_id: int, body: dict):
+        """{box}: the face the finder sees in a box drawn on the photo (looked at closely), whether it is one
+        already there, and the named people it looks like. Changes nothing."""
+        box, _ = drawn(body)
+
+        def work(c):
+            found = addfaces.look(c, settings.library, finder, file_id, box)
+            out = addfaces.shown(found)
+            out["like"] = people.look_alike(c, found["face"]["vector"]) if found["face"] and not found["same"] else []
+            return out
+        return people_call(work)
+
+    @api.post("/photos/{file_id}/faces", tags=["People"])
+    def photo_face_add(file_id: int, body: dict, who=Depends(gate.principal)):
+        """{box, kind: face | unseen, person: p12 (who it is) or name (someone new)}: adds the face drawn (a
+        face is looked for in the box again, as /look showed it), in the history."""
+        box, kind = drawn(body)
+        person = str(body.get("person") or "")
+        if person and not (person[0] == "p" and person[1:].isdigit()):
+            raise HTTPException(422, "person: a person's key (p12).")
+        new_name = str(body.get("name") or "").strip()
+        if kind == "unseen" and not person and not new_name:
+            raise HTTPException(422, "Say who it is: a box with no face and no name tells nothing.")
+
+        def work(c):
+            if kind == "face":
+                found = addfaces.look(c, settings.library, finder, file_id, box)
+                if not found["face"]:
+                    raise people.Refused("No face found in that box: draw it again around the face.")
+                if found["same"]:
+                    raise people.Refused(f"That face is there already ({found['same']['name'] or 'not named yet'}).")
+                face, source = found["face"], "hand"
+            else:
+                face, source = addfaces.unseen(c, settings.library, file_id, box), "unseen"
+            key = people.add_face(c, file_id, face, source, who.name, person or None)
+            try:
+                os.remove(os.path.join(settings.face_cache, f"{key.face}.jpg"))  # an old picture of a reused id
+            except FileNotFoundError:
+                pass
+            out = done(key)
+            out["face"] = key.face
+            if new_name:
+                named = people.name(c, f"f{key.face}", new_name, "", who.name)
+                out.update(key=str(named), named_change=getattr(named, "change", None))
+            return out
+        return people_call(work)
+
+    @api.post("/faces/{face_id}/remove", tags=["People"])
+    def face_take_away(face_id: int, who=Depends(gate.principal)):
+        """Takes a face off its photo: marked not a face (in the history, so it can be undone)."""
+        return done(people_call(lambda c: people.remove(c, f"f{face_id}", [face_id], who.name, not_a_face=True)))
+
+    @api.get("/maybes", tags=["People"])
+    def maybe_list(answer: str = "", limit: int = 200):
+        """The faces the finder wasn't sure of, kept aside to be asked: not asked yet ('' ), face, or no."""
+        return people_call(lambda c: addfaces.maybes(c, answer if answer in ("face", "no") else "", min(max(limit, 1), 1000)))
+
+    @api.get("/maybes/{maybe_id}.jpg", tags=["People"])
+    def maybe_picture(maybe_id: int):
+        data = people_call(lambda c: addfaces.picture(c, maybe_id))
+        if data is None:
+            raise HTTPException(404, "No such maybe face.")
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    @api.post("/maybes/{maybe_id}", tags=["People"])
+    def maybe_answer(maybe_id: int, body: dict, who=Depends(gate.principal)):
+        """{answer: face | no | ''}: a face (it is added to the photo), not one, or ask again."""
+        return people_call(lambda c: addfaces.answer(c, maybe_id, str(body.get("answer") or ""), who.name))
 
     def tree_call(work):
         c = connection()

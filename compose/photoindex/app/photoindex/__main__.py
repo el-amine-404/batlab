@@ -10,6 +10,9 @@
                          delete, which tags to copy first. Changes nothing.
     photoindex people    groups the faces by person again (people.py); names given on the
                          page are kept
+    photoindex maybe F   looks again, less strictly, at the photos whose path starts with F
+                         for faces the finder wasn't sure of, and keeps them for the
+                         Maybe a face? list (addfaces.py); changes no face
     photoindex borders   puts the town and region border files of <maps>/borders in
                          <maps>/borders.sqlite, for the map (borders.py)
 """
@@ -72,7 +75,8 @@ def serve(settings):
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     parser = argparse.ArgumentParser(prog="photoindex")
-    parser.add_argument("command", choices=["serve", "run", "status", "dupes", "borders", "people"], nargs="?", default="serve")
+    parser.add_argument("command", choices=["serve", "run", "status", "dupes", "borders", "people", "maybe"], nargs="?", default="serve")
+    parser.add_argument("folder", nargs="?", default="")
     args = parser.parse_args(argv)
     settings = config.load()
     if args.command == "serve":
@@ -83,6 +87,14 @@ def main(argv=None):
     elif args.command == "people":
         from . import people
         print(json.dumps(people.cluster(db.connect(settings.database), log=log), indent=2))
+    elif args.command == "maybe":
+        from . import addfaces, thermal
+        if not args.folder:
+            parser.error("maybe: which folder (the start of the photos' paths in the library)")
+        gate = thermal.Gate(settings.temperature_file or None, settings.pause_at, settings.resume_at)
+        finder = addfaces.Finder(settings.models, min(settings.threads, 2))
+        print(json.dumps(addfaces.scan(db.connect(settings.database), settings.library, finder, args.folder, gate=gate,
+                                       log=log), indent=2))
     elif args.command == "borders":
         import os
 
