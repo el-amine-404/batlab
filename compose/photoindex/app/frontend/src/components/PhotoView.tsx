@@ -185,6 +185,8 @@ function FacePanel({ face, onOpen, onCancel, onSaved }: { face: Face; onOpen: ()
   const [whole, setWhole] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const here = useRef<HTMLDivElement>(null);
+  useEffect(() => { here.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, []);
   useEffect(() => {
     request<{ people: Named[] }>("/people").then((d) => setNamed(d.people.filter((p) => p.name)), () => setNamed([]));
     request<Look["like"]>(`/faces/${face.id}/like`).then(setLike, () => setLike([]));
@@ -209,7 +211,7 @@ function FacePanel({ face, onOpen, onCancel, onSaved }: { face: Face; onOpen: ()
   const notFace = () => act(() => post<Done>(`/faces/${face.id}/remove`, {}));
   const notThem = () => act(() => post<Done>(`/people/${face.key}/remove`, { faces: [face.id] }));
   return (
-    <div className="add-face" role="region" aria-label="This face">
+    <div ref={here} className="add-face" role="region" aria-label="This face">
       <div className="add-face-found">
         <img src={faceSrc(face.id)} alt="The face" width={96} height={96} />
         <div>

@@ -445,7 +445,7 @@ def _who(connection, key):
     if key.startswith("p"):
         row = connection.execute("SELECT name FROM people WHERE id = ?", (int(key[1:]),)).fetchone()
         n = connection.execute("SELECT COUNT(*) FROM faces WHERE person_id = ?", (int(key[1:]),)).fetchone()[0]
-        return f"{(row and row[0]) or 'someone not named'} ({n:,} faces)"
+        return f"{(row and row[0]) or 'someone not named'} ({n:,} face{'s' if n != 1 else ''})"
     n = connection.execute("SELECT COUNT(*) FROM face_groups g JOIN faces fa ON fa.id = g.face_id "
                            "WHERE g.grp = ? AND fa.person_id IS NULL", (int(key[1:]),)).fetchone()[0]
     return f"a group of {n:,} faces"
