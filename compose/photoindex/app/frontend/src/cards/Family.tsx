@@ -1,4 +1,5 @@
-import { ArrowLeft, ExternalLink, GitFork, GitMerge, PenLine, Trash2, X, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
+import { ExternalLink, GitFork, GitMerge, PenLine, Trash2, X, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
+import { Crumbs } from "@/components/Crumbs";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as f3 from "family-chart";
 import "family-chart/styles/family-chart.css";
@@ -71,7 +72,7 @@ export function FamilyPage({ path }: { path: string }) {
   return (
     <main className="wrap">
       <section className="card" aria-labelledby="fth">
-        <nav className="trail" style={{ marginBottom: 12 }}><a href="#/people"><ArrowLeft size={14} aria-hidden /> People</a></nav>
+        <Crumbs items={[{ label: "People", href: "#/people" }, { label: "Family tree" }]} />
         <div className="head">
           <div>
             <h1 id="fth" style={{ fontSize: 22, margin: 0 }}>Family tree</h1>

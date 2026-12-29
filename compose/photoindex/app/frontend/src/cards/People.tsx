@@ -1,4 +1,5 @@
-import { ArrowLeft, Check, CircleHelp, SpellCheck, Info, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, ScanFace, Undo2, Unlink, UserMinus, UserPlus, UserX, X } from "lucide-react";
+import { Check, CircleHelp, SpellCheck, Info, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, ScanFace, Undo2, Unlink, UserMinus, UserPlus, UserX, X } from "lucide-react";
+import { Crumbs } from "@/components/Crumbs";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -422,7 +423,7 @@ function Person({ id }: { id: string }) {
   };
   return (
     <section className="card" aria-labelledby="one">
-      <nav className="trail" style={{ marginBottom: 12 }}><a href="#/people"><ArrowLeft size={14} aria-hidden /> People</a></nav>
+      <Crumbs items={[{ label: "People", href: "#/people" }, { label: data ? data.name || "Who is this?" : "…" }]} />
       {error ? <Problem text={error} /> : !data ? <Skeleton height={420} /> : (
         <>
           <div className="head">

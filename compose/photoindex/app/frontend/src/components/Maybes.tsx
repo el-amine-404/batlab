@@ -1,4 +1,5 @@
-import { ArrowLeft, Check, ImageOff, Maximize2, RotateCcw, ScanFace } from "lucide-react";
+import { Check, ImageOff, Maximize2, RotateCcw, ScanFace } from "lucide-react";
+import { Crumbs } from "@/components/Crumbs";
 import { useState } from "react";
 
 import { PhotoView } from "@/components/PhotoView";
@@ -37,7 +38,7 @@ export function Maybes() {
     <section className="card" aria-labelledby="mbh">
       <div className="head">
         <div>
-          <nav className="trail" style={{ marginBottom: 12 }}><a href="#/people"><ArrowLeft size={14} aria-hidden /> People</a></nav>
+          <Crumbs items={[{ label: "People", href: "#/people" }, { label: "Maybe a face?" }]} />
           <h1 id="mbh" style={{ fontSize: 22, margin: 0 }}>Maybe a face?</h1>
           <div className="sub" style={{ maxWidth: "75ch" }}>
             The finder saw these but wasn't sure enough to keep them (it keeps faces by itself from 50% sure): faces turned aside or half hidden, and things that only look like faces.

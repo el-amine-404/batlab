@@ -305,7 +305,8 @@ def members(connection, circle_id):
     people.sort(key=lambda p: (not p["now"], p["part"], p["role"], p["name"].casefold()))
     parts = [{"id": c, "name": names[c], "people": len(counts.get(c, set())), "parent": parents.get(c)} for c in below]
     parts.sort(key=lambda p: p["name"].casefold())
-    path = [{"id": a, "name": names[a]} for a in reversed(ancestors(connection, row["id"], parents))]
+    shorts = dict(connection.execute("SELECT id, short_name FROM circles WHERE short_name != ''"))
+    path = [{"id": a, "name": names[a], "short_name": shorts.get(a, "")} for a in reversed(ancestors(connection, row["id"], parents))]
     told = {r[0] for r in connection.execute("SELECT b FROM circle_different WHERE a = ? UNION "
                                              "SELECT a FROM circle_different WHERE b = ?", (row["id"], row["id"]))}
     related = set(below) | set(ancestors(connection, row["id"], parents)) | told | {row["id"]}

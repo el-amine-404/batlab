@@ -1,4 +1,5 @@
 import { ArrowLeft, Combine, ExternalLink, Map as MapIcon, Globe, Landmark, MapPin, Plus, Save, Search, Trash2, X } from "lucide-react";
+import { Crumbs } from "@/components/Crumbs";
 import { useEffect, useState } from "react";
 
 import type { Done } from "@/components/History";
@@ -292,7 +293,7 @@ function OnePlace({ id }: { id: number }) {
   const list = (photos.data?.photos ?? []).map((x) => ({ file_id: x.file_id }));
   return (
     <section className="card" aria-labelledby="place-h">
-      <nav className="trail" style={{ marginBottom: 12 }}><a href="#/places"><ArrowLeft size={14} aria-hidden /> Places</a></nav>
+      <Crumbs items={[{ label: "Places", href: "#/places" }, { label: p ? p.name : "…" }]} />
       {place.error ? <Problem text={place.error} /> : !p ? <Skeleton height={300} /> : (
         <>
           <div className="head">

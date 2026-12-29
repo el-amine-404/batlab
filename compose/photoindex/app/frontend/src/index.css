@@ -1009,3 +1009,26 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
 .org-head p { margin: 2px 0 0; }
 .org-short { font-size: 13px; font-weight: 600; margin-left: 8px; padding: 2px 8px; border-radius: 999px; vertical-align: middle;
   background: color-mix(in srgb, var(--acc) 18%, transparent); }
+/* Breadcrumbs: People › Anna; Organizations › ONEE › Rabat office */
+.crumbs { margin: 0 0 16px; font-size: 14px; }
+.crumbs ol { list-style: none; margin: 0 0 0 -6px; padding: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; }
+.crumbs li { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.crumbs a, .crumbs span[aria-current] { display: inline-block; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 4px 6px; border-radius: 6px; }
+.crumbs a { color: var(--acc); text-decoration: none; font-weight: 600; }
+.crumbs a:hover { background: var(--soft); text-decoration: underline; }
+.crumbs a:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.crumbs span[aria-current] { color: var(--ink); font-weight: 600; }
+.crumbs-sep { color: var(--muted); flex: none; }
+/* One organization's page */
+.org-page .org-page-head { align-items: center; gap: 16px; }
+.org-page h1 { font-size: 22px; margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.org-page .org-short { margin-left: 0; }
+.org-page .org-head .sub { margin-top: 4px; }
+.org-meta { margin: 12px 0 0; }
+.org-section { margin-top: 24px; }
+.org-section h2 { font-size: 16px; margin: 0 0 10px; }
+.org-page .circle-list { gap: 8px; }
+.org-page .circle-alike, .org-page .circle-parts, .org-page .circle-form, .org-page .circle-add { margin-top: 16px; }
+.org-sub { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.org-sub > span { display: inline-flex; align-items: center; gap: 4px; }

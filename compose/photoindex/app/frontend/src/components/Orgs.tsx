@@ -1,11 +1,12 @@
 /** Organizations (circles: a school or class, a workplace, a club, a neighbourhood) and links to someone on the
  * web. A person's page has their circles (now first), who was there at the same time, and their links; the
  * Organizations page finds who was at a place in a period; admins rename, merge and delete. */
-import { ArrowRight, Building2, Check, ExternalLink, Globe, GraduationCap, Home, Info, Link2, Merge, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
+import { Building2, Check, MapPin, ExternalLink, Globe, GraduationCap, Home, Info, Link2, Merge, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { siFacebook, siGithub, siInstagram, siPinterest, siSnapchat, siTelegram, siThreads, siTiktok, siWhatsapp, siX, siYoutube } from "simple-icons";
 
 import type { Kinds } from "@/components/About";
+import { Crumbs } from "@/components/Crumbs";
 import { LastNote, type Done, type Last } from "@/components/History";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
@@ -26,7 +27,7 @@ type Org = { qid: string; name: string; names: string[]; short_names: string[]; 
 type Described = { wikidata: string; short_name: string; aka: string[]; about: string; website: string; logo: string };
 const NOTHING: Described = { wikidata: "", short_name: "", aka: [], about: "", website: "", logo: "" };
 type Member = { key: string; name: string; role: string; since: string; until: string; now: boolean; part: string; part_id: number | null };
-type Circle = Card & { path: { id: number; name: string }[]; parts: { id: number; name: string; people: number; parent: number | null }[];
+type Circle = Card & { path: { id: number; name: string; short_name: string }[]; parts: { id: number; name: string; people: number; parent: number | null }[];
   people: Member[]; alike: Card[] };
 type Found = { key: string; name: string; role: string; since: string; until: string; now: boolean; circle: string; circle_id: number; dates_known: boolean };
 
@@ -595,20 +596,22 @@ export function CirclePage({ id, admin }: { id: number; admin: boolean }) {
       <span className="sub">{years(m) || "dates not said"}</span>
     </li>
   );
-  if (error && !data) return <main className="wrap"><section className="card"><a className="sub" href="#/circles">← Organizations</a><Problem text={error} /></section></main>;
+  const crumbs = [{ label: "Organizations", href: "#/circles" }, ...(data?.path ?? []).map((p) => ({ label: brief(p), href: `#/circles/${p.id}` })),
+    { label: data ? brief(data) : "…" }];
+  if (error && !data) return <main className="wrap"><section className="card"><Crumbs items={crumbs} /><Problem text={error} /></section></main>;
   return (
     <main className="wrap">
-      <section className="card">
-        <nav className="sub circle-path" aria-label="Where it is"><a href="#/circles">Organizations</a>{data?.path.map((p) => <span key={p.id}> <ArrowRight size={12} aria-hidden /> <a href={`#/circles/${p.id}`}>{p.name}</a></span>)}</nav>
+      <section className="card org-page" aria-labelledby="org-h">
+        <Crumbs items={crumbs} />
         {!data && <Skeleton height={200} />}
         {data && kinds && (
           <>
-            <div className="about-head">
+            <div className="head org-page-head">
               <div className="org-head">
                 {data.logo && <img src={data.logo} alt={`${brief(data)} logo`} className="org-logo" width={56} height={56} />}
                 <div>
-                  <h2>{data.name}{data.short_name ? <span className="org-short">{data.short_name}</span> : null}{data.place ? <span className="sub">, {data.place}</span> : null}</h2>
-                  {data.about && <p className="sub">{data.about}</p>}
+                  <h1 id="org-h">{data.name}{data.short_name ? <span className="org-short">{data.short_name}</span> : null}</h1>
+                  <div className="sub org-sub">{data.place && <span title="The town where the people here were"><MapPin size={13} aria-hidden /> {data.place}</span>}{data.about && <span>{data.about}</span>}</div>
                 </div>
               </div>
               {admin && !editing && (
@@ -619,7 +622,7 @@ export function CirclePage({ id, admin }: { id: number; admin: boolean }) {
                 </span>
               )}
             </div>
-            <p className="sub">{kinds.circle_kinds.find((k) => k.id === data.kind)?.label} · {data.people.length} {data.people.length === 1 ? "line" : "lines"}
+            <p className="sub org-meta">{kinds.circle_kinds.find((k) => k.id === data.kind)?.label} · {data.people.length} {data.people.length === 1 ? "person" : "people"}
               {data.website && <> · <a href={data.website} target="_blank" rel="noopener noreferrer">{data.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</a></>}
               {data.wikidata ? <> · <a href={`https://www.wikidata.org/wiki/${data.wikidata}`} target="_blank" rel="noopener noreferrer">Wikidata {data.wikidata}</a> <WikidataInfo /></>
                 : admin && <> · not linked to Wikidata <WikidataInfo /> (Change finds it)</>}
@@ -650,10 +653,10 @@ export function CirclePage({ id, admin }: { id: number; admin: boolean }) {
                 {admin ? <span className="sub"> (Merge into… joins them)</span> : <span className="sub"> (an admin can join them)</span>}</p>
             )}
             {data.parts.length > 0 && (
-              <div className="circle-parts"><b className="sub">Parts</b> {data.parts.map((p, i) => <span key={p.id}>{i > 0 && " · "}<a href={`#/circles/${p.id}`}>{p.name}</a> <span className="sub">({p.people})</span></span>)}</div>
+              <div className="circle-parts"><b>Parts:</b> {data.parts.map((p, i) => <span key={p.id}>{i > 0 && " · "}<a href={`#/circles/${p.id}`}>{p.name}</a> <span className="sub">({p.people})</span></span>)}</div>
             )}
-            {now.length > 0 && <><h3>Now</h3><ul className="circle-list">{now.map((m, i) => <Row key={`${m.key}-${m.role}-${i}`} m={m} />)}</ul></>}
-            {before.length > 0 && <><h3>{now.length ? "Before, or dates not said" : "People"}</h3><ul className="circle-list">{before.map((m, i) => <Row key={`${m.key}-${m.role}-${i}`} m={m} />)}</ul></>}
+            {now.length > 0 && <section className="org-section" aria-labelledby="org-now"><h2 id="org-now">Now</h2><ul className="circle-list">{now.map((m, i) => <Row key={`${m.key}-${m.role}-${i}`} m={m} />)}</ul></section>}
+            {before.length > 0 && <section className="org-section" aria-labelledby="org-before"><h2 id="org-before">{now.length ? "Before, or dates not said" : "People"}</h2><ul className="circle-list">{before.map((m, i) => <Row key={`${m.key}-${m.role}-${i}`} m={m} />)}</ul></section>}
           </>
         )}
       </section>
