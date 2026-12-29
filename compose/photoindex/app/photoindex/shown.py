@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS photo_places (
 );
 CREATE INDEX IF NOT EXISTS photo_places_place ON photo_places(place_id);
 """
+SAME = {"photo_places": 2}  # the history compares these rows on their first two columns (people._same)
 COLUMNS = "id, name, city, country, lat, lon, note, wikidata, created, changed, by_whom"
 Refused = people.Refused
 

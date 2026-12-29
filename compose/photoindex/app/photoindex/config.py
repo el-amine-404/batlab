@@ -31,6 +31,8 @@ class Settings:
     maps: str
     copy_root: str
     static: str
+    # Wikipedia's places near a photo, asked with a point rounded to about 1 km (nearby.py); off with 0.
+    nearby_online: bool = True
 
 
 def load():
@@ -58,4 +60,5 @@ def load():
         # The library as the laptop sees it (the share mounted in Dolphin), for the page's Copy path buttons.
         copy_root=os.environ.get("PHOTOINDEX_COPY_ROOT", "").rstrip("/"),
         static=os.environ.get("PHOTOINDEX_STATIC", "/opt/photoindex/static"),
+        nearby_online=os.environ.get("PHOTOINDEX_NEARBY_ONLINE", "1") not in ("0", "false", "no", ""),
     )

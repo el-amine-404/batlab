@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, ExternalLink, EyeOff, ImageOff, Map as MapIcon, Maximize, Minus, Plus, RotateCcw, ScanFace, UserMinus, UserX, X, ZoomIn } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ExternalLink, EyeOff, ImageOff, Map as MapIcon, MapPin, Maximize, Sparkles, Users, Minus, Plus, RotateCcw, ScanFace, UserMinus, UserX, X, ZoomIn } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -7,10 +7,13 @@ import { Problem } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 import { usePersisted } from "@/lib/hooks";
 import { ShownRow, type Shown } from "@/components/Shown";
+import { WherePanel } from "@/components/Where";
 
 type Box = [number, number, number, number];
 type Face = { id: number; box: Box; key: string; name: string; source: string; group: number; stranger: boolean };
-type InPhoto = { file_id: number; path: string; faces: Face[]; shown?: Shown[]; width: number | null; height: number | null };
+export const FILTER_TEXT = "A filter or effect changed how this photo looks (like in Snapchat or Instagram: outlines, colours, a changed face), so the person may look different here.";
+type InPhoto = { file_id: number; path: string; faces: Face[]; shown?: Shown[]; width: number | null; height: number | null;
+  filter?: { filtered: boolean; found: boolean; by_hand: number | null }; gps?: { from: string; error_m: number | null } | null };
 type Named = { key: string; name: string; faces: number[] };
 type Look = { face: { box: Box; score: number; picture: string } | null; same: { id: number; name: string } | null; like: { key: string; name: string; score: number }[] };
 type Kind = "face" | "unseen";
@@ -156,6 +159,9 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
   const [found, setFound] = useState<Box | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
+  const [where, setWhere] = useState(false);
+  // Strangers in the background: the faces picked to mark not family at once (null: not picking).
+  const [crowd, setCrowd] = useState<Set<number> | null>(null);
   const root = useCopyRoot();
   const view = useRef<HTMLDivElement>(null);
   const { zoom, at, fit, center, handlers } = useZoom(view, drawing !== null);
@@ -177,7 +183,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
     request<InPhoto>(`/photos/${fileId}/faces`).then(setData, (e) => setProblem(said(e)));
   }, [fileId]);
   useEffect(load, [load]);
-  const busy = drawing !== null || drawn !== null || picked !== null;
+  const busy = drawing !== null || drawn !== null || picked !== null || where || crowd !== null;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
@@ -187,13 +193,33 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
         return;
       }
       if (e.key !== "Escape") return;
-      if (busy) { setDrawing(null); setDrawn(null); setPicked(null); } else onClose();
+      if (busy) { setDrawing(null); setDrawn(null); setPicked(null); setWhere(false); setCrowd(null); } else onClose();
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [onClose, busy, nav, drawing, drawn]);
   useEffect(() => { if (!drawn) setFound(null); }, [drawn]);
-  const start = (kind: Kind) => { setDrawn(null); setPicked(null); setNote(null); setDrawing(drawing === kind ? null : kind); };
+  const start = (kind: Kind) => { setDrawn(null); setPicked(null); setCrowd(null); setNote(null); setDrawing(drawing === kind ? null : kind); };
+  // Faces still to name, not of anyone: the ones a crowd can be. Tiny ones next to the biggest start picked.
+  const loose = (data?.faces ?? []).filter((f) => !f.name && !f.stranger && f.source !== "unseen");
+  const startCrowd = () => {
+    const widest = Math.max(...(data?.faces ?? []).map((f) => f.box[2] - f.box[0]), 0.0001);
+    setPicked(null); setDrawing(null); setDrawn(null); setWhere(false); setNote(null);
+    setCrowd(new Set(loose.filter((f) => f.id !== faceId && (f.box[2] - f.box[0]) < widest * 0.5).map((f) => f.id)));
+  };
+  const crowdSave = async () => {
+    if (!crowd?.size) return;
+    try {
+      const out = await post<{ what: string }>(`/photos/${fileId}/not-family`, { faces: [...crowd] });
+      setCrowd(null); setNote(`${out.what}. History can undo it.`); load(); onChanged?.();
+    } catch (e) { setProblem(said(e)); }
+  };
+  const sayFilter = async (yes: boolean) => {
+    try {
+      const out = await post<{ what: string }>(`/photos/${fileId}/filter`, { filtered: yes });
+      setNote(`${out.what}. History can undo it.`); load(); onChanged?.();
+    } catch (e) { setProblem(said(e)); }
+  };
   const takeAway = async (id: number) => {
     if (!confirm("Take this face off the photo? (It can be undone in History.)")) return;
     try {
@@ -218,12 +244,21 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
           {boxes === "on" && data?.faces.map((f) => {
             const mine = f.id === faceId || (!!person && f.key === person);
             const label = f.name || (f.stranger ? "not family" : mine ? "this face" : "?");
-            const cls = `face-box${mine ? " mine" : ""}${f.source === "unseen" ? " unseen" : ""}${f.stranger ? " stranger" : ""}`;
+            const cls = `face-box${mine ? " mine" : ""}${f.source === "unseen" ? " unseen" : ""}${f.stranger ? " stranger" : ""}${crowd?.has(f.id) ? " crowd-on" : ""}${crowd && !crowd.has(f.id) ? " crowd-off" : ""}`;
             const added = ADDED[f.source] ? ` (added: ${ADDED[f.source]})` : "";
             return (
               <span key={f.id} className={`face-box-wrap${picked === f.id ? " picked" : ""}`} style={place(f.box)}>
                 <button type="button" className={cls} disabled={drawing !== null || drawn !== null}
-                  onClick={() => { setNote(null); setPicked(picked === f.id ? null : f.id); }}
+                  onClick={() => {
+                    if (crowd) {
+                      if (f.name || f.stranger || f.source === "unseen") return;
+                      const next = new Set(crowd);
+                      if (next.has(f.id)) next.delete(f.id); else next.add(f.id);
+                      setCrowd(next);
+                      return;
+                    }
+                    setNote(null); setWhere(false); setPicked(picked === f.id ? null : f.id);
+                  }}
                   title={(f.name ? `${f.name}: name it, or not them` : "Who is it? Name it, or not a face") + added}><span>{label}</span></button>
                 {f.source && !busy && <button className="face-box-x" aria-label="Take this face off the photo" title="Take this face off the photo" onClick={() => takeAway(f.id)}><X size={12} /></button>}
               </span>
@@ -250,12 +285,21 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
           {!data && <span className="text-wait" style={{ width: 340 }} aria-hidden />}
           {data && <span className="sub mono" title={root ? `${root}/${data.path}` : data.path}>{data.path}</span>}
           {data && <CopyPath path={data.path} root={root} />}
+          {data?.filter?.filtered && <span className="filter-tag" title={FILTER_TEXT}><Sparkles size={13} aria-hidden />Filter{data.filter.by_hand === null ? " (found)" : ""}</span>}
           {data && <span className="sub">{data.faces.length === 1 ? "1 face found" : `${data.faces.length} faces found`}{others ? `, ${others} besides this one` : ""}{data.faces.length ? ". Click a face to name it, or to say it isn't one" : ""}</span>}
           <span className="photo-add">
             <button className={`btn small${drawing === "face" ? " primary" : ""}`} onClick={() => start("face")} aria-pressed={drawing === "face"}
               title="A face that wasn't found: draw a box round it"><ScanFace size={14} aria-hidden />Add a face</button>
             <button className={`btn small${drawing === "unseen" ? " primary" : ""}`} onClick={() => start("unseen")} aria-pressed={drawing === "unseen"}
               title="Someone in the photo whose face can't be seen (back turned, blurred): a box and their name"><EyeOff size={14} aria-hidden />Someone, face not visible</button>
+            {loose.length >= 2 && <button className={`btn small${crowd ? " primary" : ""}`} onClick={() => (crowd ? setCrowd(null) : startCrowd())} aria-pressed={crowd !== null}
+              title="Mark many faces at once as strangers in the background (not family): you see and change the choice first"><Users size={14} aria-hidden />Strangers in the background…</button>}
+            {data && <button className={`btn small${where ? " primary" : ""}${data.gps ? "" : " ghost"}`} onClick={() => { setPicked(null); setCrowd(null); setWhere(!where); }} aria-pressed={where}
+              title={data.gps ? "Where it was taken: the GPS, how sure, a map, every GPS tag; change it" : "No place known: add where it was taken"}>
+              <MapPin size={14} aria-hidden />{data.gps ? (data.gps.from === "set" ? "Place set here" : "Where taken") : "No place: add it"}</button>}
+            {data && <button className="btn small ghost" onClick={() => sayFilter(!data.filter?.filtered)}
+              title={data.filter?.filtered ? "This photo has no filter or effect after all" : FILTER_TEXT.replace("so the person", "Say so when a filter or effect changed it: the person")}>
+              <Sparkles size={14} aria-hidden />{data.filter?.filtered ? "No filter" : "Filtered photo"}</button>}
           </span>
           {nav.bar}
           <label className="photo-toggle"><input type="checkbox" checked={boxes === "on"} onChange={(e) => setBoxes(e.target.checked ? "on" : "off")} />Frame the faces</label>
@@ -264,6 +308,19 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
         {drawn && <AddPanel key={drawn.box.join()} fileId={fileId} box={drawn.box} kind={drawn.kind} onFound={setFound}
           onAgain={() => { const k = drawn.kind; setDrawn(null); setDrawing(k); }} onCancel={() => setDrawn(null)}
           onSaved={(text) => { setDrawn(null); setNote(text); load(); onChanged?.(); }} />}
+        {crowd && (
+          <div className="add-face crowd-bar" role="region" aria-label="Strangers in the background">
+            <p><b>{crowd.size === 0 ? "No face picked" : `${crowd.size} ${crowd.size === 1 ? "face" : "faces"} will be marked Not family`}</b>
+              <span className="sub"> (orange on the photo). Click a face to leave it out or put it in; named faces are never included. The small faces start picked.</span></p>
+            <span className="add-face-do">
+              <button className="btn primary small" onClick={crowdSave} disabled={!crowd.size}><Check size={14} aria-hidden />Confirm</button>
+              <button className="btn small" onClick={() => setCrowd(new Set(loose.map((f) => f.id)))}>Pick all {loose.length}</button>
+              <button className="btn small" onClick={() => setCrowd(new Set())}>Pick none</button>
+              <button className="btn small ghost" onClick={() => setCrowd(null)}>Cancel</button>
+            </span>
+          </div>
+        )}
+        {where && <WherePanel fileId={fileId} onClose={() => setWhere(false)} onSaved={(text) => { setWhere(false); setNote(text); load(); onChanged?.(); }} />}
         {picked !== null && data?.faces.find((f) => f.id === picked) && <FacePanel key={picked} face={data.faces.find((f) => f.id === picked)!}
           onCancel={() => setPicked(null)}
           onSaved={(text) => { setPicked(null); setNote(text); load(); onChanged?.(); }} />}
@@ -419,8 +476,9 @@ function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => vo
     }
     return post<Done>(`/faces/${face.id}/who`, who.key ? { person: who.key } : { name: who.name });
   });
-  const notFace = () => act(() => post<Done>(`/faces/${face.id}/remove`, {}));
-  const notFamily = () => act(() => post<Done>(`/faces/${face.id}/not-family`, {}));
+  const all = whole && group > 0;
+  const notFace = () => act(() => post<Done>(`/faces/${face.id}/remove`, { group: all }));
+  const notFamily = () => act(() => post<Done>(`/faces/${face.id}/not-family`, { group: all }));
   const notThem = () => act(() => post<Done>(`/people/${face.key}/remove`, { faces: [face.id] }));
   return (
     <div ref={here} className="add-face" role="region" aria-label="This face">
@@ -437,13 +495,12 @@ function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => vo
       </div>
       <WhoPicker named={named} like={like} who={who} setWho={setWho} required />
       {group > 0 && (
-        <div className={`add-face-group${who && whole ? " on" : ""}`}>
-          {who ? (
-            <fieldset className="add-face-scope">
-              <label><input type="radio" checked={!whole} onChange={() => setWhole(false)} />Only this face</label>
-              <label><input type="radio" checked={whole} onChange={() => setWhole(true)} />This face and the {group - 1} {group - 1 === 1 ? "other" : "others"} of its group, below</label>
-            </fieldset>
-          ) : <span className="sub">Its group: {group - 1} {group - 1 === 1 ? "other face" : "other faces"} alike</span>}
+        <div className={`add-face-group${whole ? " on" : ""}`}>
+          <fieldset className="add-face-scope">
+            <legend className="sub">What you choose below is for</legend>
+            <label><input type="radio" checked={!whole} onChange={() => setWhole(false)} />Only this face</label>
+            <label><input type="radio" checked={whole} onChange={() => setWhole(true)} />This face and the {group - 1} {group - 1 === 1 ? "other" : "others"} of its group, below</label>
+          </fieldset>
           <div className="mates" aria-label="The other faces of its group">
             {Array.from({ length: Math.min(group - 1, MATES) }, (_, i) => {
               const m = mates?.[i];
@@ -456,10 +513,10 @@ function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => vo
       )}
       {problem && <Problem text={problem} />}
       <div className="add-face-do">
-        <button className="btn primary small" onClick={save} disabled={!who || busy}><Check size={14} aria-hidden />{busy ? "Saving…" : who ? `It is ${who.name}` : "Pick who it is"}</button>
+        <button className="btn primary small" onClick={save} disabled={!who || busy}><Check size={14} aria-hidden />{busy ? "Saving…" : who ? `It is ${who.name}${all ? ` (${group} faces)` : ""}` : "Pick who it is"}</button>
         {face.name && <button className="btn small" onClick={notThem} disabled={busy} title={`This face isn't ${face.name}: taken from them, and not suggested to them again`}><UserX size={14} aria-hidden />Not {face.name}</button>}
-        {!face.stranger && <button className="btn small" onClick={notFamily} disabled={busy} title="Someone not of the family, in the background: kept as a face, but not among the faces to name, and given to no one"><UserMinus size={14} aria-hidden />Not family</button>}
-        <button className="btn small" onClick={notFace} disabled={busy} title="Not a face, or no one who was there: a statue, a poster or painting, someone on TV, an animal. It goes from the photo and the groups."><ImageOff size={14} aria-hidden />Not a person here</button>
+        {!face.stranger && <button className="btn small" onClick={notFamily} disabled={busy} title="Someone not of the family, in the background: kept as a face, but not among the faces to name, and given to no one"><UserMinus size={14} aria-hidden />Not family{all ? ` (${group} faces)` : ""}</button>}
+        <button className="btn small" onClick={notFace} disabled={busy} title="Not a face, or no one who was there: a statue, a poster or painting, someone on TV, an animal. It goes from the photo and the groups."><ImageOff size={14} aria-hidden />Not a person here{all ? ` (${group} faces)` : ""}</button>
         <button className="btn small ghost" onClick={onCancel} disabled={busy}>Cancel</button>
       </div>
     </div>

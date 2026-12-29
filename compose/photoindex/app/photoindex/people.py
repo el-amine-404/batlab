@@ -85,7 +85,7 @@ COLUMNS = {
 # person). Only family goes to the family tree; every kind is named in the photos.
 KINDS = {"": "Not said", "family": "Family", "friend": "Friend", "figure": "Known figure"}
 NOT_TREE = ("friend", "figure")
-TIES = {"friend_of": "Friend of"}
+TIES = {"friend_of": "Friend of", "met_through": "Met through"}  # schema.org: knows (with how, in the note)
 PEOPLE_COLUMNS = "id, name, gramps_id, created, changed, by_whom, kind, note, met"
 
 MIN_PX = 40
@@ -110,11 +110,17 @@ def ensure(connection):
                     except sqlite3.OperationalError as error:  # added meanwhile by another connection
                         if "duplicate column" not in str(error):
                             raise
+        # The other parts of a change (photos' places, filters, GPS set here): their tables too.
+        from . import circles, filtered, shown, taken
+        connection.executescript(shown.SCHEMA)
+        filtered.ensure(connection)
+        taken.ensure(connection)
+        circles.ensure(connection)
 
 
 def _usable(connection):
     return connection.execute(f"""
-        SELECT fa.id, fa.vector FROM faces fa JOIN files f ON f.id = fa.file_id
+        SELECT fa.id, fa.vector, fa.file_id FROM faces fa JOIN files f ON f.id = fa.file_id
         WHERE f.present = 1 AND f.kind = 'photo' AND fa.t = -1 AND fa.vector IS NOT NULL
           AND (fa.size_px >= {MIN_PX} AND fa.score >= {MIN_SCORE} OR fa.source IN ('hand', 'maybe'))
           AND NOT EXISTS (SELECT 1 FROM face_marks m WHERE m.face_id = fa.id AND m.person_id = 0)
@@ -173,7 +179,9 @@ def whispers(count, edges, rounds=ROUNDS, seed=7):
 def signature(connection):
     faces = connection.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM faces").fetchone()
     marks = connection.execute("SELECT COUNT(*) FROM face_marks WHERE person_id = 0").fetchone()
-    return f"{faces[0]}:{faces[1]}:{marks[0]}"
+    from . import filtered
+    apart = sorted(filtered.ids(connection))
+    return f"{faces[0]}:{faces[1]}:{marks[0]}:{zlib.crc32(','.join(map(str, apart)).encode())}"
 
 
 def cluster(connection, gate=None, should_stop=None, log=None, force=True):
@@ -193,9 +201,18 @@ def cluster(connection, gate=None, should_stop=None, log=None, force=True):
     ids = [r["id"] for r in rows]
     vectors = np.stack([np.frombuffer(r["vector"], np.float16) for r in rows]).astype(np.float32)
     vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
-    edges = links(vectors, gate, should_stop)
-    if edges is None:
-        return None
+    # Faces of filtered photos are linked only among themselves: drawn otherwise, they would join wrong groups.
+    from . import filtered
+    apart = filtered.ids(connection)
+    side = np.array([r["file_id"] in apart for r in rows])
+    edges = []
+    for chosen in (np.flatnonzero(~side), np.flatnonzero(side)):
+        if len(chosen) < 2:
+            continue
+        part = links(vectors[chosen], gate, should_stop)
+        if part is None:
+            return None
+        edges += [(int(chosen[a]), int(chosen[b]), w) for a, b, w in part]
     label = whispers(len(ids), edges)
     sizes = {}
     for x in label:
@@ -308,12 +325,14 @@ def faces_of(connection, key, offset=0, limit=96):
         aside = bool(rows) and all((f, UNSURE) in rejected for f, _ in rows)
     page = rows[offset:offset + limit]
     files = _paths(connection, [f for f, _ in page])
+    from . import filtered
+    apart = filtered.ids(connection)
     return {"key": key, "name": person["name"], "gramps_id": person["gramps_id"], "total": len(rows), "offset": offset,
             "aside": aside, "changed": person["changed"], "by": person["by"],
             "kind": person["kind"], "note": person["note"], "met": person["met"],
             "named": sum(1 for _, n in rows if n),
-            "faces": [{"id": f, "file_id": files.get(f, (None, None))[0], "path": files.get(f, (None, None))[1], "named": n}
-                      for f, n in page]}
+            "faces": [{"id": f, "file_id": files.get(f, (None, None))[0], "path": files.get(f, (None, None))[1], "named": n,
+                       "filtered": files.get(f, (None, None))[0] in apart} for f, n in page]}
 
 
 def in_photo(connection, file_id):
@@ -347,7 +366,11 @@ def in_photo(connection, file_id):
     width, height = (size["width"], size["height"]) if size and size["width"] and size["height"] else (None, None)
     if width and size["orientation"] in (5, 6, 7, 8):
         width, height = height, width
-    return {"file_id": row["id"], "path": row["path"], "faces": out, "width": width, "height": height}
+    from . import filtered, taken
+    at = taken.position(connection, row["id"])
+    return {"file_id": row["id"], "path": row["path"], "faces": out, "width": width, "height": height,
+            "filter": filtered.of_photo(connection, row["id"]),
+            "gps": {"from": at["from"], "error_m": at["error_m"]} if at else None}
 
 
 def near(connection, file_id):
@@ -368,6 +391,19 @@ def near(connection, file_id):
     return {"folder": folder.rstrip("/"), "at": at, "total": total,
             "prev": one("path < ? ORDER BY path DESC LIMIT 1", row["path"]),
             "next": one("path > ? ORDER BY path LIMIT 1", row["path"])}
+
+
+def group_of(connection, face_id):
+    """A face and the others of its group still to name (no one's, not marked not a face or not family): its
+    group's key and their ids, the face first; ("", [face_id]) for a face in no group."""
+    row = connection.execute("SELECT grp FROM face_groups WHERE face_id = ?", (int(face_id),)).fetchone()
+    if not row:
+        return "", [int(face_id)]
+    others = [r[0] for r in connection.execute(
+        "SELECT g.face_id FROM face_groups g JOIN faces fa ON fa.id = g.face_id WHERE g.grp = ? AND fa.person_id IS NULL "
+        "AND g.face_id != ? AND NOT EXISTS (SELECT 1 FROM face_marks m WHERE m.face_id = g.face_id AND m.person_id IN (0, ?))",
+        (row["grp"], int(face_id), STRANGER))]
+    return f"g{row['grp']}", [int(face_id)] + others
 
 
 def _paths(connection, face_ids):
@@ -477,10 +513,19 @@ def _snap(connection, people, faces, files=None, places=None):
                               faces) + _rows(connection, "SELECT face_id, person_id, at, by_whom FROM face_marks "
                                                          "WHERE person_id IN ({})", people)),
     }
+    from . import circles
+    out.update(circles.snap_people(connection, people))
     if files is not None or places is not None:
-        from . import shown as placing
-        out.update(placing.snap(connection, files or [], places or []))
+        for part in _parts():
+            out.update(part.snap(connection, files or [], places or []))
     return out
+
+
+def _parts():
+    """What else a change can touch, besides people and faces (photos' places, filters, GPS): each module has
+    snap(), put_back() and SAME, the rows compared (on their first n columns) to tell whether undo is safe."""
+    from . import filtered, shown, taken
+    return (shown, filtered, taken)
 
 
 def _same(now, then):
@@ -499,7 +544,9 @@ def _same(now, then):
     return (people(now) == people(then) and now["faces"] == then["faces"] and marks(now) == marks(then)
             and ("ties" not in then or rest(now, "ties", 4) == rest(then, "ties", 4))
             and ("places" not in then or now.get("places") == then["places"])
-            and ("photo_places" not in then or rest(now, "photo_places", 2) == rest(then, "photo_places", 2)))
+            and ("members" not in then or rest(now, "members", 5) == rest(then, "members", 5))
+            and all(key not in then or rest(now, key, n) == rest(then, key, n)
+                    for part in _parts() for key, n in getattr(part, "SAME", {}).items()))
 
 
 def _pack(snap):
@@ -579,9 +626,11 @@ def undo(connection, change_id, by):
             connection.executemany("DELETE FROM person_ties WHERE to_person = ?", [(p,) for p in people])
             connection.executemany("INSERT OR REPLACE INTO person_ties (person_id, rel, to_gramps, to_person, at, by_whom) "
                                    "VALUES (?, ?, ?, ?, ?, ?)", before["ties"])
+        from . import circles
+        circles.put_back_people(connection, before, people)
         if files is not None or places is not None:
-            from . import shown as placing
-            placing.put_back(connection, before, files or [], places or [])
+            for part in _parts():
+                part.put_back(connection, before, files or [], places or [])
         connection.executemany("UPDATE faces SET person_id = ? WHERE id = ?", [(p, f) for f, p in before["faces"]])
         connection.executemany("DELETE FROM face_marks WHERE face_id = ?", [(f,) for f in faces])
         connection.executemany("DELETE FROM face_marks WHERE person_id = ?", [(p,) for p in people])
@@ -867,6 +916,8 @@ def merge(connection, keys, into, by, sure=False):
             connection.execute("UPDATE OR IGNORE person_ties SET to_person = ? WHERE to_person = ?", (target, source))
             connection.execute("DELETE FROM person_ties WHERE person_id = ? OR to_person = ?", (source, source))
             connection.execute("DELETE FROM person_ties WHERE person_id = ? AND to_person = ?", (target, target))
+            from . import circles
+            circles.move(connection, source, target)
             connection.execute("DELETE FROM people WHERE id = ?", (source,))
         return _record(connection, f"Joined {', '.join(whos)} into {target_who}", by, people, faces, before,
                        key=f"p{target}")
@@ -996,8 +1047,13 @@ def add_face(connection, file_id, face, source, by, person=None):
 
 def look_alike(connection, vector, limit=3, least=0.4):
     """The named people this face description is most like: [{key, name, score}] (the best of their faces)."""
+    from . import filtered
+    filtered.ensure(connection)
+    # Faces of filtered photos are never used to suggest someone: drawn otherwise, they would mislead.
     rows = connection.execute("SELECT fa.person_id, fa.vector, p.name FROM faces fa JOIN people p ON p.id = fa.person_id "
-                              "WHERE fa.vector IS NOT NULL AND length(fa.vector) = 1024").fetchall()
+                              "WHERE fa.vector IS NOT NULL AND length(fa.vector) = 1024 AND NOT EXISTS "
+                              "(SELECT 1 FROM photo_filter pf WHERE pf.file_id = fa.file_id "
+                              "AND COALESCE(pf.by_hand, pf.found) = 1)").fetchall()
     if not rows or vector is None:
         return []
     vectors = np.stack([np.frombuffer(r["vector"], np.float16) for r in rows]).astype(np.float32)

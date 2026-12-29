@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import addfaces, borders, lookup, shown, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree, treefix
+from . import addfaces, borders, circles, exif, filtered, lookup, nearby, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -82,6 +82,23 @@ def create_app(settings, schedule=True) -> FastAPI:
             # A run stops between two files (compose gives 2 minutes).
             await run_in_threadpool(worker.join, 110)
         accounts_db.close()
+        with exif_lock:
+            if exif_tool:
+                exif_tool[0].close()
+
+    # One exiftool for the page (a photo's every GPS tag, read when asked), started at the first question.
+    exif_tool, exif_lock = [], threading.Lock()
+
+    def read_tags(paths, args):
+        with exif_lock:
+            if not exif_tool:
+                exif_tool.append(exif.ExifTool())
+            try:
+                return exif_tool[0].run([*args, *paths])
+            except RuntimeError:  # it stopped: once more, with a new one
+                exif_tool.clear()
+                exif_tool.append(exif.ExifTool())
+                return exif_tool[0].run([*args, *paths])
 
     # Gramps Web, as photoindex's own user there (tree.py); None without its password in compose/.env.
     family = tree.client_from_env()
@@ -364,6 +381,7 @@ def create_app(settings, schedule=True) -> FastAPI:
             person = known.get(out["gramps_id"])
             out["tree"] = known.detail(person) if person else None
             out["ties"], out["tied"] = people.ties_of(c, int(key[1:]), known) if key.startswith("p") else ([], [])
+            out["circles"] = circles.of_person(c, int(key[1:])) if key.startswith("p") else []
             return out
         return people_call(work)
 
@@ -371,7 +389,31 @@ def create_app(settings, schedule=True) -> FastAPI:
     def people_kinds():
         """Who someone can be (family, friend, known figure) and the ties between people, as the page shows them."""
         return {"kinds": [{"id": k, "label": v} for k, v in people.KINDS.items()], "not_tree": list(people.NOT_TREE),
-                "ties": [{"id": k, "label": v} for k, v in people.TIES.items()]}
+                "ties": [{"id": k, "label": v} for k, v in people.TIES.items()],
+                "circle_kinds": [{"id": k, "label": v, "roles": circles.ROLES_FOR[k]} for k, v in circles.KINDS.items()],
+                "roles": [{"id": k, "label": v} for k, v in circles.ROLES.items()]}
+
+    @api.get("/circles", tags=["People"])
+    def circle_list(q: str = "", limit: int = 30):
+        """The circles people are known from (schools, workplaces, clubs, neighbourhoods), by name or place."""
+        return people_call(lambda c: circles.search(c, q[:120], min(max(limit, 1), 200)))
+
+    @api.get("/circles/{circle_id}", tags=["People"])
+    def circle_one(circle_id: int):
+        found = people_call(lambda c: circles.members(c, circle_id))
+        if found is None:
+            raise HTTPException(404, "No such circle.")
+        return found
+
+    @api.put("/people/{key}/circles", tags=["People"])
+    def person_circles(key: str, body: dict, who=Depends(gate.principal)):
+        """{circles: [{circle: id | new: {name, kind, place}, role, since, until}]}: exactly the circles someone
+        is in (a new one of a name there is that one)."""
+        key = person_key(key)
+        wanted = body.get("circles")
+        if not (isinstance(wanted, list) and all(isinstance(w, dict) for w in wanted)):
+            raise HTTPException(422, "circles: [{circle | new, role, since, until}].")
+        return done(people_call(lambda c: circles.set_for(c, key, wanted, who.name)))
 
     @api.put("/people/{key}/about", tags=["People"])
     def person_about(key: str, body: dict, who=Depends(gate.principal)):
@@ -655,15 +697,125 @@ def create_app(settings, schedule=True) -> FastAPI:
         """The town and country the photo's GPS is in (worked out here, from the border files): to fill a new
         place's. Nothing when it has no GPS, or no border file covers it."""
         def work(c):
-            row = c.execute("SELECT gps_lat, gps_lon FROM meta WHERE file_id = ?", (file_id,)).fetchone()
-            if not row or row["gps_lat"] is None or row["gps_lon"] is None:
+            at = taken.position(c, file_id)
+            if not at:
                 return {"city": "", "country": ""}
-            found = outlines.at(round(row["gps_lat"], 4), round(row["gps_lon"], 4))
+            found = outlines.at(round(at["lat"], 4), round(at["lon"], 4))
             city, region = found.get("city"), found.get("region")
             props = (city or region or {}).get("properties", {})
             return {"city": borders.town(city["properties"]["name"]) if city else "",
                     "country": borders.country_name(props.get("country", ""))}
         return place_call(work)
+
+    # ---- where a photo was taken (taken.py) and what is near (nearby.py) ------------------------------------
+
+    GPS_TAGS = ["-G1", "-a", "-GPS:all", "-XMP-exif:GPS*", "-Keys:GPSCoordinates", "-UserData:GPSCoordinates",
+                "-Keys:LocationAccuracyHorizontal", "-XMP-iptcExt:LocationCreated", "-XMP-iptcExt:LocationShown",
+                "-XMP-iptcCore:Location", "-XMP-photoshop:City", "-XMP-photoshop:State", "-XMP-photoshop:Country",
+                "-XMP-iptcCore:CountryCode"]
+
+    def _gps_tags(c, file_id):
+        """Every GPS and location tag of the photo and its sidecar, as stored: [{file, tag, value}]."""
+        rows = c.execute("SELECT path FROM files WHERE (id = ? OR (sidecar_of = ? AND lower(ext) = 'xmp')) AND present = 1 "
+                         "ORDER BY sidecar_of IS NOT NULL", (file_id, file_id)).fetchall()
+        paths = {os.path.join(settings.library, r["path"]): r["path"] for r in rows}
+        if not paths:
+            return []
+        out = []
+        for item in read_tags(list(paths), GPS_TAGS):
+            name = paths.get(item.get("SourceFile"), "")
+            for key, value in item.items():
+                if key == "SourceFile" or key.startswith("ExifTool:"):
+                    continue
+                out.append({"file": "sidecar" if name.lower().endswith(".xmp") else "photo", "tag": key, "value": value})
+        return out
+
+    @api.get("/photos/{file_id}/gps", tags=["Where taken"])
+    def photo_gps(file_id: int):
+        """Where the photo was taken, as known (a place set here first, then its sidecar, then the file), how
+        sure, its town and country (worked out here), every GPS tag as stored, and how many photos of its
+        folder have no place."""
+        def work(c):
+            if not c.execute("SELECT 1 FROM files WHERE id = ? AND present = 1", (file_id,)).fetchone():
+                raise HTTPException(404, "No such photo.")
+            at = taken.position(c, file_id)
+            town = {"city": "", "country": ""}
+            if at:
+                found = outlines.at(round(at["lat"], 4), round(at["lon"], 4))
+                city, region = found.get("city"), found.get("region")
+                props = (city or region or {}).get("properties", {})
+                town = {"city": borders.town(city["properties"]["name"]) if city else "",
+                        "country": borders.country_name(props.get("country", ""))}
+            tags = _gps_tags(c, file_id)
+            direction = next((t["value"] for t in tags if t["tag"].endswith(":GPSImgDirection")
+                              and isinstance(t["value"], (int, float))), None)
+            return {"at": at, "sure": taken.describe(at["error_m"]) if at else "", **town, "direction": direction,
+                    "tags": tags, "folder_missing": len(taken.folder_missing(c, file_id)), "how": taken.HOW}
+        return people_call(work)
+
+    @api.put("/photos/{file_id}/gps", tags=["Where taken"])
+    def photo_gps_set(file_id: int, body: dict, who=Depends(gate.principal)):
+        """{lat, lon, error_m, how: map | place, label, folder: also the photos of its folder with no place}:
+        where it was taken, kept here (in the history) until written into the file."""
+        def work(c):
+            files = [file_id] + (taken.folder_missing(c, file_id) if body.get("folder") else [])
+            how = str(body.get("how") or "map")
+            return taken.set_place(c, files, body.get("lat"), body.get("lon"), body.get("error_m", taken.EXACT_M),
+                                   "folder" if body.get("folder") and len(files) > 1 and how != "place" else how,
+                                   str(body.get("label") or ""), who.name)
+        return done(people_call(work))
+
+    @api.post("/photos/{file_id}/gps/clear", tags=["Where taken"])
+    def photo_gps_clear(file_id: int, who=Depends(gate.principal)):
+        """Back to what the file says."""
+        return done(people_call(lambda c: taken.clear(c, file_id, who.name)))
+
+    @api.get("/gps-to-write", tags=["Where taken"])
+    def gps_to_write():
+        """The places set here not yet in their files: for the photo tools (step 7)."""
+        return people_call(taken.pending)
+
+    @api.get("/photos/{file_id}/nearby", tags=["Where taken"])
+    def photo_nearby(file_id: int):
+        """The known places near where the photo was taken, from the map on lab2 (and, when allowed, Wikipedia's,
+        asked with the point rounded to about 1 km), in front of the camera first; each with the place here
+        that is it, if there is one."""
+        def work(c):
+            at = taken.position(c, file_id)
+            if not at:
+                return {"found": [], "problem": "", "has_gps": False}
+            direction = None
+            if at["from"] != "set":
+                direction = next((t["value"] for t in _gps_tags(c, file_id) if t["tag"].endswith(":GPSImgDirection")
+                                  and isinstance(t["value"], (int, float))), None)
+            out = nearby.near(at["lat"], at["lon"], direction, maps.get("detail"), settings.nearby_online)
+            shown.ensure(c)
+            here = shown.by_wikidata(c, [f["qid"] for f in out["found"] if f["qid"]])
+            named = shown.by_name(c, [(f["name"], "") for f in out["found"]])
+            for f in out["found"]:
+                f["place"] = here.get(f["qid"]) if f["qid"] else None
+                f["place"] = f["place"] or named.get((f["name"].lower(), ""))
+                f["city"], f["country"] = "", ""
+            return {**out, "has_gps": True, "direction": direction, "online": settings.nearby_online}
+        return people_call(work)
+
+    # ---- filters, crowds -------------------------------------------------------------------------------------
+
+    @api.post("/photos/{file_id}/filter", tags=["People"])
+    def photo_filter(file_id: int, body: dict, who=Depends(gate.principal)):
+        """{filtered: true | false}: said by hand, wins over what was found."""
+        return done(people_call(lambda c: filtered.say(c, file_id, bool(body.get("filtered")), who.name)))
+
+    @api.post("/photos/{file_id}/not-family", tags=["People"])
+    def photo_strangers(file_id: int, body: dict, who=Depends(gate.principal)):
+        """{faces: [ids]}: these faces of the photo are strangers in the background, at once (one change)."""
+        def work(c):
+            ids = [int(f) for f in body.get("faces") or []][:500]
+            mine = {r[0] for r in c.execute("SELECT id FROM faces WHERE file_id = ? AND person_id IS NULL", (file_id,))}
+            if not ids or not set(ids) <= mine:
+                raise people.Refused("Those faces aren't unnamed faces of this photo: reload it.")
+            return people.not_family(c, "", ids, who.name)
+        return done(people_call(work))
 
     @api.get("/shown/{place_id}", tags=["Places shown"])
     def place_one(place_id: int):
@@ -776,14 +928,22 @@ def create_app(settings, schedule=True) -> FastAPI:
         return people_call(work)
 
     @api.post("/faces/{face_id}/remove", tags=["People"])
-    def face_take_away(face_id: int, who=Depends(gate.principal)):
-        """Takes a face off its photo: marked not a face (in the history, so it can be undone)."""
-        return done(people_call(lambda c: people.remove(c, f"f{face_id}", [face_id], who.name, not_a_face=True)))
+    def face_take_away(face_id: int, body: dict | None = None, who=Depends(gate.principal)):
+        """Takes a face off its photo: marked not a face (in the history, so it can be undone). {group: true}:
+        the others of its group still to name too."""
+        def work(c):
+            key, ids = people.group_of(c, face_id) if (body or {}).get("group") else ("", [face_id])
+            return people.remove(c, key or f"f{face_id}", ids, who.name, not_a_face=True)
+        return done(people_call(work))
 
     @api.post("/faces/{face_id}/not-family", tags=["People"])
-    def face_not_family(face_id: int, who=Depends(gate.principal)):
-        """Someone not of the family (in the background, a stranger): out of the faces to name, kept as a face."""
-        return done(people_call(lambda c: people.not_family(c, f"f{face_id}", [face_id], who.name)))
+    def face_not_family(face_id: int, body: dict | None = None, who=Depends(gate.principal)):
+        """Someone not of the family (in the background, a stranger): out of the faces to name, kept as a face.
+        {group: true}: the others of its group still to name too."""
+        def work(c):
+            key, ids = people.group_of(c, face_id) if (body or {}).get("group") else ("", [face_id])
+            return people.not_family(c, key or f"f{face_id}", ids, who.name)
+        return done(people_call(work))
 
     @api.post("/faces/{face_id}/who", tags=["People"])
     def face_who(face_id: int, body: dict, who=Depends(gate.principal)):

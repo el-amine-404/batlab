@@ -25,8 +25,10 @@ SELECT f.id, f.path, f.kind, f.ext, f.size, f.data_md5, f.hash_error, f.meta_err
        m.date_taken, m.date_offset, m.gps_lat, m.gps_lon, m.gps_error_m, m.make, m.model, m.duration_s,
        m.width, m.height, p.width AS pic_width, p.height AS pic_height,
        s.date_taken AS side_date, s.gps_lat AS side_lat, s.gps_lon AS side_lon, s.gps_error_m AS side_error,
-       p.data_md5 AS pic_md5, p.error AS pic_error, p.faces AS pic_faces
+       p.data_md5 AS pic_md5, p.error AS pic_error, p.faces AS pic_faces,
+       g.lat AS set_lat, g.lon AS set_lon, g.error_m AS set_error
 FROM files f
+LEFT JOIN gps_set g ON g.file_id = f.id
 LEFT JOIN meta m ON m.file_id = f.id
 LEFT JOIN (SELECT sidecar_of, MAX(id) AS id FROM files
            WHERE present = 1 AND lower(ext) = 'xmp' AND sidecar_of IS NOT NULL GROUP BY sidecar_of) x
@@ -78,7 +80,9 @@ class Item:
         # Hashing stamps verified_at too: only a later stamp is a damage check (scrub.py) reading it again.
         verified, hashed = row["verified_at"], row["hashed_at"]
         self.verified_at = verified if verified and hashed and verified > hashed else None
-        if row["side_lat"] is not None:
+        if row["set_lat"] is not None:  # set in photoindex (taken.py): wins until written into the file
+            self.lat, self.lon, self.error_m, self.place_by_hand = row["set_lat"], row["set_lon"], row["set_error"], True
+        elif row["side_lat"] is not None:
             self.lat, self.lon, self.error_m, self.place_by_hand = row["side_lat"], row["side_lon"], row["side_error"], True
         else:
             self.lat, self.lon, self.error_m, self.place_by_hand = row["gps_lat"], row["gps_lon"], row["gps_error_m"], False
@@ -178,6 +182,8 @@ class Snapshot:
     """Everything the page shows, worked out once from the index."""
 
     def __init__(self, connection, today=None):
+        from . import taken
+        taken.ensure(connection)
         self.items = [Item(row) for row in connection.execute(ROWS)]
         self.today = today or datetime.date.today()
         one = lambda sql, *a: connection.execute(sql, a).fetchone()[0]  # noqa: E731
@@ -494,6 +500,15 @@ class Snapshot:
                 "moved_week": self.moved_week, "gone_week": self.gone_week}
 
 
+_caches = []
+
+
+def forget():
+    """Made again at the next look: something it counts was changed by hand (a place set)."""
+    for cache in _caches:
+        cache.made = -1e9
+
+
 class Cache:
     """One Snapshot a minute at most, made by one thread at a time."""
 
@@ -501,6 +516,7 @@ class Cache:
         self.database, self.seconds = database, seconds
         self.lock = threading.Lock()
         self.made, self.value = 0.0, None
+        _caches.append(self)
 
     def get(self):
         with self.lock:
@@ -516,7 +532,7 @@ class Cache:
 
 STEPS = [("scan", "Finding new and changed files"), ("tags", "Reading tags"), ("hash", "Hashing"),
          ("vision", "Fingerprints and faces"), ("similar", "Listing duplicates"), ("people", "Grouping faces"), ("faces", "Face pictures"),
-         ("thumbs", "Thumbnails"),
+         ("thumbs", "Thumbnails"), ("filters", "Filtered photos"),
          ("scrub", "Damage check"),
          ("backup", "Saving a copy of the index")]
 
@@ -534,6 +550,8 @@ STEP_ABOUT = {
              "People page shows them at once. Each photo is read once for all its faces.",
     "thumbs": "Makes the small preview of each photo and video (360 px) once, so the map and the Duplicates page "
               "show them at once instead of reading the big file from the USB disk while you wait.",
+    "filters": "Looks at each new photo's small preview for a filter or effect (outlines on black): their faces are "
+               "grouped apart, and a filtered copy of a normal photo is listed under Duplicates.",
     "scrub": "Reads 15 GB of old files again and compares them with their fingerprint, to catch a disk that silently changed them.",
     "backup": "Saves a clean copy of the index itself (not the photos) for the nightly backup.",
 }

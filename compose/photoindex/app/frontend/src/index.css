@@ -921,3 +921,43 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
 .shown-new input { font: inherit; max-width: 420px; }
 .zoom-map:hover, .zoom-map:active { opacity: 1; }
 .zoom-tools .icon-btn.on { color: var(--acc); }
+
+/* The place picker's header spans the panel: Cancel at its right edge */
+.shown-row .shown-pick > .shown-pick-head { max-width: none; }
+/* A filter or effect on a photo */
+.filter-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--acc2) 25%, transparent); color: #fff; cursor: help; }
+.face { position: relative; }
+.filter-badge { position: absolute; left: 6px; top: 6px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px;
+  background: rgba(0,0,0,.65); color: #fff; cursor: help; }
+/* Strangers in the background, picked at once */
+.face-box.crowd-on { border-color: var(--acc2) !important; box-shadow: 0 0 0 2px var(--acc2); }
+.face-box.crowd-on > span { background: var(--acc2); color: #000; }
+.face-box.crowd-off { opacity: .55; }
+.crowd-bar p { margin: 0; }
+.add-face-scope legend { padding: 0; margin-bottom: 2px; flex: 1 0 100%; }
+/* Where it was taken */
+.where-view { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(280px, 1.3fr); gap: 14px; align-items: start; }
+.where-facts { display: grid; gap: 4px; }
+.where-facts p { margin: 0; }
+.pin-map { display: block; position: relative; width: 100%; height: 280px; border-radius: 12px; overflow: hidden; }
+.where-wait { display: grid; gap: 10px; }
+.where-edit { display: grid; gap: 10px; }
+.where-search { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.where-search .tree-search-box { flex: 1 1 280px; }
+.where-sure { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.where-sure label { display: inline-flex; gap: 6px; align-items: center; }
+.where-folder { display: inline-flex; gap: 8px; align-items: center; }
+.known.small { grid-template-columns: 1fr auto; min-height: 40px; }
+.gps-tags { grid-column: 1 / -1; width: 100%; border-collapse: collapse; font-size: 12px; }
+.gps-tags th, .gps-tags td { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line); vertical-align: top; word-break: break-all; }
+@media (max-width: 760px) { .where-view { grid-template-columns: 1fr; } }
+/* Circles: where someone is known from */
+.circle-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.circle-list li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.circle-role { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--acc) 18%, transparent); }
+.circle-add, .circle-form { display: grid; gap: 8px; max-width: 560px; }
+.circle-form label { display: grid; gap: 3px; }
+.circle-form input, .circle-form select { font: inherit; }
+.circle-years { display: flex; gap: 10px; }
+.circle-years input { width: 90px; }

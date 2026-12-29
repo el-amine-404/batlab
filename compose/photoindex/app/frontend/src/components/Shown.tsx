@@ -27,7 +27,7 @@ function usePlaces(text: string) {
   return found;
 }
 
-type Known = { key: string; source: "wikipedia" | "osm"; qid: string; name: string; about: string; picture: string | null;
+type Known = { key: string; source: "wikipedia" | "osm" | "map"; qid: string; metres?: number; ahead?: boolean | null; name: string; about: string; picture: string | null;
   lat: number; lon: number; url: string; city: string; country: string; place: number | null };
 type Lookup = { suggestion: string; found: Known[]; problem?: string };
 type KnownPlace = { qid: string; name: string; city: string; country: string; lat: number | null; lon: number | null; url: string };
@@ -93,6 +93,13 @@ function PlacePick({ fileId, exclude, busy, onPick, onNew, onCancel }: {
   const [problem, setProblem] = useState<string | null>(null);
   const [taking, setTaking] = useState<string | null>(null);
   const found = usePlaces(text);
+  // Near where the photo was taken (from the map on lab2, and Wikipedia's with a point rounded to 1 km).
+  const [close, setClose] = useState<{ found: Known[]; has_gps: boolean; direction: number | null; problem: string } | null>(null);
+  useEffect(() => {
+    if (fileId === undefined) return;
+    request<{ found: Known[]; has_gps: boolean; direction: number | null; problem: string }>(`/photos/${fileId}/nearby`)
+      .then(setClose, () => setClose({ found: [], has_gps: false, direction: null, problem: "" }));
+  }, [fileId]);
   const typed = text.trim().replace(/\s+/g, " ");
   const shown = (found ?? []).filter((p) => !exclude.includes(p.id));
   const exact = shown.some((p) => p.name.toLowerCase() === typed.toLowerCase());
@@ -113,6 +120,7 @@ function PlacePick({ fileId, exclude, busy, onPick, onNew, onCancel }: {
   const take = async (k: Known) => {
     if (k.place) { onPick({ id: k.place, name: k.name, city: "", country: "" }); return; }
     const base = { from: k, name: k.name, city: k.city || city, country: k.country || country, wikidata: k.qid || undefined, lat: k.lat, lon: k.lon };
+    if (k.source === "map") { setDraft(base); return; }  // near the photo: its town is the photo's
     if (!k.qid || k.city) { setDraft(base); return; }  // the map says its town already
     setTaking(k.key); setProblem(null);
     try {
@@ -146,6 +154,28 @@ function PlacePick({ fileId, exclude, busy, onPick, onNew, onCancel }: {
             {!typed && shown.length === 0 && <li className="name-list-head">{(found ?? []).length ? "Type the place's name." : "No places yet: type the name of the first."}</li>}
             {typed && shown.length === 0 && found && <li className="name-list-head">None saved by that name.</li>}
           </ul>
+          {!typed && fileId !== undefined && (close === null || close.has_gps) && (
+            <div className="shown-online">
+              <p className="sub"><b>Near where this photo was taken</b>{close?.direction != null ? " · what the camera faced first" : ""}</p>
+              <ul className="known-list" aria-busy={close === null} aria-label="Known places near where the photo was taken">
+                {close === null && [0, 1, 2].map((i) => <li key={i} className="known"><span className="pic-wait known-pic" /><span><span className="text-wait" style={{ width: 200, height: 14 }} /></span></li>)}
+                {close && close.found.length === 0 && <li className="name-list-head">No known place within 500 m on the map. Type its name instead.</li>}
+                {close?.found.slice(0, 8).filter((k) => !exclude.includes(k.place ?? -1)).map((k) => (
+                  <li key={k.key} className="known">
+                    {k.picture ? <img className="known-pic" src={k.picture} alt="" width={64} height={64} loading="lazy" /> : <span className="known-pic none"><MapPin size={20} aria-hidden /></span>}
+                    <span className="known-text"><b>{k.name}</b>
+                      <span className="sub">{[k.about, k.metres !== undefined ? `${fmt(k.metres)} m away` : "", k.ahead ? "in front of the camera" : "", k.place ? "saved already" : ""].filter(Boolean).join(" · ")}</span></span>
+                    {k.source === "wikipedia"
+                      ? <a className="btn small ghost" href={k.url} target="_blank" rel="noopener noreferrer" title="Read about it (Wikipedia, a new tab)"><ExternalLink size={14} aria-hidden />About</a>
+                      : <a className="btn small ghost" href={k.url} target="_blank" rel="noopener noreferrer" title="See it on OpenStreetMap (a new tab: that site then sees this point)"><MapIcon size={14} aria-hidden />Map</a>}
+                    <button type="button" className="btn small primary" onClick={() => take(k)} disabled={busy || taking !== null}>
+                      {taking === k.key ? "Getting its town…" : k.place ? "Use it" : "This one"}</button>
+                  </li>
+                ))}
+              </ul>
+              {close && <p className="note">From the map on lab2 (© OpenStreetMap contributors){close.found.some((k) => k.source === "wikipedia") ? " and Wikipedia (asked with the place rounded to about 1 km)" : ""}. Not there? Type its name above. {close.problem}</p>}
+            </div>
+          )}
           {typed && (
             <div className="shown-online">
               <div className="shown-where">
@@ -186,7 +216,7 @@ function PlacePick({ fileId, exclude, busy, onPick, onNew, onCancel }: {
           <label className="sub">Name <input autoFocus value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} maxLength={120} /></label>
           <label className="sub">Country <input value={draft.country} onChange={(e) => setDraft({ ...draft, country: e.target.value })} maxLength={80} placeholder="France" /></label>
           <label className="sub">Town <input value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} maxLength={80} placeholder="Paris" /></label>
-          {draft.from && <p className="note">{draft.from.about}, from {draft.from.source === "osm" ? "OpenStreetMap" : "Wikipedia"} <a href={draft.from.url} target="_blank" rel="noopener noreferrer">(see it)</a>. Change the name as you like it written: it stays tied to that place.</p>}
+          {draft.from && <p className="note">{draft.from.about}, from {draft.from.source === "wikipedia" ? "Wikipedia" : "OpenStreetMap"} <a href={draft.from.url} target="_blank" rel="noopener noreferrer">(see it)</a>. Change the name as you like it written: it stays tied to that place.</p>}
           <p className="note">{fromGps && !draft.from ? "Filled from the photo's GPS. " : ""}Town and country are written with the place into the photo later (the place shown, not where it was taken). They also tell apart two places of one name.</p>
           <span className="add-face-do">
             <button className="btn primary small" disabled={busy}><Save size={14} aria-hidden />Save the place</button>

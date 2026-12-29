@@ -138,8 +138,8 @@ def rebuild(connection, force=False):
             found[key] = (kind, score, detail)
     at = db.now()
     with db.transaction(connection):
-        connection.execute("DELETE FROM similar")
-        connection.executemany("INSERT INTO similar (a, b, kind, score, detail, at) VALUES (?, ?, ?, ?, ?, ?)",
+        connection.execute("DELETE FROM similar WHERE kind != 'filtered-copy'")  # filtered.py's own
+        connection.executemany("INSERT OR REPLACE INTO similar (a, b, kind, score, detail, at) VALUES (?, ?, ?, ?, ?, ?)",
                                [(a, b, kind, score, detail, at) for (a, b), (kind, score, detail) in found.items()])
         db.remember_input(connection, "similar", sign)
     return collections.Counter(kind for kind, _, _ in found.values())

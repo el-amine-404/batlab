@@ -4,6 +4,7 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarCard, CamerasCard, catHeight, categorical, FoldersCard, FormatsCard, TimelineCard } from "@/cards/Charts";
 import { PeoplePage } from "@/cards/People";
 import { PlacesPage } from "@/components/Shown";
+import { CirclePage } from "@/components/About";
 
 // The family tree page draws with d3 (family-chart): loaded when opened.
 const FamilyPage = lazy(() => import("@/cards/Family").then((m) => ({ default: m.FamilyPage })));
@@ -294,6 +295,14 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
         <PeoplePage path={hash} />
+      </>
+    );
+  }
+  if (hash.startsWith("#/circles/")) {
+    return (
+      <>
+        <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
+        <CirclePage id={Number(hash.split("/")[2])} />
       </>
     );
   }

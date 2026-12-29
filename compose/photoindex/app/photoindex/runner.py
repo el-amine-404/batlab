@@ -8,7 +8,7 @@ import logging
 import os
 import time
 
-from . import changes, db, exif, faces, hashing, metadata, models, notices, people, scan, scrub, similar, thermal, vision
+from . import changes, db, exif, faces, hashing, metadata, models, notices, people, scan, scrub, similar, thermal, vision, filtered, taken
 
 log = logging.getLogger("photoindex")
 
@@ -126,6 +126,10 @@ def run(settings, should_stop=None, notify=notices.send):
         if not (should_stop and should_stop()):
             detail["thumbs"] = faces.prepare_thumbnails(connection, settings.library, settings.thumb_cache, gate, progress,
                                                         should_stop, log)
+        if not (should_stop and should_stop()):
+            progress.phase("filters")
+            detail["filters"] = filtered.detect(connection, settings.thumb_cache, gate, should_stop)
+            detail["places_written"] = taken.check_written(connection)
         vision_done = "skipped" in detail.get("vision", {}) or not vision.pending(connection)
         complete = not hashing.pending(connection) and not metadata.pending(connection) and vision_done
         if complete and not (should_stop and should_stop()):

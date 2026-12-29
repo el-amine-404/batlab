@@ -46,6 +46,26 @@ function collection(spots: Spot[], kind: Kind, approx: boolean): Collection {
 // Metres to pixels: 512-pixel tiles, at about 34° north (cos ≈ 0.83).
 const PX_PER_M_Z0 = 1 / (78271.5 * 0.83);
 
+/** lab2's own map (the world, and street level where there are photos), for other maps of the page. */
+export function baseStyle(dark: boolean, extra: { sources: StyleSpecification["sources"]; layers: LayerSpecification[] }): StyleSpecification {
+  const origin = window.location.origin;
+  const flavor = namedFlavor(dark ? "dark" : "light");
+  const world = layers("world", flavor, { lang: "en" });
+  const detail = layers("detail", flavor, { lang: "en" }).filter((l) => l.type !== "background").map((l) => ({ ...l, id: `detail-${l.id}` }));
+  return {
+    version: 8,
+    glyphs: `${origin}/api/v1/map/assets/fonts/{fontstack}/{range}.pbf`,
+    sprite: `${origin}/api/v1/map/assets/sprites/v4/${dark ? "dark" : "light"}`,
+    sources: {
+      world: { type: "vector", url: `${origin}/api/v1/tiles/world.json`,
+        attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a> · <a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a>' },
+      detail: { type: "vector", url: `${origin}/api/v1/tiles/detail.json` },
+      ...extra.sources,
+    },
+    layers: [...world, ...detail, ...extra.layers],
+  };
+}
+
 function style(dark: boolean, p: Palette, data: Collection, outline: Outline): StyleSpecification {
   const origin = window.location.origin;
   const flavor = namedFlavor(dark ? "dark" : "light");

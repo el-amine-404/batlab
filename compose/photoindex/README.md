@@ -192,6 +192,47 @@ picture once zoomed). All of it in the history.
   change touched), and can be undone; changes made before kinds existed still undo, keeping kinds as
   they are.
 
+### Filtered photos, crowds, groups
+
+- **Filtered photos** (`filtered.py`, table `photo_filter`): a filter or effect (outlines, colours, a
+  changed face, as in Snapchat or Instagram). Found each night from the thumbnail (mostly dark, little
+  colour, thin bright lines: a black frame or a night photo is not one) or said by hand in the photo
+  view (Filtered photo / No filter; the hand wins). Their faces are named like any other, grouped only
+  among themselves, carry a Filter tag, and are never used to suggest a name. A normal copy taken in the
+  same second is paired with it under Duplicates, Filtered copies, to keep both or delete one. The mark
+  is photoindex's only: no standard tag says it.
+- **A face's group:** in the face panel, what is chosen (a name, Not family, Not a person here) is for
+  only this face, or for it and the unnamed others of its group.
+- **Strangers in the background…** (photo view): picks the unnamed faces at once (the small ones start
+  picked, the big ones not; named faces never), a click on a face changes it, Confirm marks them Not
+  family, as one history entry.
+
+### Where a photo was taken, and what is near
+
+- **Taken** (`taken.py`, table `gps_set`): the pin button in the photo view shows the point, how sure
+  (GPSHPositioningError), where it came from (set here, then its sidecar, then the file's own tags), a
+  map from lab2's tiles and every GPS tag as stored. Change it with a click on the map (how sure follows
+  the zoom) or a place searched (a town is within 5 km); for one photo or with the photos of its folder
+  that have none. Kept by photoindex (the dashboard counts it at once; history undoes it) and marked
+  written once the file says the same; written into the files with the names (step 7) as EXIF GPS.
+- **Shown is not taken:** what the photo shows is a place shown (above), written as IPTC LocationShown,
+  its LocationId the Wikidata or OpenStreetMap address; where it was taken is IPTC LocationCreated.
+- **Near where it was taken** (`nearby.py`): opening Place shown lists the known places within 500 m,
+  from the points of interest of lab2's street map (read straight from detail.pmtiles, a few ms), and
+  what the camera faced first (GPSImgDirection, within 45°). Wikipedia's articles near the point are
+  added with the point rounded to about 1 km (2 km around, kept within 500 m of the real point on
+  lab2, answers kept a day); `PHOTOINDEX_NEARBY_ONLINE=0` turns that off.
+
+### Where someone is known from (circles)
+
+- `circles.py`, tables `circles` and `circle_members`: a school or class, a workplace, a club, a
+  neighbourhood or building (one per place lived). A person is in one with a role (classmate, student,
+  teacher, coworker, manager, neighbour, member) and years, as many times as it was true: a classmate,
+  later a coworker, is two lines, so no new kind of person is needed. Kind (family, friend, known
+  figure) stays apart; ties between two people are friend of and met through. The words follow
+  schema.org (alumniOf, worksFor, memberOf, knows). `#/circles/<id>` lists a circle's people. All in
+  the history.
+
 ### Faces the finder missed
 
 The finder keeps a face from 50 % sure. Faces turned aside or half behind someone often score less (a
@@ -378,4 +419,5 @@ The page (`app/frontend`): React, Vite and ECharts, built in the image.
   the second in a video). Vectors are float16.
 - `faces`: box, landmarks, score, size and ArcFace vector; `person_id` later.
 - `similar`: candidate pairs: exact, same-picture, copy, similar-shot,
-  look-alike, video-copy, video-overlap.
+  look-alike, video-copy, video-overlap, filtered-copy.
+- `photo_filter`, `gps_set`, `circles`, `circle_members`: above.

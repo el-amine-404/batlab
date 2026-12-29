@@ -27,12 +27,17 @@ TABS = {
                "about": "Photos taken within a minute that look the same. Often worth keeping one or two."},
     "lookalikes": {"kinds": ("look-alike",), "label": "Look-alikes",
                    "about": "Photos that look the same but were taken at other times, such as a print photographed twice."},
+    "filtered": {"kinds": ("filtered-copy",), "label": "Filtered copies",
+                 "about": "A photo changed by a filter or effect (outlines, colours, like in Snapchat or Instagram), "
+                          "and the normal photo taken in the same second: usually the same moment twice. Keep the "
+                          "normal one, both, or only the filtered one."},
     "overlap": {"kinds": ("video-overlap",), "label": "Videos that overlap",
                 "about": "Part of one video is in the other: a cut, or a video joined from others."},
 }
 KIND_TEXT = {"exact": "Byte-for-byte the same", "same-picture": "The same picture, other tags",
              "copy": "Saved again, looks the same", "video-copy": "The same video", "similar-shot": "Taken moments apart",
-             "look-alike": "Looks the same", "video-overlap": "Part of the same video"}
+             "look-alike": "Looks the same", "video-overlap": "Part of the same video",
+             "filtered-copy": "The same moment, one with a filter"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS decisions (
     key        TEXT PRIMARY KEY,
