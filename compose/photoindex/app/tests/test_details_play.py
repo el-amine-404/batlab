@@ -79,16 +79,24 @@ class PlayTest(unittest.TestCase):
     def test_commands_coolest_first(self):
         with tempfile.NamedTemporaryFile() as device:
             ways = play.commands("in.mov", "out.mp4", HEVC_HLG, device=device.name)
-            self.assertEqual(len(ways), 2)  # HDR: not all on the chip
-            self.assertIn("h264_vaapi", ways[0])
-            self.assertIn("tonemap", " ".join(ways[0]))
-            self.assertEqual(len(play.commands("in.mov", "out.mp4", H264, device=device.name)), 3)
-        cpu = play.commands("in.mov", "out.mp4", H264, device="/no/such/device")
-        self.assertEqual(len(cpu), 1)
-        self.assertIn("libx264", cpu[0])
-        self.assertIn("scale=-2:720:flags=bicubic,format=yuv420p", cpu[0])
-        self.assertEqual(cpu[0][-1], "out.mp4")
-        self.assertIn("-an", cpu[0])
+            self.assertEqual(len(ways), 2)
+            chip, cpu = (" ".join(w) for w in ways)
+            self.assertIn("-hwaccel_output_format vaapi", chip)
+            self.assertIn("hwdownload,format=p010le,scale=-2:1080", chip)  # 10 bits; the short side as stored
+            self.assertIn("h264_vaapi", chip)
+            self.assertNotIn("tonemap", chip)  # HLG: the colours converted only
+            self.assertIn("libx264", cpu)
+            self.assertIn("-noautorotate", cpu)  # the turn stays a tag
+        pq = {**HEVC_HLG, "streams": [{**HEVC_HLG["streams"][0], "color_transfer": "smpte2084", "r_frame_rate": "120/1"}]}
+        only = play.commands("in.mov", "out.mp4", pq, device="/no/such/device")
+        self.assertEqual(len(only), 1)
+        text = " ".join(only[0])
+        self.assertIn("fps=30,scale=-2:1080", text)  # slow motion: 30 frames a second is enough
+        self.assertIn("tonemap", text)
+        self.assertIn("-an", text)  # no sound in it
+        cpu = play.commands("in.mov", "out.mp4", H264, device="/no/such/device")[0]
+        self.assertIn("scale=-2:720:flags=bicubic,format=yuv420p", cpu)
+        self.assertEqual(cpu[-1], "out.mp4")
 
     def test_a_copy_made_and_kept_small(self):
         def run(args, **_):

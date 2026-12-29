@@ -82,34 +82,54 @@ def mime(path):
                 os.path.splitext(path)[1].lower(), "application/octet-stream")
 
 
+def _rate(video):
+    """Frames a second, from 30000/1001 or 120/1; 0 when not said."""
+    for key in ("avg_frame_rate", "r_frame_rate"):
+        top, _, bottom = str(video.get(key) or "").partition("/")
+        try:
+            rate = float(top) / float(bottom or 1)
+        except (ValueError, ZeroDivisionError):
+            continue
+        if rate > 0:
+            return rate
+    return 0.0
+
+
 def commands(path, out, info, device=None):
-    """The ways to make the copy, the coolest first: all on the graphics chip; decoded there and filtered on
-    the CPU (HDR mapped down: the UHD 620 can't); all on the CPU. device: the chip (DEVICE by default)."""
+    """The ways to make the copy, the coolest first: decoded on the graphics chip (and fewer frames kept there),
+    shrunk and its colours mapped on the CPU, encoded on the chip; else all on the CPU. Lab2's UHD 620 with the
+    free Intel driver decodes and encodes but can't scale (no video processing), so the shrinking is the CPU's.
+    The copy keeps the file's turn as a tag (no turning here), at most 30 frames a second (slow motion is kept
+    as 120 frames a second of 4K: four times the work for nothing a browser shows), the short side 1080 at
+    most. HLG is made for ordinary screens: its colours are only converted; PQ (HDR10, Dolby Vision 8.1) is
+    tone mapped. device: the chip (DEVICE by default)."""
     device = DEVICE if device is None else device
     video, audio = _streams(info)
     width, height = int(video.get("width") or 0), int(video.get("height") or 0)
-    # The short side at most 1080 (as stored, before turning: the turn is kept in the copy's tags).
     if width >= height:
-        size = (-2, min(SHORT_SIDE, height or SHORT_SIDE))
+        size = f"-2:{min(SHORT_SIDE, height or SHORT_SIDE)}"
     else:
-        size = (min(SHORT_SIDE, width or SHORT_SIDE), -2)
-    hdr = video.get("color_transfer") in HDR
-    sound = ["-map", "0:a:0", "-c:a", "aac", "-b:a", "160k", "-ac", "2"] if audio else ["-an"]
+        size = f"{min(SHORT_SIDE, width or SHORT_SIDE)}:-2"
+    transfer = video.get("color_transfer")
+    deep = "10" in str(video.get("pix_fmt") or "") or "10" in str(video.get("profile") or "")
+    fps = "fps=30," if _rate(video) > 31 else ""
+    if transfer == "smpte2084":
+        colours = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,"
+    elif transfer in HDR or video.get("color_primaries") == "bt2020":
+        colours = "zscale=t=bt709:p=bt709:m=bt709:r=tv,"
+    else:
+        colours = ""
+    shrink = f"scale={size}:flags=bicubic"
+    sound = ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "160k", "-ac", "2"] if audio else ["-an"]
     end = ["-map_metadata", "-1", "-movflags", "+faststart", "-f", "mp4", "-progress", "pipe:1", "-nostats", "-y", out]
-    tonemap = ("zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,"
-               "zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
-    scale_cpu = f"scale={size[0]}:{size[1]}:flags=bicubic"
     ways = []
     if device and os.access(device, os.R_OK | os.W_OK):
-        if not hdr:
-            ways.append(["ffmpeg", "-v", "error", "-hwaccel", "vaapi", "-hwaccel_device", device, "-hwaccel_output_format", "vaapi",
-                         "-i", path, "-map", "0:v:0", "-vf", f"scale_vaapi=w={size[0]}:h={size[1]}:format=nv12",
-                         "-c:v", "h264_vaapi", "-qp", "23", *sound, *end])
-        ways.append(["ffmpeg", "-v", "error", "-vaapi_device", device, "-hwaccel", "vaapi", "-hwaccel_device", device, "-i", path,
-                     "-map", "0:v:0", "-vf", f"{scale_cpu},{tonemap + ',' if hdr else ''}format=nv12,hwupload",
-                     "-c:v", "h264_vaapi", "-qp", "23", *sound, *end])
-    ways.append(["ffmpeg", "-v", "error", "-threads", "2", "-i", path, "-map", "0:v:0",
-                 "-vf", f"{scale_cpu}{',' + tonemap if hdr else ',format=yuv420p'}", "-c:v", "libx264", "-preset", "veryfast",
+        ways.append(["ffmpeg", "-v", "error", "-noautorotate", "-vaapi_device", device, "-hwaccel", "vaapi", "-hwaccel_device", device,
+                     "-hwaccel_output_format", "vaapi", "-i", path, "-map", "0:v:0",
+                     "-vf", f"{fps}hwdownload,format={'p010le' if deep else 'nv12'},{shrink},{colours}format=nv12,hwupload",
+                     "-c:v", "h264_vaapi", "-qp", "28", *sound, *end])  # the free driver: constant quality only (~11 Mbit/s at 1080p)
+    ways.append(["ffmpeg", "-v", "error", "-noautorotate", "-threads", "2", "-i", path, "-map", "0:v:0",
+                 "-vf", f"{fps}{shrink},{colours}format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
                  "-crf", "23", "-threads", "2", *sound, *end])
     return ways
 

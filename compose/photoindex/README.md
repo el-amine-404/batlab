@@ -185,11 +185,15 @@ picture once zoomed). All of it in the history.
 - **Videos** play in the page. A browser is asked whether it plays the file as it is (its exact codecs:
   `play.codecs`, such as `hvc1.2.4.L120.B0` for an iPhone's HEVC Main 10): Safari plays iPhone videos as
   they are, with seeking (`GET /files/{id}/video`, byte ranges). Else a copy it can play is made on lab2
-  (`play.py`, `POST /files/{id}/play`, then `play.mp4`): H.264 and AAC, the short side 1080 at most, the
-  index at the start (faststart, so it starts at once and seeks), HDR mapped to SDR. The coolest way first:
-  all on the Intel graphics chip (VA-API), else decoded there and filtered on the CPU (HDR), else libx264
-  on 2 threads, at nice 19; paused (SIGSTOP) above the heat gate and let go on below it, like the nightly
-  run. The page shows how far along it is. Copies are kept in `cache/play` (20 GB at most,
+  (`play.py`, `POST /files/{id}/play`, then `play.mp4`): H.264 and AAC, the short side 1080 at most, 30
+  frames a second at most (slow motion is stored as 120 a second of 4K: four times the work), the turn kept
+  as a tag, the index at the start (faststart, so it starts at once and seeks). HLG (iPhones) has its
+  colours converted only, being made for ordinary screens; PQ HDR is tone mapped. The coolest way first:
+  decoded and encoded on the Intel graphics chip (VA-API, constant quality 28, about 11 Mbit/s at 1080p),
+  shrunk and its colours mapped on the CPU in between (the free Intel driver can't scale); else all on the
+  CPU (libx264, 2 threads), at nice 19. Tried on lab2 on iPhone HEVC HLG: 12 s of 4K took 11 s on the chip
+  and 22 s on the CPU, which ran much hotter. Paused (SIGSTOP) above the heat gate and let go on below it,
+  like the nightly run. The page shows how far along it is. Copies are kept in `cache/play` (20 GB at most,
   `PHOTOINDEX_PLAY_CACHE_GB`; the least recently watched go first) and named by the file's size and
   date, so a changed file gets a new one. The compose file gives the container `/dev/dri` (group
   `RENDER_GID` of the host profile) and the image has Intel's VA-API driver.
