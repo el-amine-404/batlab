@@ -3,6 +3,7 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 
 import { CalendarCard, CamerasCard, catHeight, categorical, FoldersCard, FormatsCard, TimelineCard } from "@/cards/Charts";
 import { PeoplePage } from "@/cards/People";
+import { PlacesPage } from "@/components/Shown";
 
 // The family tree page draws with d3 (family-chart): loaded when opened.
 const FamilyPage = lazy(() => import("@/cards/Family").then((m) => ({ default: m.FamilyPage })));
@@ -42,7 +43,7 @@ function Header({ me, job, heat, p, onSignedOut }: { me: Me; job: Job | null; he
       <div className="wrap bar">
         <div className="logo"><i><ImageIcon size={18} aria-hidden /></i>Photos</div>
         <nav className="sections" aria-label="Sections">
-          <a href="#overview">Overview</a><a href="#map">Map</a><a href="#time">Timeline</a><a href="#/people" aria-current={location.hash.startsWith("#/people") ? "page" : undefined}>People</a><a href="#/tree" aria-current={location.hash.startsWith("#/tree") ? "page" : undefined}>Family</a><a href="#health">Health</a>
+          <a href="#overview">Overview</a><a href="#map">Map</a><a href="#time">Timeline</a><a href="#/people" aria-current={location.hash.startsWith("#/people") ? "page" : undefined}>People</a><a href="#/tree" aria-current={location.hash.startsWith("#/tree") ? "page" : undefined}>Family</a><a href="#/places" aria-current={location.hash.startsWith("#/places") ? "page" : undefined}>Places</a><a href="#health">Health</a>
           <a href="#/duplicates" aria-current={location.hash === "#/duplicates" ? "page" : undefined}>Duplicates</a>
         </nav>
         <HeatChip heat={heat} job={job} p={p} />
@@ -293,6 +294,14 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
         <PeoplePage path={hash} />
+      </>
+    );
+  }
+  if (hash.startsWith("#/places")) {
+    return (
+      <>
+        <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
+        <PlacesPage path={hash} />
       </>
     );
   }

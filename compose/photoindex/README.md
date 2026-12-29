@@ -166,6 +166,23 @@ marked, out of the groups), or **not family** (a stranger in the background: kep
 one, out of the faces to name; a mark of its own, -2). The photo zooms (wheel, pinch, buttons; 2560 px
 picture once zoomed). All of it in the history.
 
+### Who someone is, and the places photos show
+
+- **Kinds** (`people.KINDS`, served at `/people-kinds`, so a new kind needs no page change): family (the
+  family tree is theirs), friend, known figure (met, or seen in person; not someone on a screen: that is
+  Not a person here). Friends and known figures are named in the photos like family, but never linked to
+  the tree nor listed under Not in the tree yet. A person has a note (how and where met) and when met.
+- **Ties** (`person_ties`, `people.TIES`): friend_of, to someone of the tree (its Gramps id, so it holds
+  when photo groups are joined) or to a person here only. A family person's page lists their friends.
+- **Places shown** (`shown.py`; tables `places`, `photo_places`): what a photo shows, said by people (the
+  Eiffel Tower taken from a kilometre away), apart from where it was taken (the GPS). A place has a name,
+  town and country, a note, and a point (lat, lon) kept for later, to suggest it for photos taken near
+  it. The Places page searches them (name, town, country) and lists their photos. Written into the
+  photos with the names (step 7) as IPTC Extension LocationShown (Sublocation, City, CountryName).
+- Every change of these is in the history (`people_changes`, which also keeps the photos and places a
+  change touched), and can be undone; changes made before kinds existed still undo, keeping kinds as
+  they are.
+
 ### Faces the finder missed
 
 The finder keeps a face from 50 % sure. Faces turned aside or half behind someone often score less (a

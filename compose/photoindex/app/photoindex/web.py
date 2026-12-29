@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import addfaces, borders, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree, treefix
+from . import addfaces, borders, shown, changes, dashboard, db, dupes, faces, notyet, people, runner, surnames, thermal, tiles, tree, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -363,8 +363,26 @@ def create_app(settings, schedule=True) -> FastAPI:
             known = tree.Tree(c)
             person = known.get(out["gramps_id"])
             out["tree"] = known.detail(person) if person else None
+            out["ties"], out["tied"] = people.ties_of(c, int(key[1:]), known) if key.startswith("p") else ([], [])
             return out
         return people_call(work)
+
+    @api.get("/people-kinds", tags=["People"])
+    def people_kinds():
+        """Who someone can be (family, friend, known figure) and the ties between people, as the page shows them."""
+        return {"kinds": [{"id": k, "label": v} for k, v in people.KINDS.items()], "not_tree": list(people.NOT_TREE),
+                "ties": [{"id": k, "label": v} for k, v in people.TIES.items()]}
+
+    @api.put("/people/{key}/about", tags=["People"])
+    def person_about(key: str, body: dict, who=Depends(gate.principal)):
+        """{kind, note, met, ties: [{rel, to: I0012 | p12}], expect}: who someone is; what is left out stays."""
+        key = person_key(key)
+        ties = body.get("ties")
+        if ties is not None and not (isinstance(ties, list) and all(isinstance(t, dict) for t in ties)):
+            raise HTTPException(422, "ties: [{rel, to}].")
+        return done(people_call(lambda c: people.set_about(
+            c, key, who.name, kind=body.get("kind"), note=body.get("note"), met=body.get("met"), ties=ties,
+            expect=str(body["expect"]) if body.get("expect") is not None else None)))
 
     @api.post("/changes", summary="Files just edited, to read again (the photo tools)")
     def edited(body: dict, who=gate.need("changes")):
@@ -567,7 +585,13 @@ def create_app(settings, schedule=True) -> FastAPI:
     @api.get("/photos/{file_id}/faces", tags=["People"])
     def photo_faces(file_id: int):
         """One photo and its faces (boxes, who), for the page's whole-photo view."""
-        found = people_call(lambda c: people.in_photo(c, file_id))
+        def work(c):
+            shown.ensure(c)
+            out = people.in_photo(c, file_id)
+            if out:
+                out["shown"] = shown.of_photo(c, file_id)
+            return out
+        found = people_call(work)
         if not found:
             raise HTTPException(404, "No such photo.")
         return found
@@ -579,6 +603,62 @@ def create_app(settings, schedule=True) -> FastAPI:
         if not found:
             raise HTTPException(404, "No such photo.")
         return found
+
+    def place_call(work):
+        return people_call(lambda c: (shown.ensure(c), work(c))[1])
+
+    @api.get("/shown", tags=["Places shown"])
+    def place_list(q: str = "", limit: int = 50):
+        """The places shown in photos, as named (search by name, town or country), the most shown first."""
+        return place_call(lambda c: shown.search(c, q[:120], min(max(limit, 1), 500)))
+
+    @api.get("/shown/{place_id}", tags=["Places shown"])
+    def place_one(place_id: int):
+        found = place_call(lambda c: shown.get(c, place_id))
+        if not found:
+            raise HTTPException(404, "No such place.")
+        return found
+
+    @api.get("/shown/{place_id}/photos", tags=["Places shown"])
+    def place_photos(place_id: int, offset: int = 0, limit: int = 96):
+        return place_call(lambda c: shown.photos(c, place_id, max(offset, 0), min(max(limit, 1), 1000)))
+
+    @api.post("/shown/label", tags=["Places shown"])
+    def place_label(body: dict, who=Depends(gate.principal)):
+        """{files: [ids], place: id} or {files, name, city, country} (a new place): shown in these photos."""
+        ids = body.get("files") or []
+        if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
+            raise HTTPException(422, "files: a list of photo ids.")
+        place = body.get("place")
+        if place is not None and not isinstance(place, int):
+            raise HTTPException(422, "place: a place id.")
+
+        def work(c):
+            pid, key = shown.label(c, ids, who.name, place, str(body.get("name") or ""), str(body.get("city") or ""),
+                                    str(body.get("country") or ""))
+            return {**done(key), "place": pid}
+        return place_call(work)
+
+    @api.post("/photos/{file_id}/shown/{place_id}/remove", tags=["Places shown"])
+    def place_unlabel(file_id: int, place_id: int, who=Depends(gate.principal)):
+        return done(place_call(lambda c: shown.unlabel(c, file_id, place_id, who.name)))
+
+    @api.put("/shown/{place_id}", tags=["Places shown"])
+    def place_edit(place_id: int, body: dict, who=Depends(gate.principal)):
+        """{name, city, country, note}: what is left out stays."""
+        return done(place_call(lambda c: shown.edit(c, place_id, who.name, body.get("name"), body.get("city"),
+                                                     body.get("country"), body.get("note"))))
+
+    @api.post("/shown/{place_id}/join", tags=["Places shown"])
+    def place_join(place_id: int, body: dict, who=Depends(gate.principal)):
+        """{into: id}: one place spelt two ways becomes one."""
+        if not isinstance(body.get("into"), int):
+            raise HTTPException(422, "into: a place id.")
+        return done(place_call(lambda c: shown.join(c, place_id, body["into"], who.name)))
+
+    @api.post("/shown/{place_id}/delete", tags=["Places shown"])
+    def place_delete(place_id: int, who=Depends(gate.principal)):
+        return done(place_call(lambda c: shown.delete(c, place_id, who.name)))
 
     finder = addfaces.Finder(settings.models, 2)
 

@@ -6,10 +6,11 @@ import { faceSrc } from "@/components/TreeBits";
 import { Problem } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 import { usePersisted } from "@/lib/hooks";
+import { ShownRow, type Shown } from "@/components/Shown";
 
 type Box = [number, number, number, number];
 type Face = { id: number; box: Box; key: string; name: string; source: string; group: number; stranger: boolean };
-type InPhoto = { file_id: number; path: string; faces: Face[] };
+type InPhoto = { file_id: number; path: string; faces: Face[]; shown?: Shown[] };
 type Named = { key: string; name: string; faces: number[] };
 type Look = { face: { box: Box; score: number; picture: string } | null; same: { id: number; name: string } | null; like: { key: string; name: string; score: number }[] };
 type Kind = "face" | "unseen";
@@ -243,6 +244,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
         {picked !== null && data?.faces.find((f) => f.id === picked) && <FacePanel key={picked} face={data.faces.find((f) => f.id === picked)!}
           onCancel={() => setPicked(null)}
           onSaved={(text) => { setPicked(null); setNote(text); load(); onChanged?.(); }} />}
+        {data && <ShownRow fileId={fileId} shown={data.shown ?? []} onChanged={(text) => { setNote(text); load(); onChanged?.(); }} />}
         {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
         {problem && <Problem text={problem} />}
         {nav.prev && <button className="nav prev" aria-label="The photo before" title="The photo before (←)" onClick={nav.prev}><ChevronLeft size={24} /></button>}
@@ -382,7 +384,7 @@ function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => vo
         <button className="btn primary small" onClick={save} disabled={!who || busy}><Check size={14} aria-hidden />{busy ? "Saving…" : who ? `It is ${who.name}` : "Pick who it is"}</button>
         {face.name && <button className="btn small" onClick={notThem} disabled={busy} title={`This face isn't ${face.name}: taken from them, and not suggested to them again`}><UserX size={14} aria-hidden />Not {face.name}</button>}
         {!face.stranger && <button className="btn small" onClick={notFamily} disabled={busy} title="Someone not of the family, in the background: kept as a face, but not among the faces to name, and given to no one"><UserMinus size={14} aria-hidden />Not family</button>}
-        <button className="btn small" onClick={notFace} disabled={busy} title="Not a face, or not one to name: a statue, a poster or painting, someone on TV, an animal. It goes from the photo and the groups."><ImageOff size={14} aria-hidden />Not a face</button>
+        <button className="btn small" onClick={notFace} disabled={busy} title="Not a face, or no one who was there: a statue, a poster or painting, someone on TV, an animal. It goes from the photo and the groups."><ImageOff size={14} aria-hidden />Not a person here</button>
         <button className="btn small ghost" onClick={onCancel} disabled={busy}>Cancel</button>
       </div>
     </div>

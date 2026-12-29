@@ -17,6 +17,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import unicodedata
@@ -82,21 +83,30 @@ class Unreachable(RuntimeError):
     pass
 
 
+def _add(connection, table, column):
+    """ALTER TABLE ADD COLUMN, when another connection didn't just add it (two first requests at once)."""
+    try:
+        connection.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+    except sqlite3.OperationalError as error:
+        if "duplicate column" not in str(error):
+            raise
+
+
 def ensure(connection):
     if not connection.in_transaction:
         connection.executescript(SCHEMA)
         have = {r[1] for r in connection.execute("PRAGMA table_info(tree_families)")}
         # The couple's kind (married…) and how each child is theirs (adopted…), for the drawing's lines.
         if "rel" not in have:
-            connection.execute("ALTER TABLE tree_families ADD COLUMN rel TEXT NOT NULL DEFAULT ''")
+            _add(connection, "tree_families", "rel TEXT NOT NULL DEFAULT ''")
         if "kinds" not in have:
-            connection.execute("ALTER TABLE tree_families ADD COLUMN kinds TEXT NOT NULL DEFAULT '{}'")
+            _add(connection, "tree_families", "kinds TEXT NOT NULL DEFAULT '{}'")
         # Also called (Gramps' nickname), and died without a date known.
         have = {r[1] for r in connection.execute("PRAGMA table_info(tree_people)")}
         if "nick" not in have:
-            connection.execute("ALTER TABLE tree_people ADD COLUMN nick TEXT NOT NULL DEFAULT ''")
+            _add(connection, "tree_people", "nick TEXT NOT NULL DEFAULT ''")
         if "died" not in have:
-            connection.execute("ALTER TABLE tree_people ADD COLUMN died INTEGER NOT NULL DEFAULT 0")
+            _add(connection, "tree_people", "died INTEGER NOT NULL DEFAULT 0")
 
 
 # ---- names ------------------------------------------------------------------------------------------------

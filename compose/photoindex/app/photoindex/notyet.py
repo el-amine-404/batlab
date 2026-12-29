@@ -90,7 +90,7 @@ def overview(connection):
         SELECT p.id, p.name, COUNT(f.id) AS faces,
                (SELECT b.id FROM faces b WHERE b.person_id = p.id ORDER BY b.score * MIN(b.size_px, 256) DESC LIMIT 1) AS face
         FROM people p LEFT JOIN faces f ON f.person_id = p.id
-        WHERE p.name != '' AND p.gramps_id = '' GROUP BY p.id""").fetchall()
+        WHERE p.name != '' AND p.gramps_id = '' AND p.kind NOT IN ('friend', 'figure') GROUP BY p.id""").fetchall()
     out = [{"key": f"p{c['id']}", "name": c["name"], "faces": c["faces"], "face": c["face"],
             "state": tree.name_state(c["name"]),
             "matches": _matches(c["name"], known, linked, tree_names)} for c in cards]

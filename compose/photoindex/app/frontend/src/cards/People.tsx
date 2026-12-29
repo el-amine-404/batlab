@@ -11,19 +11,25 @@ import { Pager } from "@/components/Pager";
 import { Maybes } from "@/components/Maybes";
 import { PhotoView } from "@/components/PhotoView";
 import { AddToTree } from "@/components/TreeForm";
+import { AboutPanel, type Tie, type Tied } from "@/components/About";
 import { NameMark, TreeFreshness, TreeProfile, TreeSearch, faceSrc, type NameState, type TreeCard, type TreeData, type TreeDetail } from "@/components/TreeBits";
 import { fmt, useData, useDismiss, usePersisted, useTabState } from "@/lib/hooks";
 
-type Card = { key: string; name: string; gramps_id: string; named: number; suggested: number; faces: number[]; paths: string[]; state?: NameState; tree?: TreeCard | null };
+type Card = { key: string; name: string; gramps_id: string; kind?: string; named: number; suggested: number; faces: number[]; paths: string[]; state?: NameState; tree?: TreeCard | null };
 type Overview = { people: Card[]; groups: Card[]; aside: Card[]; alone: number; faces: number; named: number; found: number; in_videos: number; too_small: number };
 type Face = { id: number; file_id: number; path: string | null; named: boolean };
-type Detail = { key: string; name: string; gramps_id: string; changed: string; by: string; total: number; offset: number; named: number; faces: Face[]; aside: boolean; state?: NameState; tree: TreeDetail | null };
+type Detail = { key: string; name: string; gramps_id: string; changed: string; by: string; total: number; offset: number; named: number; faces: Face[]; aside: boolean; state?: NameState; tree: TreeDetail | null;
+  kind: string; note: string; met: string; ties: Tie[]; tied: Tied[] };
 
 /** What tells two people of one name apart: the family tree's born and parents, else the faces. */
 const told = (c: Card) => c.tree?.hint || (c.gramps_id ? c.gramps_id : "");
 
 const GROUP_SIZES = ["24", "48", "96", "192"] as const;
 const FACE_SIZES = ["48", "96", "192", "480"] as const;
+
+// Named in the photos, never put in the family tree (people.NOT_TREE).
+const NOT_TREE = ["friend", "figure"];
+const KIND_BADGE: Record<string, string> = { friend: "Friend", figure: "Known figure" };
 
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
 const go = (hash: string) => { location.hash = hash; };
@@ -34,7 +40,12 @@ export function PeoplePage({ path }: { path: string }) {
   return <main className="wrap">{key === "maybe" ? <Maybes /> : key ? <Person key={key} id={key} /> : <Everyone />}</main>;
 }
 
+const SHOW = [["all", "Everyone"], ["family", "Family"], ["friend", "Friends"], ["figure", "Known figures"]] as const;
+type Show = (typeof SHOW)[number][0];
+const shows = (v: Show, c: Card) => v === "all" || (v === "family" ? !NOT_TREE.includes(c.kind ?? "") : c.kind === v);
+
 function Everyone() {
+  const [show, setShow] = usePersisted<Show>("people:show", "all", SHOW.map(([v]) => v));
   const { data, error, reload } = useData<Overview>("/people", 120_000);
   const maybes = useData<{ waiting: number }>("/maybes?limit=1", 300_000);
   // Kept for the tab: open a group, come back, and the page and the ticks are as they were.
@@ -182,8 +193,16 @@ function Everyone() {
         <div className="empty">No groups yet: the faces are grouped in the build, after the duplicates.</div>
       ) : (
         <>
-          {data.people.length > 0 && <h2 className="ppl-h">Named <span className="sub">{fmt(data.people.length)} {data.people.length === 1 ? "person" : "people"}</span></h2>}
-          <div className="ppl">{data.people.map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
+          {data.people.length > 0 && <div className="ppl-h-row">
+            <h2 className="ppl-h">Named <span className="sub">{fmt(data.people.length)} {data.people.length === 1 ? "person" : "people"}</span></h2>
+            <span className="seg" role="radiogroup" aria-label="Show">
+              {SHOW.map(([v, label]) => {
+                const n = data.people.filter((c) => shows(v, c)).length;
+                return <button key={v} type="button" role="radio" aria-checked={show === v} onClick={() => setShow(v)} disabled={v !== "all" && n === 0}>{label} <span className="sub">{fmt(n)}</span></button>;
+              })}
+            </span>
+          </div>}
+          <div className="ppl">{data.people.filter((c) => shows(show, c)).map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} />)}</div>
           <h2 className="ppl-h" id="not-named">Not named yet <span className="sub">{fmt(data.groups.length)} {data.groups.length === 1 ? "group" : "groups, biggest first"}{data.alone ? ` · ${fmt(data.alone)} faces alike no other` : ""}</span></h2>
           <Pager page={shownPage} size={GROUPS_PAGE} total={data.groups.length} onPage={turn} label="Pages of groups" sizes={GROUP_SIZES.map(Number)} onSize={resize} unit="groups a page" />
           <div className="ppl">{data.groups.slice(shownPage * GROUPS_PAGE, (shownPage + 1) * GROUPS_PAGE).map((c) => <PersonCard key={c.key} c={c} picked={picked.includes(c.key)} onPick={toggle} people={data.people} onAdd={addTo} onName={nameGroup} onAside={() => aside(c.key, false)} busy={!!busy} />)}</div>
@@ -315,6 +334,7 @@ function PersonCard({ c, picked, onPick, people, onAdd, onName, onAside, onBack,
       </a>
       <div className="ppl-text">
         <a href={`#/people/${c.key}`}><b>{c.name || "Who is this?"}</b></a>
+        {c.kind && KIND_BADGE[c.kind] && <span className={`kind-badge ${c.kind}`}>{KIND_BADGE[c.kind]}</span>}
         {c.state && <span><NameMark state={c.state} /></span>}
         {c.tree?.hint && <span className="sub tree-hint" title="From the family tree">{c.tree.hint}</span>}
         <span className="sub">{fmt(total)} faces{c.named && c.suggested ? ` · ${fmt(c.suggested)} to check` : ""}{c.gramps_id ? ` · ${c.gramps_id}` : ""}{c.gramps_id && c.tree === null ? " (not in the tree any more)" : ""}</span>
@@ -464,7 +484,7 @@ function Person({ id }: { id: string }) {
                   : <>A * marks a spelling you aren't sure of, a word like 3amti a name for now: both are kept, shown, and not written into the photos.</>}
               </p>
               {linked && !data.tree && <Problem text={`${data.gramps_id} is linked, but the family tree doesn't have it any more (merged or deleted there). Link the right person below, or unlink.`} />}
-              <div className="tree-offer">
+              {!NOT_TREE.includes(data.kind) && <div className="tree-offer">
                 <b>Family tree</b>
                 {tree && <TreeFreshness tree={tree} onSynced={() => family.reload()} />}
                 {!tree ? <span className="sub">{family.error ?? "Loading…"}</span> : !tree.ready ? <span className="sub">photoindex has no account in the family tree.</span> : (
@@ -490,9 +510,12 @@ function Person({ id }: { id: string }) {
                     )}
                   </>
                 )}
-              </div>
+              </div>}
             </>
           )}
+          {data.key.startsWith("p") && data.name && <AboutPanel id={id} name={data.name} kind={data.kind} note={data.note} met={data.met}
+            ties={data.ties} tied={data.tied} changed={data.changed} linked={linked} tree={tree ?? null}
+            everyone={everyone.data?.people ?? []} busy={busy} act={act} />}
           {data.key.startsWith("p") && data.name && <SpellingCheck name={data.name} busy={busy}
             linkedTo={data.gramps_id || undefined} treeUrl={data.gramps_id && tree?.url ? `${tree.url}/person/${data.gramps_id}` : undefined}
             onUse={(spelling) => act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: spelling, gramps_id: data.gramps_id, expect: data.changed }) }))} />}
@@ -505,7 +528,7 @@ function Person({ id }: { id: string }) {
                 <span><b>{picked.length}</b> picked</span>
                 <button className="btn" onClick={() => out(false)} disabled={busy}><UserX size={16} aria-hidden />Not {data.name || "this person"}</button>
                 <button className="btn" onClick={strangers} disabled={busy} title="People not of the family, in the background: kept as faces, but not among the faces to name"><UserMinus size={16} aria-hidden />Not family</button>
-                <button className="btn" onClick={() => out(true)} disabled={busy}><ImageOff size={16} aria-hidden />Not a face</button>
+                <button className="btn" onClick={() => out(true)} disabled={busy}><ImageOff size={16} aria-hidden />Not a person (statue, TV…)</button>
                 <button className="btn" onClick={() => setPicked([])}>Pick none</button>
               </>
             ) : (

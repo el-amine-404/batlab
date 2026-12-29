@@ -56,10 +56,12 @@ export const years = (p: { birth_year: number | null; death_year?: number | null
   p.birth_year || p.death_year ? `${p.birth_year ?? "?"}${p.death_year ? `–${p.death_year}` : ""}` : "";
 
 /** Search the family tree's people: each with what tells them apart (born, parents). */
-export function TreeSearch({ people, onPick, placeholder = "Search the family tree", exclude, autoFocus, more, onMore }: {
+export function TreeSearch({ people, onPick, placeholder = "Search the family tree", exclude, autoFocus, more, onMore, moreHint = "not in the tree yet", moreHead = "Named in the photos, not in the tree yet:" }: {
   people: TreePerson[] | TreeCard[]; onPick: (p: TreeCard) => void; placeholder?: string; exclude?: string[]; autoFocus?: boolean;
   /** Also found: people named in the photos, not in the tree (the Family page). */
   more?: { key: string; name: string; face: number | null; state?: NameState; faces: number }[]; onMore?: (key: string) => void;
+  /** What is said of the photos' people, and the head above them. */
+  moreHint?: string; moreHead?: string;
 }) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
@@ -90,13 +92,13 @@ export function TreeSearch({ people, onPick, placeholder = "Search the family tr
             </li>
           ))}
           {shown.length === 0 && <li className="name-list-head">No one in the family tree is named so{extra.length ? "; named in the photos:" : "."}</li>}
-          {extra.length > 0 && shown.length > 0 && <li className="name-list-head">Named in the photos, not in the tree yet:</li>}
+          {extra.length > 0 && shown.length > 0 && <li className="name-list-head">{moreHead}</li>}
           {extra.map((p) => (
             <li key={p.key} role="option" aria-selected={false}>
               <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onMore?.(p.key); setOpen(false); setText(""); }}>
                 <Avatar face={p.face} name={p.name} sex="U" />
                 <span><b>{p.name}</b> <NameMark state={p.state} />
-                  <span className="sub">not in the tree yet · {p.faces} faces · add or link them</span></span>
+                  <span className="sub">{moreHint} · {p.faces} faces{moreHint === "not in the tree yet" ? " · add or link them" : ""}</span></span>
               </button>
             </li>
           ))}
