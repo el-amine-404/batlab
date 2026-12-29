@@ -1,4 +1,4 @@
-import { ArrowLeft, Combine, ExternalLink, Globe, Landmark, MapPin, Plus, Save, Search, Trash2, X } from "lucide-react";
+import { ArrowLeft, Combine, ExternalLink, Map as MapIcon, Globe, Landmark, MapPin, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { Done } from "@/components/History";
@@ -27,8 +27,9 @@ function usePlaces(text: string) {
   return found;
 }
 
-type Known = { qid: string; name: string; about: string; picture: string | null; lat: number; lon: number; url: string; place: number | null };
-type Lookup = { suggestion: string; found: Known[] };
+type Known = { key: string; source: "wikipedia" | "osm"; qid: string; name: string; about: string; picture: string | null;
+  lat: number; lon: number; url: string; city: string; country: string; place: number | null };
+type Lookup = { suggestion: string; found: Known[]; problem?: string };
 type KnownPlace = { qid: string; name: string; city: string; country: string; lat: number | null; lon: number | null; url: string };
 export type NewPlace = { name: string; city: string; country: string; wikidata?: string; lat?: number | null; lon?: number | null };
 
@@ -84,7 +85,7 @@ function PlacePick({ fileId, exclude, busy, onPick, onNew, onCancel }: {
   fileId?: number; exclude: number[]; busy: boolean; onPick: (p: Shown) => void; onNew: (p: NewPlace) => void; onCancel: () => void;
 }) {
   const [text, setText] = useState("");
-  const [making, setMaking] = useState(false);
+  const [draft, setDraft] = useState<(NewPlace & { from?: Known }) | null>(null);
   const [city, setCity] = useState("");
   const [country, setCountry] = useState("");
   const [fromGps, setFromGps] = useState(false);
@@ -111,10 +112,12 @@ function PlacePick({ fileId, exclude, busy, onPick, onNew, onCancel }: {
   };
   const take = async (k: Known) => {
     if (k.place) { onPick({ id: k.place, name: k.name, city: "", country: "" }); return; }
-    setTaking(k.qid); setProblem(null);
+    const base = { from: k, name: k.name, city: k.city || city, country: k.country || country, wikidata: k.qid || undefined, lat: k.lat, lon: k.lon };
+    if (!k.qid || k.city) { setDraft(base); return; }  // the map says its town already
+    setTaking(k.key); setProblem(null);
     try {
       const d = await request<KnownPlace>(`/shown/lookup/${k.qid}`);
-      onNew({ name: d.name || k.name, city: d.city || city, country: d.country || country, wikidata: d.qid, lat: d.lat ?? k.lat, lon: d.lon ?? k.lon });
+      setDraft({ ...base, name: d.name || k.name, city: d.city || base.city, country: d.country || base.country, lat: d.lat ?? k.lat, lon: d.lon ?? k.lon });
     } catch (e) { setProblem(said(e)); } finally { setTaking(null); }
   };
   const asking = online === "asking";
@@ -122,7 +125,11 @@ function PlacePick({ fileId, exclude, busy, onPick, onNew, onCancel }: {
   return (
     <div className="add-face shown-pick" role="region" aria-label="A place shown in the photo"
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
-      {!making ? (
+      <div className="shown-pick-head">
+        <b>{draft ? (draft.from ? "Check it, then save" : "A place of your own") : "Which place does the photo show?"}</b>
+        <button type="button" className="btn small ghost" onClick={onCancel} disabled={busy}><X size={14} aria-hidden />Cancel</button>
+      </div>
+      {!draft ? (
         <>
           <label className="tree-search-box"><Search size={15} aria-hidden />
             <input autoFocus value={text} onChange={(e) => setText(e.target.value)} maxLength={120} autoComplete="off"
@@ -146,7 +153,7 @@ function PlacePick({ fileId, exclude, busy, onPick, onNew, onCancel }: {
                 <label className="sub">Town <input value={city} onChange={(e) => { setCity(e.target.value); setFromGps(false); }} maxLength={80} placeholder="optional" /></label>
                 <button type="button" className="btn small" onClick={() => ask()} disabled={asking || busy}>
                   <Globe size={14} aria-hidden />{asking ? "Searching…" : "Search known places"}</button>
-                {!exact && <button type="button" className="btn small ghost" onClick={() => setMaking(true)} disabled={busy} title="A place of your own, not a known one">
+                {!exact && <button type="button" className="btn small ghost" onClick={() => setDraft({ name: typed, city, country })} disabled={busy} title="A place of your own, not a known one">
                   <Plus size={14} aria-hidden />New place: “{typed}”</button>}
               </div>
               {fromGps && <p className="note">Country and town from the photo's GPS (worked out on lab2): they make the search sharper; empty them to search everywhere.</p>}
@@ -155,31 +162,35 @@ function PlacePick({ fileId, exclude, busy, onPick, onNew, onCancel }: {
               {(asking || answer) && (
                 <ul className="known-list" aria-busy={asking} aria-label="Known places">
                   {asking && [0, 1, 2].map((i) => <li key={i} className="known"><span className="pic-wait known-pic" /><span><span className="text-wait" style={{ width: 180, height: 14 }} /></span></li>)}
-                  {answer && answer.found.length === 0 && <li className="name-list-head">No known place by that name. Check the spelling, or make it a place of your own.</li>}
+                  {answer && answer.found.length === 0 && <li className="name-list-head">No known place by that name{country ? ` in ${country}` : ""}. Check the spelling, try fewer words or no town, or make it a place of your own.</li>}
                   {answer?.found.map((k) => (
-                    <li key={k.qid} className="known">
+                    <li key={k.key} className="known">
                       {k.picture ? <img className="known-pic" src={k.picture} alt="" width={64} height={64} loading="lazy" /> : <span className="known-pic none"><MapPin size={20} aria-hidden /></span>}
                       <span className="known-text"><b>{k.name}</b><span className="sub">{k.about || "a place"}{k.place ? " · saved already" : ""}</span></span>
-                      <a className="btn small ghost" href={k.url} target="_blank" rel="noopener noreferrer" title="Read about it (Wikipedia, a new tab)"><ExternalLink size={14} aria-hidden />About</a>
+                      {k.source === "osm"
+                        ? <a className="btn small ghost" href={k.url} target="_blank" rel="noopener noreferrer" title="See it on OpenStreetMap (a new tab)"><MapIcon size={14} aria-hidden />Map</a>
+                        : <a className="btn small ghost" href={k.url} target="_blank" rel="noopener noreferrer" title="Read about it (Wikipedia, a new tab)"><ExternalLink size={14} aria-hidden />About</a>}
                       <button type="button" className="btn small primary" onClick={() => take(k)} disabled={busy || taking !== null}>
-                        {taking === k.qid ? "Getting its town…" : k.place ? "Use it" : "This one"}</button>
+                        {taking === k.key ? "Getting its town…" : k.place ? "Use it" : "This one"}</button>
                     </li>
                   ))}
                 </ul>
               )}
+              {answer && <p className="note">From Wikipedia and OpenStreetMap (© OpenStreetMap contributors). {answer.problem}</p>}
               {problem && <Problem text={problem} />}
             </div>
           )}
         </>
       ) : (
-        <form className="shown-new" onSubmit={(e) => { e.preventDefault(); onNew({ name: typed, city, country }); }}>
-          <b>{typed}</b>
-          <label className="sub">Country <input value={country} onChange={(e) => setCountry(e.target.value)} maxLength={80} placeholder="France" /></label>
-          <label className="sub">Town <input value={city} onChange={(e) => setCity(e.target.value)} maxLength={80} placeholder="Paris" /></label>
-          <p className="note">{fromGps ? "Filled from the photo's GPS. " : ""}Town and country are written with the place into the photo later (the place shown, not where it was taken). They also tell apart two places of one name.</p>
+        <form className="shown-new" onSubmit={(e) => { e.preventDefault(); const { from: _from, ...p } = draft; void _from; if (p.name.trim()) onNew({ ...p, name: p.name.trim() }); }}>
+          <label className="sub">Name <input autoFocus value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} maxLength={120} /></label>
+          <label className="sub">Country <input value={draft.country} onChange={(e) => setDraft({ ...draft, country: e.target.value })} maxLength={80} placeholder="France" /></label>
+          <label className="sub">Town <input value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} maxLength={80} placeholder="Paris" /></label>
+          {draft.from && <p className="note">{draft.from.about}, from {draft.from.source === "osm" ? "OpenStreetMap" : "Wikipedia"} <a href={draft.from.url} target="_blank" rel="noopener noreferrer">(see it)</a>. Change the name as you like it written: it stays tied to that place.</p>}
+          <p className="note">{fromGps && !draft.from ? "Filled from the photo's GPS. " : ""}Town and country are written with the place into the photo later (the place shown, not where it was taken). They also tell apart two places of one name.</p>
           <span className="add-face-do">
             <button className="btn primary small" disabled={busy}><Save size={14} aria-hidden />Save the place</button>
-            <button type="button" className="btn small ghost" onClick={() => setMaking(false)} disabled={busy}>Back</button>
+            <button type="button" className="btn small ghost" onClick={() => setDraft(null)} disabled={busy}><ArrowLeft size={14} aria-hidden />Back</button>
           </span>
         </form>
       )}

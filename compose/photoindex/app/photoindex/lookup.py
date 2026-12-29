@@ -1,16 +1,20 @@
 """Known places looked up on the web, to name a place shown right (Eiffel Tower, not "eifel tower"): Wikipedia's
-search (it corrects spelling), then Wikidata for the picked one's town, country and point.
+search (it corrects spelling) for the famous ones, then Wikidata for the picked one's town, country and point;
+and OpenStreetMap's (Nominatim) for every beach, café or square on a map (Plage Almina, Restinga), which is
+tried in a few spellings since it doesn't guess ("al mina beach": also "almina beach", "almina").
 
 Only what was typed is sent (the words, and a town or country if given): never a photo, its GPS or a name of
 someone. Asked on request only (a button), answers kept an hour. Pictures come through here too (the page
 loads its own pictures only), from Wikimedia's picture server only."""
 
+import difflib
 import hashlib
 import json
 import os
 import re
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -18,6 +22,24 @@ import urllib.request
 AGENT = "photoindex/1.0 (self-hosted photo index)"
 WIKIPEDIA = "https://en.wikipedia.org/w/api.php"
 WIKIDATA = "https://www.wikidata.org/w/api.php"
+NOMINATIM = "https://nominatim.openstreetmap.org/search"
+OSM_PAGE = "https://www.openstreetmap.org/{}/{}"
+# Nominatim's rule: at most one question a second, from the whole of photoindex.
+OSM_GAP = 1.1
+# The countries the border files know, for Nominatim's country filter (ISO 3166 two letters).
+ISO2 = {"morocco": "ma", "france": "fr", "spain": "es", "belgium": "be", "algeria": "dz", "tunisia": "tn",
+        "portugal": "pt", "italy": "it", "germany": "de", "netherlands": "nl", "united kingdom": "gb", "switzerland": "ch",
+        "turkey": "tr", "egypt": "eg", "saudi arabia": "sa", "united arab emirates": "ae", "united states": "us",
+        "canada": "ca", "luxembourg": "lu", "austria": "at", "senegal": "sn", "mauritania": "mr", "qatar": "qa",
+        "greece": "gr", "ireland": "ie", "maroc": "ma", "espagne": "es", "belgique": "be", "algérie": "dz"}
+# Not places a photo shows: roads, borders, railway lines, power lines (a street of that name is no beach).
+ROADS = {"highway", "boundary", "railway", "power", "route"}
+# Words joined to the next in place names (al mina: almina), and words saying what a place is, left out on a
+# last try (almina beach: almina), in the languages of the library.
+JOINED = {"al", "el", "ar", "as", "at", "ad", "an", "ash", "es", "et"}
+KINDS = {"beach", "plage", "playa", "praia", "the", "of", "de", "du", "la", "le", "les", "tower", "tour", "mosque",
+         "mosquée", "mosquee", "park", "parc", "square", "place", "plaza", "garden", "jardin", "lake", "lac",
+         "museum", "musée", "musee", "palace", "palais", "bridge", "pont", "port", "market", "marché", "souk"}
 PICTURES = {"upload.wikimedia.org", "thumb.wikimedia.org"}
 TIMEOUT = 8
 KEEP = 3600
@@ -33,6 +55,7 @@ class Unreachable(RuntimeError):
 
 
 _kept, _lock = {}, threading.Lock()
+_osm_lock, _osm_last = threading.Lock(), [0.0]
 
 
 def _get(url, params):
@@ -41,6 +64,11 @@ def _get(url, params):
         hit = _kept.get(key)
         if hit and hit[0] > time.time():
             return hit[1]
+    source = "OpenStreetMap" if url == NOMINATIM else "Wikipedia"
+    if url == NOMINATIM:  # one at a time, a second apart
+        with _osm_lock:
+            time.sleep(max(0.0, _osm_last[0] + OSM_GAP - time.time()))
+            _osm_last[0] = time.time()
     request = urllib.request.Request(key, headers={"User-Agent": AGENT, "Accept": "application/json"})
     for attempt in range(2):
         try:
@@ -49,14 +77,14 @@ def _get(url, params):
             break
         except urllib.error.HTTPError as error:  # too many at once: once more, after the wait it asks (at most 3 s)
             if error.code != 429 or attempt:
-                raise Unreachable(f"Wikipedia didn't answer just now ({error.code}): try again in a moment.") from error
+                raise Unreachable(f"{source} didn't answer just now ({error.code}): try again in a moment.") from error
             try:
                 wait = float(error.headers.get("Retry-After") or 1)
             except ValueError:
                 wait = 1
             time.sleep(min(max(wait, 0.5), 3))
         except (OSError, ValueError) as error:
-            raise Unreachable(f"Wikipedia can't be reached just now ({error.__class__.__name__}).") from error
+            raise Unreachable(f"{source} can't be reached just now ({error.__class__.__name__}).") from error
     with _lock:
         if len(_kept) > 500:
             _kept.clear()
@@ -70,12 +98,101 @@ def _picture(url):
     return f"/api/v1/shown/picture?u={urllib.parse.quote(url, safe='')}" if url else None
 
 
-def search(text, city="", country="", get=_get):
-    """Known places for what was typed: [{qid, name, about, picture, lat, lon, url}], with a better spelling
-    when Wikipedia has one. Only pages with a point on the map: places, not films or races of the same name."""
-    words = " ".join(" ".join(str(x or "").split()) for x in (text, city, country)).strip()[:200]
-    if not words:
-        return {"suggestion": "", "found": []}
+def _plain(text):
+    """Lower case, without accents or signs: what two spellings of a word are compared on."""
+    text = unicodedata.normalize("NFKD", str(text or "").lower())
+    return "".join(c for c in text if c.isalnum() or c.isspace())
+
+
+def _words(text):
+    return [w for w in _plain(text).split() if len(w) > 1]
+
+
+def _alike(word, other):
+    return word == other or (min(len(word), len(other)) >= 4 and (word in other or other in word)) \
+        or (len(word) >= 4 and difflib.SequenceMatcher(None, word, other).ratio() >= 0.8)
+
+
+def _match(asked, name):
+    """How much of what was asked is in a found place's name, 0 to 1 (al mina beach: Plage Almina is 1; Dubai 0).
+    Joined words count (al mina: almina); words saying what it is count for less."""
+    asked = _words(asked)
+    have = _words(name)
+    have = have + ["".join(pair) for pair in zip(have, have[1:])]
+    if not asked:
+        return 0.0
+    whole, got, i = 0.0, 0.0, 0
+    while i < len(asked):
+        word, weight = asked[i], 0.4 if asked[i] in KINDS else 1.0
+        if word in JOINED and i + 1 < len(asked):
+            word, weight, i = word + asked[i + 1], 2.0, i + 1
+        whole += weight
+        got += weight if any(_alike(word, h) for h in have) else 0
+        i += 1
+    return got / whole if whole else 0.0
+
+
+def _tries(text):
+    """The spellings OpenStreetMap is asked, best first: as typed, short words joined, then without the kind."""
+    words = text.split()
+    joined, i = [], 0
+    while i < len(words):
+        if words[i].lower() in JOINED and i + 1 < len(words):
+            joined.append(words[i] + words[i + 1].lower())
+            i += 2
+        else:
+            joined.append(words[i])
+            i += 1
+    bare = [w for w in joined if _plain(w) not in KINDS]
+    out = []
+    for t in (" ".join(words), " ".join(joined), " ".join(bare)):
+        if t and t.lower() not in [o.lower() for o in out]:
+            out.append(t)
+    return out
+
+
+def _osm_name(row):
+    """A place's name as written on the map: in English or French when given, else its name, the Latin part
+    when it is written in two scripts (Plage almina شاطئ ألمينا: Plage almina)."""
+    names = row.get("namedetails") or {}
+    name = names.get("name:en") or names.get("name:fr") or names.get("name") or row.get("name") or ""
+    latin = " ".join(w for w in name.split() if all(ord(c) < 0x0370 for c in w))
+    return (latin if latin and len(latin) < len(name) else name).strip()
+
+
+def _osm(text, city, country, get):
+    code = ISO2.get(_plain(country).strip()) or ISO2.get(str(country or "").strip().lower())
+    found, seen = [], set()
+    for words in _tries(text)[:3]:
+        params = {"format": "jsonv2", "q": words if code or not country else f"{words}, {country}", "limit": "8",
+                  "addressdetails": "1", "extratags": "1", "namedetails": "1", "accept-language": "en"}
+        if code:
+            params["countrycodes"] = code
+        for row in get(NOMINATIM, params) or []:
+            if row.get("category") in ROADS:
+                continue
+            key = f"{row.get('osm_type')}/{row.get('osm_id')}"
+            name = _osm_name(row)
+            if key in seen or not name:
+                continue
+            seen.add(key)
+            address = row.get("address") or {}
+            town = next((address[k] for k in ("city", "town", "village", "suburb", "hamlet", "municipality")
+                         if address.get(k)), "")
+            kind = str(row.get("type") or row.get("category") or "place").replace("_", " ")
+            kind = "Place" if kind in ("yes", "unclassified") else kind.capitalize()
+            found.append({"key": "osm:" + key, "source": "osm", "qid": (row.get("extratags") or {}).get("wikidata") or "",
+                          "name": name, "about": f"{kind} in {', '.join(x for x in (town, address.get('country', '')) if x)}",
+                          "picture": None, "lat": float(row["lat"]), "lon": float(row["lon"]),
+                          "url": OSM_PAGE.format(row.get("osm_type"), row.get("osm_id")),
+                          "city": town, "country": address.get("country", ""), "near": bool(city and _match(city, town) == 1)})
+        if len([f for f in found if _match(text, f["name"]) >= 0.5]) >= 3:
+            break
+    return found
+
+
+def _wikipedia(text, country, get):
+    words = " ".join(x for x in (text, country) if x)[:200]
     data = get(WIKIPEDIA, {
         "action": "query", "format": "json", "formatversion": "2", "generator": "search", "gsrsearch": words,
         "gsrlimit": "12", "prop": "pageimages|description|coordinates|pageprops|info", "piprop": "thumbnail",
@@ -90,6 +207,8 @@ def search(text, city="", country="", get=_get):
             "gsrlimit": "8", "prop": "pageimages|description|coordinates|pageprops|info", "piprop": "thumbnail",
             "pithumbsize": "160", "ppprop": "wikibase_item", "inprop": "url"})
         pages = sorted((better.get("query") or {}).get("pages") or [], key=lambda p: p.get("index", 99)) + pages
+    if country and suggestion.lower().endswith(" " + _plain(country)):  # its spelling of what was typed only
+        suggestion = suggestion[: -len(country) - 1]
     found, seen = [], set()
     for page in pages:
         point = (page.get("coordinates") or [None])[0]
@@ -97,10 +216,55 @@ def search(text, city="", country="", get=_get):
         if not point or not qid or qid in seen:
             continue
         seen.add(qid)
-        found.append({"qid": qid, "name": page["title"], "about": page.get("description") or "",
+        found.append({"key": qid, "source": "wikipedia", "qid": qid, "name": page["title"], "about": page.get("description") or "",
                       "picture": _picture((page.get("thumbnail") or {}).get("source")),
-                      "lat": point.get("lat"), "lon": point.get("lon"), "url": page.get("fullurl") or ""})
-    return {"suggestion": suggestion, "found": found[:8]}
+                      "lat": point.get("lat"), "lon": point.get("lon"), "url": page.get("fullurl") or "",
+                      "city": "", "country": "", "near": False})
+    return suggestion, found
+
+
+def search(text, city="", country="", get=_get):
+    """Known places for what was typed, the closest names first: [{key, source, qid, name, about, picture, lat,
+    lon, url, city, country}], with Wikipedia's better spelling when it has one. Wikipedia: only pages with a
+    point on the map (places, not films of the same name); OpenStreetMap: what is on the map by that name.
+    A place in both is shown once (Wikipedia's, with its picture). Names unlike what was typed are left out."""
+    text = " ".join(str(text or "").split())[:120]
+    city, country = " ".join(str(city or "").split())[:80], " ".join(str(country or "").split())[:80]
+    if not text:
+        return {"suggestion": "", "found": []}
+    problems, suggestion, wiki, osm = [], "", [], []
+    try:
+        suggestion, wiki = _wikipedia(text, country, get)
+    except Unreachable as error:
+        problems.append(str(error))
+    try:
+        osm = _osm(text, city, country, get)
+    except Unreachable as error:
+        problems.append(str(error))
+    if len(problems) == 2:
+        raise Unreachable(" ".join(problems))
+    asked = [text] + ([suggestion] if suggestion else [])
+    found, qids = [], {}
+    for place in wiki + osm:
+        place["score"] = max(_match(a, place["name"]) for a in asked)
+        if place["score"] < 0.5:
+            continue
+        if place["qid"] and place["qid"] in qids:  # on both: Wikipedia's, with the map's town
+            kept = qids[place["qid"]]
+            kept["city"] = kept["city"] or place["city"]
+            kept["country"] = kept["country"] or place["country"]
+            continue
+        if place["qid"]:
+            qids[place["qid"]] = place
+        found.append(place)
+    found.sort(key=lambda p: (-round(p["score"], 1), not p["near"]))
+    for place in found:
+        place.pop("score")
+        place.pop("near")
+    exact = lambda words, name: set(_words(words)) <= set(_words(name))  # noqa: E731
+    better = suggestion and any(exact(suggestion, p["name"]) and not exact(text, p["name"]) for p in found)
+    return {"suggestion": suggestion if better else "",
+            "found": found[:10], "problem": " ".join(problems)}
 
 
 def _entities(ids, props, get):

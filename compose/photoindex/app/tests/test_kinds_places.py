@@ -152,6 +152,8 @@ class LookupTest(unittest.TestCase):
         asked = []
 
         def get(url, params):
+            if url == lookup.NOMINATIM:
+                return []
             asked.append(params["gsrsearch"])
             if params["gsrsearch"] == "old towr":
                 return {"query": {"searchinfo": {"suggestion": "old tower"}, "pages": [
@@ -162,6 +164,34 @@ class LookupTest(unittest.TestCase):
         self.assertEqual(out["suggestion"], "old tower")
         self.assertEqual([f["name"] for f in out["found"]], ["Old Tower", "Old Towr Hill"])  # a race has no point
         self.assertTrue(out["found"][0]["picture"].startswith("/api/v1/shown/picture?u=https%3A%2F%2Fupload"))
+
+    def test_the_map_tried_in_other_spellings_and_unlike_names_left_out(self):
+        tried = []
+
+        def get(url, params):
+            if url != lookup.NOMINATIM:
+                return {"query": {"pages": [self.page(1, "Testville", "Q7", about="City in Testland")]}}
+            tried.append((params["q"], params.get("countrycodes")))
+            if params["q"] != "elmill":
+                return []
+            return [{"osm_type": "node", "osm_id": 5, "category": "natural", "type": "beach", "lat": "1.5", "lon": "2.5",
+                     "namedetails": {"name": "Plage Elmill شاطئ"}, "address": {"village": "Sandy Bay", "country": "Morocco"}},
+                    {"osm_type": "way", "osm_id": 6, "category": "highway", "type": "residential", "lat": "1", "lon": "2",
+                     "namedetails": {"name": "Elmill Street"}, "address": {}}]
+        out = lookup.search("el mill beach", country="Morocco", get=get)
+        self.assertEqual(tried, [("el mill beach", "ma"), ("elmill beach", "ma"), ("elmill", "ma")])
+        self.assertEqual([(f["name"], f["city"], f["source"]) for f in out["found"]], [("Plage Elmill", "Sandy Bay", "osm")])
+        self.assertEqual(out["found"][0]["url"], "https://www.openstreetmap.org/node/5")
+        self.assertEqual(out["suggestion"], "")
+
+    def test_one_source_down_still_answers(self):
+        def get(url, params):
+            if url == lookup.NOMINATIM:
+                raise lookup.Unreachable("OpenStreetMap can't be reached just now.")
+            return {"query": {"pages": [self.page(1, "Old Tower", "Q1")]}}
+        out = lookup.search("old tower", get=get)
+        self.assertEqual([f["name"] for f in out["found"]], ["Old Tower"])
+        self.assertIn("OpenStreetMap", out["problem"])
 
     def test_details_walk_up_to_the_town(self):
         def item(label, p31=(), p131=None, p17=None, point=None):

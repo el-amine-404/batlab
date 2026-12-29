@@ -151,6 +151,17 @@ def by_wikidata(connection, qids):
         f"SELECT id, wikidata FROM places WHERE wikidata IN ({','.join('?' * len(qids))})", qids)} if qids else {}
 
 
+def by_name(connection, pairs):
+    """The places here of these names and towns (a map's place has no Wikidata id): {(name, town) lowered: id}."""
+    out = {}
+    for name, city in pairs:
+        row = connection.execute("SELECT id FROM places WHERE lower(name) = lower(?) AND lower(city) = lower(?)",
+                                 (name, city)).fetchone()
+        if row:
+            out[(name.lower(), city.lower())] = row["id"] if hasattr(row, "keys") else row[0]
+    return out
+
+
 def label(connection, file_ids, by, place_id=None, name="", city="", country="", wikidata="", lat=None, lon=None):
     """Puts a place on photos: one there already (place_id), or a new one by name (refused when a place of
     that name and town is there: pick it), or a known place (wikidata: the one here for it, if there is one).

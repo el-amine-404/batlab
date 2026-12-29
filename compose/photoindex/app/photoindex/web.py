@@ -614,17 +614,18 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @api.get("/shown/lookup", tags=["Places shown"])
     def place_lookup(q: str, city: str = "", country: str = ""):
-        """Known places for what was typed, from Wikipedia (only these words are sent), each with the place here
-        that is it, if there is one."""
+        """Known places for what was typed, from Wikipedia and OpenStreetMap (only these words are sent, with the
+        town and country), each with the place here that is it, if there is one."""
         try:
             found = lookup.search(q[:120], city[:80], country[:80])
         except lookup.Unreachable as error:
             raise HTTPException(502, str(error)) from error
 
         def mark(c):
-            here = shown.by_wikidata(c, [f["qid"] for f in found["found"]])
+            here = shown.by_wikidata(c, [f["qid"] for f in found["found"] if f["qid"]])
+            named = shown.by_name(c, [(f["name"], f["city"]) for f in found["found"] if not f["qid"]])
             for f in found["found"]:
-                f["place"] = here.get(f["qid"])
+                f["place"] = here.get(f["qid"]) if f["qid"] else named.get((f["name"].lower(), f["city"].lower()))
             return found
         return place_call(mark)
 

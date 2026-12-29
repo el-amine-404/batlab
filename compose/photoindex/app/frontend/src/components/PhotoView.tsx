@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, ExternalLink, EyeOff, ImageOff, Maximize, Minus, Plus, RotateCcw, ScanFace, UserMinus, UserX, X, ZoomIn } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ExternalLink, EyeOff, ImageOff, Map as MapIcon, Maximize, Minus, Plus, RotateCcw, ScanFace, UserMinus, UserX, X, ZoomIn } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -150,6 +150,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
   const [data, setData] = useState<InPhoto | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [boxes, setBoxes] = usePersisted("photo:boxes", "on", ["on", "off"] as const);
+  const [minimap, setMinimap] = usePersisted("photo:minimap", "on", ["on", "off"] as const);
   const [drawing, setDrawing] = useState<Kind | null>(null);
   const [drawn, setDrawn] = useState<{ box: Box; kind: Kind } | null>(null);
   const [found, setFound] = useState<Box | null>(null);
@@ -237,10 +238,12 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
             <button className="icon-btn" aria-label="Zoom in" title="Zoom in (or the wheel, or a pinch)" onClick={() => at(1.6)} disabled={zoom.z >= MOST}><Plus size={16} /></button>
             <button className="icon-btn" aria-label="Zoom out" title="Zoom out" onClick={() => at(1 / 1.6)} disabled={zoom.z <= 1}><Minus size={16} /></button>
             {zoom.z > 1 && <button className="icon-btn" aria-label="The whole photo" title="Back to the whole photo" onClick={fit}><Maximize size={16} /></button>}
+            {zoom.z > 1 && <button className={`icon-btn${minimap === "on" ? " on" : ""}`} aria-pressed={minimap === "on"} aria-label="The small map of where you are"
+              title={minimap === "on" ? "Hide the small map of where you are" : "Show a small map of where you are"} onClick={() => setMinimap(minimap === "on" ? "off" : "on")}><MapIcon size={16} /></button>}
             {zoom.z > 1 && <span className="zoom-at">{Math.round(zoom.z * 100)}%</span>}
           </span>
           {zoom.z === 1 && <span className="zoom-hint" aria-hidden><ZoomIn size={13} />Scroll or pinch to zoom</span>}
-          {zoom.z > 1 && ratio && <ZoomMap fileId={fileId} ratio={ratio} zoom={zoom} onAt={center}
+          {zoom.z > 1 && ratio && minimap === "on" && <ZoomMap fileId={fileId} ratio={ratio} zoom={zoom} onAt={center}
             size={[view.current?.clientWidth || 1, view.current?.clientHeight || 1]} />}
         </div>
         <figcaption>
@@ -280,14 +283,19 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
 function ZoomMap({ fileId, ratio, zoom, onAt, size }: { fileId: number; ratio: number; zoom: Zoom; onAt: (fx: number, fy: number) => void; size: [number, number] }) {
   const box = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
-  const w = 150, h = Math.round(w / ratio);
+  // At most 120 px on its long side; in the corner away from where you look (looking bottom right, it sits
+  // top left), so it never hides what you zoomed in to see. See-through until the pointer is on it.
+  const long = 120, w = ratio >= 1 ? long : Math.round(long * ratio), h = Math.round(w / ratio);
   const v = { left: (100 * -zoom.x) / (size[0] * zoom.z), top: (100 * -zoom.y) / (size[1] * zoom.z) };
+  const mid = { x: v.left + 50 / zoom.z, y: v.top + 50 / zoom.z };
+  const [corner, setCorner] = useState({ right: true, bottom: true });
+  if (!dragging && (corner.right !== mid.x <= 50 || corner.bottom !== mid.y <= 50)) setCorner({ right: mid.x <= 50, bottom: mid.y <= 50 });
   const go = (e: React.PointerEvent) => {
     const r = box.current!.getBoundingClientRect();
     onAt(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)));
   };
   return (
-    <div ref={box} className="zoom-map" style={{ width: w, height: h }} aria-label="Where you are on the photo" role="img"
+    <div ref={box} className="zoom-map" style={{ width: w, height: h, ...(corner.right ? { right: 8 } : { left: 8 }), ...(corner.bottom ? { bottom: 8 } : { top: corner.right ? 8 : 52 }) }} aria-label="Where you are on the photo" role="img"
       onPointerDown={(e) => { e.stopPropagation(); try { box.current?.setPointerCapture(e.pointerId); } catch { /* not a live pointer */ } setDragging(true); go(e); }}
       onPointerMove={(e) => { e.stopPropagation(); if (dragging) go(e); }}
       onPointerUp={(e) => { e.stopPropagation(); setDragging(false); }} onClickCapture={(e) => e.stopPropagation()}>
