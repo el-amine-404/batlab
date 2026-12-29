@@ -163,5 +163,21 @@ class OrganizationsTest(unittest.TestCase):
         self.assertEqual(circles.search(self.c), [])
 
 
+class OrganizationSearchTest(unittest.TestCase):
+    def test_once_more_without_the_words_saying_what_it_is(self):
+        from photoindex import lookup
+        asked = []
+
+        def get(url, params):
+            asked.append(params["search"])
+            hit = params["search"] == "Al Test"
+            return {"search": [{"id": "Q1", "label": "Al Test", "description": "private school in Testland"}] if hit else []}
+        self.assertEqual([f["qid"] for f in lookup.organizations("Groupe scolaire Al Test", get)], ["Q1"])
+        self.assertEqual(asked, ["Groupe scolaire Al Test"] * 2 + ["Al Test"] * 2)  # in English, then French
+        asked.clear()
+        self.assertEqual(lookup.organizations("Al Test", get)[0]["qid"], "Q1")
+        self.assertEqual(asked, ["Al Test"] * 2)
+
+
 if __name__ == "__main__":
     unittest.main()

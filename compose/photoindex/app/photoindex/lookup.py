@@ -57,7 +57,7 @@ class Unreachable(RuntimeError):
 
 _kept, _lock = {}, threading.Lock()
 _osm_lock, _osm_last = threading.Lock(), [0.0]
-_wd_lock, _wd_last, WD_GAP = threading.Lock(), [0.0], 0.35
+_wd_lock, _wd_last, WD_GAP = threading.Lock(), [0.0], 0.6
 
 
 def _get(url, params):
@@ -278,13 +278,29 @@ NOT_ORGS = re.compile(r"\b(given name|family name|surname|word|letter|disambigua
                       r"genus|species|album|song|single by|episode)\b", re.I)
 
 
+# Words that say what an organization is, often left out of its name on Wikidata: Groupe scolaire Al
+# Andaloussia is Al Andaloussia there.
+GENERIC = re.compile(r"^(groupe scolaire|complexe scolaire|groupe|ecole|école|lycee|lycée|college|collège|institut|"
+                     r"université|universite|university|school|société|societe|association|club|cabinet)\s+(privée?\s+|prive\s+)?"
+                     r"(de\s+|du\s+|des\s+|d'|l'|la\s+|le\s+)?", re.I)
+
+
 def organizations(text, get=_get):
     """Known organizations for what was typed (ONEE, a company, a university, a club), from Wikidata, which
     knows their other names and abbreviations: [{qid, name, about, match}], those whose other name is what
-    was typed first. Only the words typed are sent."""
+    was typed first. With nothing found, once more without the words saying what it is (Groupe scolaire).
+    Only the words typed are sent."""
     text = " ".join(str(text or "").split())[:120]
     if not text:
         return []
+    found = _organizations(text, get)
+    shorter = GENERIC.sub("", text).strip()
+    if not found and shorter and shorter != text:
+        found = _organizations(shorter, get)
+    return found
+
+
+def _organizations(text, get):
     found, seen = [], set()
     for language in ("en", "fr"):
         data = get(WIKIDATA, {"action": "wbsearchentities", "format": "json", "search": text, "language": language,
@@ -348,13 +364,15 @@ def organization(qid, get=_get):
     descriptions = entity.get("descriptions") or {}
     about = (descriptions.get("en") or descriptions.get("fr") or {}).get("value", "")
     logo = (_text_claims(entity, "P154") or _text_claims(entity, "P18") or [None])[0]
-    places = (_claims(entity, "P159")[:1] or []) + _claims(entity, "P17")[:1]
+    # Its headquarters, else where it is (often only a region on a small one's page), and its country.
+    head = _claims(entity, "P159")[:1] or _claims(entity, "P131")[:1]
+    places = head + _claims(entity, "P17")[:1]
     named = {}
     if places:
         found = get(WIKIDATA, {"action": "wbgetentities", "format": "json", "ids": "|".join(places), "props": "labels",
                                "languages": "en"}).get("entities") or {}
         named = {k: _label(v) for k, v in found.items()}
-    head, country = _claims(entity, "P159")[:1], _claims(entity, "P17")[:1]
+    country = _claims(entity, "P17")[:1]
     founded = next((c["mainsnak"]["datavalue"]["value"]["time"][1:5] for c in (entity.get("claims") or {}).get("P571", [])
                     if c.get("mainsnak", {}).get("datavalue")), "")
     return {"qid": qid, "name": names[0] if names else qid, "names": names, "short_names": short,
@@ -362,6 +380,7 @@ def organization(qid, get=_get):
             "website": (_text_claims(entity, "P856") or [""])[0],
             "logo": _picture(_commons_thumb(logo, get)) if logo else None,
             "city": named.get(head[0], "") if head else "", "country": named.get(country[0], "") if country else "",
+            "city_is": "headquarters" if _claims(entity, "P159") else "in",
             "founded": founded, "url": (sites.get("enwiki") or sites.get("frwiki") or {}).get("url", ""),
             "wikidata_url": f"https://www.wikidata.org/wiki/{qid}"}
 

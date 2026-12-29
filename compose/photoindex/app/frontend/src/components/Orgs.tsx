@@ -21,7 +21,7 @@ type Card = { id: number; name: string; kind: string; place: string; wikidata: s
 type Known = { qid: string; name: string; about: string; match: string };
 /** What Wikidata says of one organization. */
 type Org = { qid: string; name: string; names: string[]; short_names: string[]; aka: string[]; about: string; website: string; logo: string | null;
-  city: string; country: string; founded: string; url: string; wikidata_url: string };
+  city: string; city_is: "headquarters" | "in"; country: string; founded: string; url: string; wikidata_url: string };
 /** What a circle keeps of it. */
 type Described = { wikidata: string; short_name: string; aka: string[]; about: string; website: string; logo: string };
 const NOTHING: Described = { wikidata: "", short_name: "", aka: [], about: "", website: "", logo: "" };
@@ -112,7 +112,8 @@ function Described({ org, name, setName, short, setShort, place, setPlace }: {
         )}
         <label className="sub">Short name <input value={short} onChange={(e) => setShort(e.target.value)} maxLength={30} placeholder="ONEE" list={`short-${org.qid}`} />
           <datalist id={`short-${org.qid}`}>{org.short_names.map((n) => <option key={n} value={n} />)}</datalist></label>
-        {org.city && place !== org.city && <p className="note">Its headquarters are in {org.city}. The town here is where they were{place ? ` (${place})` : ""}: <button type="button" className="btn small ghost" onClick={() => setPlace(org.city)}>Use {org.city}</button></p>}
+        {org.city && org.city_is === "in" && <p className="note">Wikidata only says it is in {[org.city, org.country].filter(Boolean).join(", ")}: check it is this one (its page is linked above) before linking it.</p>}
+        {org.city && org.city_is === "headquarters" && place !== org.city && <p className="note">Its headquarters are in {org.city}. The town here is where they were{place ? ` (${place})` : ""}: <button type="button" className="btn small ghost" onClick={() => setPlace(org.city)}>Use {org.city}</button></p>}
       </div>
     </div>
   );
