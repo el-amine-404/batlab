@@ -14,6 +14,7 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import numpy as np
 from batlab_common.web import BodyLimit, Gate, RequestLog, api_not_found, set_threads
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -633,6 +634,25 @@ def create_app(settings, schedule=True) -> FastAPI:
     def face_take_away(face_id: int, who=Depends(gate.principal)):
         """Takes a face off its photo: marked not a face (in the history, so it can be undone)."""
         return done(people_call(lambda c: people.remove(c, f"f{face_id}", [face_id], who.name, not_a_face=True)))
+
+    @api.post("/faces/{face_id}/who", tags=["People"])
+    def face_who(face_id: int, body: dict, who=Depends(gate.principal)):
+        """{person: p12 | name: someone new}: this one face is them (taken from whoever it was given to)."""
+        person = str(body.get("person") or "")
+        if person and not (person[0] == "p" and person[1:].isdigit()):
+            raise HTTPException(422, "person: a person's key (p12).")
+        return done(people_call(lambda c: people.set_face(c, face_id, person, who.name, str(body.get("name") or ""))))
+
+    @api.get("/faces/{face_id}/like", tags=["People"])
+    def face_like(face_id: int):
+        """The named people this face looks most like (not the one it is given to)."""
+        def work(c):
+            row = c.execute("SELECT vector, person_id FROM faces WHERE id = ?", (face_id,)).fetchone()
+            if not row or not row["vector"] or len(row["vector"]) != 1024:
+                return []
+            vector = np.frombuffer(row["vector"], np.float16).astype(np.float32)
+            return [p for p in people.look_alike(c, vector, 4) if p["key"] != f"p{row['person_id']}"][:3]
+        return people_call(work)
 
     @api.get("/maybes", tags=["People"])
     def maybe_list(answer: str = "", limit: int = 200):

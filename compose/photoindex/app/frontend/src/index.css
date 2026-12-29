@@ -495,6 +495,13 @@ a.face-box:hover { border-color: #fff; }
 .add-face-like { display: flex; gap: 6px; flex-wrap: wrap; }
 .add-face-like img { border-radius: 6px !important; }
 .add-face-do { display: flex; gap: 8px; flex-wrap: wrap; }
+button.face-box { background: transparent; padding: 0; min-height: 0; border-radius: 6px; display: block; color: inherit; font-weight: 400; }
+button.face-box:hover:not(:disabled) { background: transparent; border-color: #fff; }
+button.face-box:disabled { opacity: 1; cursor: default; }
+.face-box-wrap.picked > .face-box { border-color: #3ecf6e; border-width: 3px; }
+.add-face-scope { border: 0; padding: 0; margin: 0; display: flex; gap: 6px 16px; flex-wrap: wrap; }
+.add-face-scope label { display: inline-flex; gap: 6px; align-items: center; }
+.add-face-found .btn { margin-top: 6px; }
 .add-face .name-list.in-pop { max-height: 220px; }
 
 /* Copies on a phone: one under the other, each with its own facts. */

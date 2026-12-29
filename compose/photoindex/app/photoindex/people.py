@@ -285,6 +285,11 @@ def in_photo(connection, file_id):
         return None
     groups = {r["face_id"]: r["grp"] for r in connection.execute(
         "SELECT g.face_id, g.grp FROM face_groups g JOIN faces fa ON fa.id = g.face_id WHERE fa.file_id = ?", (row["id"],))}
+    sizes = {r[0]: r[1] for r in connection.execute(
+        "SELECT g.grp, COUNT(*) FROM face_groups g JOIN faces fa ON fa.id = g.face_id WHERE fa.person_id IS NULL "
+        "AND g.grp IN (SELECT g2.grp FROM face_groups g2 JOIN faces f2 ON f2.id = g2.face_id WHERE f2.file_id = ?) "
+        "AND NOT EXISTS (SELECT 1 FROM face_marks m WHERE m.face_id = fa.id AND m.person_id = 0) GROUP BY g.grp",
+        (row["id"],))}
     out = []
     # Faces marked not a face (found by mistake, or taken away) aren't shown.
     for f in connection.execute("SELECT fa.id, fa.x1, fa.y1, fa.x2, fa.y2, fa.person_id, fa.source, p.name FROM faces fa "
@@ -293,7 +298,8 @@ def in_photo(connection, file_id):
                                 "ORDER BY fa.x1", (row["id"],)):
         key = f"p{f['person_id']}" if f["person_id"] else (f"g{groups[f['id']]}" if f["id"] in groups else "")
         out.append({"id": f["id"], "box": [round(f[k], 4) for k in ("x1", "y1", "x2", "y2")], "key": key,
-                    "name": f["name"] or "", "source": f["source"]})
+                    "name": f["name"] or "", "source": f["source"],
+                    "group": sizes.get(groups[f["id"]], 0) if key.startswith("g") else 0})
     return {"file_id": row["id"], "path": row["path"], "faces": out}
 
 
@@ -672,6 +678,46 @@ def remove(connection, key, face_ids, by, not_a_face=False):
         what = f"Marked {n} not a face" if not_a_face else f"Took {n} out of {who}: not them"
         return _record(connection, what, by, people, faces, before,
                        key=key if not_a_face or key.startswith("p") else f"p{pid}")
+
+
+def set_face(connection, face_id, person, by, new_name=""):
+    """One face is this person: person = their key (p12), or new_name for someone new. Taken from whoever it
+    was given to (marked not them, so it isn't suggested to them again), and out of the not-sure list."""
+    face_id = int(face_id)
+    new_name = proper(_clean(new_name, 120)) if not person else ""
+    if not person and not new_name:
+        raise Refused("Say who it is.")
+    with db.transaction(connection):
+        row = connection.execute("SELECT fa.person_id, f.path FROM faces fa JOIN files f ON f.id = fa.file_id "
+                                 "WHERE fa.id = ?", (face_id,)).fetchone()
+        if not row:
+            raise Refused("That face is gone: reload the page.")
+        if new_name and connection.execute("SELECT 1 FROM people WHERE name = ? COLLATE NOCASE", (new_name,)).fetchone():
+            raise Refused(f"There is already a person called {new_name}: pick them in the list.")
+        old = row["person_id"]
+        if person and old == int(person[1:]):
+            raise Refused("That face is theirs already.")
+        people, faces = _scope(connection, [], [face_id])
+        people = sorted(set(people) | ({old} if old else set()) | ({int(person[1:])} if person else set()))
+        before = _snap(connection, people, faces)
+        old_who = connection.execute("SELECT name FROM people WHERE id = ?", (old,)).fetchone()["name"] if old else None
+        now = db.now()
+        if person:
+            target = _person_for(connection, person, by)
+        else:
+            target = connection.execute("INSERT INTO people (name, gramps_id, created, changed, by_whom) "
+                                        "VALUES (?, '', ?, ?, ?)", (new_name, now, now, by)).lastrowid
+        connection.execute("UPDATE faces SET person_id = ? WHERE id = ?", (target, face_id))
+        connection.execute("DELETE FROM face_marks WHERE face_id = ? AND person_id IN (?, ?, 0)", (face_id, target, UNSURE))
+        if old:
+            connection.execute("INSERT OR REPLACE INTO face_marks (face_id, person_id, at, by_whom) VALUES (?, ?, ?, ?)",
+                               (face_id, old, now, by))
+        connection.execute("UPDATE people SET changed = ?, by_whom = ? WHERE id = ?", (now, by, target))
+        who = connection.execute("SELECT name FROM people WHERE id = ?", (target,)).fetchone()["name"] or "someone not named"
+        file = row["path"].rsplit("/", 1)[-1]
+        what = (f"Moved a face in {file} from {old_who or 'someone not named'} to {who}" if old
+                else f"Named a face in {file}: {who}")
+        return _record(connection, what, by, people, faces, before, key=f"p{target}")
 
 
 SOURCES = {"hand": "a face drawn by hand", "maybe": "a face from the maybe list", "unseen": "someone whose face can't be seen"}

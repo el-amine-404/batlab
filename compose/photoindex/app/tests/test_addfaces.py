@@ -133,6 +133,32 @@ class AddFacesTest(unittest.TestCase):
         with self.assertRaises(people.Refused):  # named already: not renamed through the face
             people.name(self.c, f"f{other.face}", "Someone Else", "", "t")
 
+    def test_one_face_named_moved_or_someone_new(self):
+        anna = self.name_a()
+        # The face found on the wedding photo, not in any group: it is Anna.
+        key = people.set_face(self.c, self.found, str(anna), "t")
+        self.assertEqual(str(key), str(anna))
+        self.assertEqual(people.in_photo(self.c, self.photo)["faces"][0]["name"], "Anna Test")
+        self.assertEqual(people.history(self.c)[0]["what"], "Named a face in w.jpg: Anna Test")
+        with self.assertRaises(people.Refused):
+            people.set_face(self.c, self.found, str(anna), "t")
+        with self.assertRaises(people.Refused):  # a name taken: pick them in the list
+            people.set_face(self.c, self.found, "", "t", "anna test")
+        # Not Anna after all, but someone new: moved, and marked not Anna.
+        bilal = people.set_face(self.c, self.found, "", "t", "bilal test")
+        self.assertEqual(people.faces_of(self.c, str(bilal))["name"], "Bilal Test")
+        self.assertEqual(people.history(self.c)[0]["what"], "Moved a face in w.jpg from Anna Test to Bilal Test")
+        self.assertIsNotNone(self.c.execute("SELECT 1 FROM face_marks WHERE face_id = ? AND person_id = ?",
+                                            (self.found, int(str(anna)[1:]))).fetchone())
+        people.undo(self.c, bilal.change, "t")
+        self.assertEqual(people.in_photo(self.c, self.photo)["faces"][0]["name"], "Anna Test")
+        self.assertIsNone(self.c.execute("SELECT 1 FROM people WHERE name = 'Bilal Test'").fetchone())
+        # A group's size is shown with its faces.
+        b = self.faces["B"][0]
+        shown = people.in_photo(self.c, self.c.execute("SELECT file_id FROM faces WHERE id = ?", (b,)).fetchone()[0])
+        mine = next(f for f in shown["faces"] if f["id"] == b)
+        self.assertEqual(mine["group"], len(self.faces["B"]))
+
     def test_the_maybe_list(self):
         # The finder at the maybe threshold: one sure face (kept by the finder already), one over the face found,
         # one too small, one maybe.

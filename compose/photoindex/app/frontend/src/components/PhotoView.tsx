@@ -1,4 +1,4 @@
-import { Check, EyeOff, Plus, RotateCcw, ScanFace, X } from "lucide-react";
+import { Check, ExternalLink, EyeOff, ImageOff, Plus, RotateCcw, ScanFace, UserX, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -8,7 +8,8 @@ import { ApiError, post, request } from "@/lib/api";
 import { usePersisted } from "@/lib/hooks";
 
 type Box = [number, number, number, number];
-type InPhoto = { file_id: number; path: string; faces: { id: number; box: Box; key: string; name: string; source: string }[] };
+type Face = { id: number; box: Box; key: string; name: string; source: string; group: number };
+type InPhoto = { file_id: number; path: string; faces: Face[] };
 type Named = { key: string; name: string; faces: number[] };
 type Look = { face: { box: Box; score: number; picture: string } | null; same: { id: number; name: string } | null; like: { key: string; name: string; score: number }[] };
 type Kind = "face" | "unseen";
@@ -17,8 +18,8 @@ const ADDED: Record<string, string> = { hand: "drawn by hand", maybe: "from the 
 const place = (b: Box) => ({ left: `${b[0] * 100}%`, top: `${b[1] * 100}%`, width: `${(b[2] - b[0]) * 100}%`, height: `${(b[3] - b[1]) * 100}%` });
 
 /** The whole photo a face comes from, to see who is with whom and where: each face found in it framed, the
- * one looked at in colour, with its name when known. A frame can be hidden (Faces), and a click on another
- * face opens its person. A face the finder missed can be added: a box drawn round it is looked at closely,
+ * one looked at in colour, with its name when known. A frame can be hidden (Faces). A click on a face says
+ * who it is (search, or someone new), or that it isn't a face (a statue, a poster, the TV), or not them. A face the finder missed can be added: a box drawn round it is looked at closely,
  * and what is found is shown before anything is kept; so can someone whose face can't be seen, by name. */
 export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId: number; faceId?: number; mark?: Box; onClose: () => void; onChanged?: () => void }) {
   const [data, setData] = useState<InPhoto | null>(null);
@@ -28,22 +29,23 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId
   const [drawn, setDrawn] = useState<{ box: Box; kind: Kind } | null>(null);
   const [found, setFound] = useState<Box | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [picked, setPicked] = useState<number | null>(null);
   const root = useCopyRoot();
   const load = useCallback(() => {
     request<InPhoto>(`/photos/${fileId}/faces`).then(setData, (e) => setProblem(said(e)));
   }, [fileId]);
   useEffect(load, [load]);
-  const busy = drawing !== null || drawn !== null;
+  const busy = drawing !== null || drawn !== null || picked !== null;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (busy) { setDrawing(null); setDrawn(null); } else onClose();
+      if (busy) { setDrawing(null); setDrawn(null); setPicked(null); } else onClose();
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [onClose, busy]);
   useEffect(() => { if (!drawn) setFound(null); }, [drawn]);
-  const start = (kind: Kind) => { setDrawn(null); setNote(null); setDrawing(drawing === kind ? null : kind); };
+  const start = (kind: Kind) => { setDrawn(null); setPicked(null); setNote(null); setDrawing(drawing === kind ? null : kind); };
   const takeAway = async (id: number) => {
     if (!confirm("Take this face off the photo? (It can be undone in History.)")) return;
     try {
@@ -65,10 +67,10 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId
             const cls = `face-box${mine ? " mine" : ""}${f.source === "unseen" ? " unseen" : ""}`;
             const added = ADDED[f.source] ? ` (added: ${ADDED[f.source]})` : "";
             return (
-              <span key={f.id} className="face-box-wrap" style={place(f.box)}>
-                {f.key && !mine
-                  ? <a className={cls} href={`#/people/${f.key}`} onClick={onClose} title={(f.name ? `Open ${f.name}` : "Open this face's group") + added}><span>{label}</span></a>
-                  : <span className={cls} title={added ? `Added: ${ADDED[f.source]}` : undefined}><span>{label}</span></span>}
+              <span key={f.id} className={`face-box-wrap${picked === f.id ? " picked" : ""}`} style={place(f.box)}>
+                <button type="button" className={cls} disabled={drawing !== null || drawn !== null}
+                  onClick={() => { setNote(null); setPicked(picked === f.id ? null : f.id); }}
+                  title={(f.name ? `${f.name}: name it, or not them` : "Who is it? Name it, or not a face") + added}><span>{label}</span></button>
                 {f.source && !busy && <button className="face-box-x" aria-label="Take this face off the photo" title="Take this face off the photo" onClick={() => takeAway(f.id)}><X size={12} /></button>}
               </span>
             );
@@ -81,7 +83,7 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId
         <figcaption>
           {data && <span className="sub mono" title={root ? `${root}/${data.path}` : data.path}>{data.path}</span>}
           {data && <CopyPath path={data.path} root={root} />}
-          {data && <span className="sub">{data.faces.length === 1 ? "1 face found" : `${data.faces.length} faces found`}{others ? `, ${others} besides this one: click one to open it` : ""}</span>}
+          {data && <span className="sub">{data.faces.length === 1 ? "1 face found" : `${data.faces.length} faces found`}{others ? `, ${others} besides this one` : ""}{data.faces.length ? ". Click a face to name it, or to say it isn't one" : ""}</span>}
           <span className="photo-add">
             <button className={`btn small${drawing === "face" ? " primary" : ""}`} onClick={() => start("face")} aria-pressed={drawing === "face"}
               title="A face that wasn't found: draw a box round it"><ScanFace size={14} aria-hidden />Add a face</button>
@@ -94,6 +96,9 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged }: { fileId
         {drawn && <AddPanel key={drawn.box.join()} fileId={fileId} box={drawn.box} kind={drawn.kind} onFound={setFound}
           onAgain={() => { const k = drawn.kind; setDrawn(null); setDrawing(k); }} onCancel={() => setDrawn(null)}
           onSaved={(text) => { setDrawn(null); setNote(text); load(); onChanged?.(); }} />}
+        {picked !== null && data?.faces.find((f) => f.id === picked) && <FacePanel key={picked} face={data.faces.find((f) => f.id === picked)!}
+          onOpen={onClose} onCancel={() => setPicked(null)}
+          onSaved={(text) => { setPicked(null); setNote(text); load(); onChanged?.(); }} />}
         {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
         {problem && <Problem text={problem} />}
         <button className="close" aria-label="Close" onClick={onClose}><X size={20} /></button>
@@ -164,6 +169,67 @@ function AddPanel({ fileId, box, kind, onFound, onAgain, onCancel, onSaved }: {
       <div className="add-face-do">
         <button className="btn primary small" onClick={save} disabled={!ready || busy}><Plus size={14} aria-hidden />{busy ? "Saving…" : who ? `Save as ${who.name}` : "Save the face"}</button>
         <button className="btn small" onClick={onAgain} disabled={busy}><RotateCcw size={14} aria-hidden />Draw again</button>
+        <button className="btn small ghost" onClick={onCancel} disabled={busy}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+type Done = { key: string; change: number | null; what: string };
+
+/** A face of the photo: who it is (only this face, or its whole group), or not them, or not a face at all. */
+function FacePanel({ face, onOpen, onCancel, onSaved }: { face: Face; onOpen: () => void; onCancel: () => void; onSaved: (text: string) => void }) {
+  const [named, setNamed] = useState<Named[] | null>(null);
+  const [like, setLike] = useState<Look["like"]>([]);
+  const [who, setWho] = useState<{ key?: string; name: string } | null>(null);
+  const [whole, setWhole] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    request<{ people: Named[] }>("/people").then((d) => setNamed(d.people.filter((p) => p.name)), () => setNamed([]));
+    request<Look["like"]>(`/faces/${face.id}/like`).then(setLike, () => setLike([]));
+  }, [face.id]);
+  const group = face.key.startsWith("g") && face.group > 1 ? face.group : 0;
+  const act = async (work: () => Promise<Done>) => {
+    setBusy(true); setProblem(null);
+    try {
+      const out = await work();
+      onSaved(`${out.what || "Done"}. History can undo it.`);
+    } catch (e) { setProblem(said(e)); setBusy(false); }
+  };
+  const save = () => act(() => {
+    if (!who) throw new Error();
+    if (whole && group) {
+      return who.key
+        ? post<Done>("/people-merge", { keys: [face.key, who.key], into: who.key })
+        : request<Done>(`/people/${face.key}`, { method: "PUT", body: JSON.stringify({ name: who.name })});
+    }
+    return post<Done>(`/faces/${face.id}/who`, who.key ? { person: who.key } : { name: who.name });
+  });
+  const notFace = () => act(() => post<Done>(`/faces/${face.id}/remove`, {}));
+  const notThem = () => act(() => post<Done>(`/people/${face.key}/remove`, { faces: [face.id] }));
+  return (
+    <div className="add-face" role="region" aria-label="This face">
+      <div className="add-face-found">
+        <img src={faceSrc(face.id)} alt="The face" width={96} height={96} />
+        <div>
+          <b>{face.name ? face.name : "Not named yet"}</b>
+          <p className="sub">{face.name ? "Not them? Say who it is, or Not " + face.name + "." : group ? `In a group of ${group} faces alike, not named yet.` : "In no group yet."}</p>
+          {face.key && <a className="btn small ghost" href={`#/people/${face.key}`} onClick={onOpen}><ExternalLink size={14} aria-hidden />{face.name ? `Open ${face.name}` : "Open its group"}</a>}
+        </div>
+      </div>
+      <WhoPicker named={named} like={like} who={who} setWho={setWho} required />
+      {who && group > 0 && (
+        <fieldset className="add-face-scope">
+          <label><input type="radio" checked={!whole} onChange={() => setWhole(false)} />Only this face</label>
+          <label><input type="radio" checked={whole} onChange={() => setWhole(true)} />This face and the {group - 1} others of its group</label>
+        </fieldset>
+      )}
+      {problem && <Problem text={problem} />}
+      <div className="add-face-do">
+        <button className="btn primary small" onClick={save} disabled={!who || busy}><Check size={14} aria-hidden />{busy ? "Saving…" : who ? `It is ${who.name}` : "Pick who it is"}</button>
+        {face.name && <button className="btn small" onClick={notThem} disabled={busy} title={`This face isn't ${face.name}: taken from them, and not suggested to them again`}><UserX size={14} aria-hidden />Not {face.name}</button>}
+        <button className="btn small" onClick={notFace} disabled={busy} title="Not a face, or not one to name: a statue, a poster or painting, someone on TV, an animal. It goes from the photo and the groups."><ImageOff size={14} aria-hidden />Not a face</button>
         <button className="btn small ghost" onClick={onCancel} disabled={busy}>Cancel</button>
       </div>
     </div>
