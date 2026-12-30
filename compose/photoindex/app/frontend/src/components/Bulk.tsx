@@ -40,7 +40,7 @@ type Panel = "place" | "date" | "people" | null;
 /** At the bottom while some are picked: what to do to all of them at once. Each is one change in the
  * History (to undo it), kept here and written into the files only in step 7. */
 export function BulkBar({ picked, onClear, onDone, onlyPicked, onOnlyPicked, everyone }: {
-  picked: Set<number>; onClear: () => void; onDone: (text: string) => void; onlyPicked: boolean; onOnlyPicked: (on: boolean) => void; everyone: Person[];
+  picked: Set<number>; onClear: () => void; onDone: (text: string, change?: number | null) => void; onlyPicked: boolean; onOnlyPicked: (on: boolean) => void; everyone: Person[];
 }) {
   const [panel, setPanel] = useState<Panel>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -50,8 +50,8 @@ export function BulkBar({ picked, onClear, onDone, onlyPicked, onOnlyPicked, eve
   const run = async (path: string, body: object) => {
     setBusy(true); setProblem(null);
     try {
-      const out = await post<{ what: string }>(path, { files, ...body });
-      setPanel(null); onDone(`${out.what || "Done"}. History can undo it.`);
+      const out = await post<{ what: string; change?: number | null }>(path, { files, ...body });
+      setPanel(null); onDone(`${out.what || "Done"}.`, out.change);
     } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
   };
   if (!n) return null;

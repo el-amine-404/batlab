@@ -1,6 +1,9 @@
 import { Info } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+// On a phone the whole width (less a margin), to read it at ease; elsewhere a card of 320 px.
+const boxWidth = () => (window.innerWidth <= 600 ? window.innerWidth - 24 : Math.min(320, window.innerWidth - 16));
+
 /** A small (i) that says what something means: shown on hover or focus with a mouse, and on a tap on a phone
  * (where nothing hovers). A tap elsewhere, or Escape, closes it. The text stays in the page for screen readers. */
 export function Tip({ text, label, size = 14 }: { text: ReactNode; label?: string; size?: number }) {
@@ -30,7 +33,7 @@ export function Tip({ text, label, size = 14 }: { text: ReactNode; label?: strin
   const place = () => {
     if (!button.current) return;
     const r = button.current.getBoundingClientRect();
-    const width = Math.min(320, window.innerWidth - 16);
+    const width = boxWidth();
     const left = Math.max(8, Math.min(window.innerWidth - width - 8, r.left + r.width / 2 - width / 2));
     const up = r.bottom > window.innerHeight * 0.65;
     setSide({ left, top: up ? r.top - 6 : r.bottom + 6, up });
@@ -45,7 +48,7 @@ export function Tip({ text, label, size = 14 }: { text: ReactNode; label?: strin
       </button>
       {open && side && (
         <span ref={box} id={id} role="tooltip" className={`tip-box${side.up ? " up" : ""}`}
-          style={{ left: side.left, top: side.top, width: Math.min(320, window.innerWidth - 16) }}>{text}</span>
+          style={{ left: side.left, top: side.top, width: boxWidth() }}>{text}</span>
       )}
     </span>
   );

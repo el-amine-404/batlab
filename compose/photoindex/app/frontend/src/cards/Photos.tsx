@@ -7,6 +7,7 @@ import { Pager } from "@/components/Pager";
 import { PhotoView } from "@/components/PhotoView";
 import { Problem, Skeleton } from "@/components/ui";
 import { Tip } from "@/components/Tip";
+import { Toast, type Toasted } from "@/components/Toast";
 import { post, request } from "@/lib/api";
 import { fmt, useData, useDismiss, usePersisted } from "@/lib/hooks";
 
@@ -128,7 +129,7 @@ export function PhotosPage({ path }: { path: string }) {
   // photo picks it too (open it with its ⤢). R / Shift+R turn the one under the pointer (or the picked ones).
   const last = useRef<number | null>(null);
   const hover = useRef<number | null>(null);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState<Toasted | null>(null);
   const [turned, setTurned] = useState<Record<number, number>>({});
   const turnOf = (f: File) => turned[f.id] ?? f.turn ?? 0;
   const pickOne = (id: number, shift: boolean) => {
@@ -161,8 +162,8 @@ export function PhotosPage({ path }: { path: string }) {
   };
   const turnFiles = async (ids: number[], quarters: number) => {
     setTurned((t) => { const n = { ...t }; for (const id of ids) { const f = files.find((x) => x.id === id); n[id] = (((f ? turnOf(f) : 0) + quarters) % 4 + 4) % 4; } return n; });
-    try { const out = await post<{ what: string }>("/files/turn", { files: ids, quarters, relative: true }); setNote(`${out.what}. History can undo it.`); }
-    catch { setTurned({}); setNote("The turn was not saved."); }
+    try { const out = await post<{ what: string; change?: number | null }>("/files/turn", { files: ids, quarters, relative: true }); setNote({ text: `${out.what}.`, change: out.change }); }
+    catch { setTurned({}); setNote({ text: "The turn was not saved.", bad: true }); }
   };
   acts.current = { pick: pickOne, open: setOpen, turn: (ids, q) => { void turnFiles(ids, q); } };
   useEffect(() => {
@@ -300,9 +301,9 @@ export function PhotosPage({ path }: { path: string }) {
             </div>
           </div>
         )}
-        {note && <p className="note photos-note" role="status">{note} <button type="button" className="icon-btn" onClick={() => setNote("")} aria-label="Close"><X size={14} /></button></p>}
+        <Toast toast={note} above={picked.size > 0} onClose={() => setNote(null)} onUndone={() => { setTurned({}); reload(); }} />
         <BulkBar picked={picked} everyone={everyone} onClear={() => { setPicked(new Set()); if (onlyPicked) set({ picked: null }); }} onlyPicked={onlyPicked}
-          onOnlyPicked={(on) => set({ picked: on ? "1" : null })} onDone={(text) => { setNote(text); setTurned({}); reload(); }} />
+          onOnlyPicked={(on) => set({ picked: on ? "1" : null })} onDone={(text, change) => { setNote({ text, change }); setTurned({}); reload(); }} />
         {open !== null && <PhotoView fileId={open} list={steps} onClose={() => setOpen(null)} onChanged={() => { setTurned({}); reload(); }} />}
       </section>
     </main>
@@ -323,8 +324,11 @@ function Facets({ facets, q, onToggle }: { facets: Facet[]; q: URLSearchParams; 
         const Icon = info?.icon ?? CircleHelp;
         const chosen = values.filter((v) => on.includes(v.id)).map((v) => v.label);
         const about = (
-          <>{info?.hint && <p style={{ margin: "0 0 6px" }}>{info.hint}</p>}
-            {values.some((v) => v.hint) && <ul style={{ margin: 0, paddingLeft: 16 }}>{values.filter((v) => v.hint).map((v) => <li key={v.id}><b>{v.label}</b>: {v.hint}</li>)}</ul>}</>
+          <span className="tip-rich">
+            <span className="tip-rich-title">{info?.label ?? f.key}</span>
+            {info?.hint && <span className="tip-rich-lead">{info.hint}</span>}
+            {values.filter((v) => v.hint).map((v) => <span key={v.id} className="tip-rich-item"><b>{v.label}</b><span>{v.hint}</span></span>)}
+          </span>
         );
         return (
           <details key={f.key} className="facet-group" open={on.length > 0 || ["kind", "place", "date", "faces"].includes(f.key)}>

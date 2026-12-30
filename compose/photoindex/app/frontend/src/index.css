@@ -1727,3 +1727,28 @@ header.top .btn-chip { height: 36px; padding: 0 12px; font-size: 13.5px; }
 .my-place-privacy label { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-weight: 400; cursor: pointer; }
 .my-place-privacy input { min-height: 0; width: 18px; height: 18px; accent-color: var(--acc); }
 .my-place-privacy .sub { flex-basis: 100%; padding-left: 26px; margin-top: -4px; }
+
+/* An (i) that explains several choices: each its name, then what it means. */
+.tip-box .tip-rich { display: grid; gap: 10px; }
+.tip-rich-title { font-weight: 700; font-size: 14px; }
+.tip-rich-lead { opacity: .85; }
+.tip-rich-item { display: grid; gap: 2px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--card) 18%, transparent); }
+.tip-rich-item b { font-weight: 700; }
+.tip-rich-item span { opacity: .85; }
+@media (max-width: 600px) { .tip-box { padding: 14px 16px; border-radius: 14px; font-size: 14px; line-height: 1.5; } }
+
+/* What was just done: a solid card at the bottom, above the pick bar when it is there. */
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(16px, calc(env(safe-area-inset-bottom) + 8px)); z-index: 45;
+  width: min(560px, calc(100vw - 16px)); display: flex; align-items: center; gap: 10px; padding: 10px 8px 10px 14px; border-radius: 14px;
+  background: var(--ink); color: var(--card); box-shadow: 0 10px 30px #0006; font-size: 14px; line-height: 1.4; animation: toast-in .18s ease-out; }
+.toast.above { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 76px); }
+.toast.bad .toast-icon { color: var(--bad); }
+.toast-icon { flex: none; color: #3ecf6e; }
+.toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.toast-undo { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 999px; border: 0;
+  background: color-mix(in srgb, var(--acc) 85%, transparent); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+.toast-close { flex: none; display: grid; place-items: center; width: 36px; height: 36px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
+  background: none; color: inherit; opacity: .7; cursor: pointer; }
+.toast-close:hover { opacity: 1; }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
