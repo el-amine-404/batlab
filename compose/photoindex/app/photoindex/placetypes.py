@@ -133,7 +133,7 @@ def _named_or_kind(kind, near_word="in"):
 
 
 def _street(d):
-    return join(d.get("street") or d.get("map_name") or "Street", d.get("town"))
+    return join(d.get("map_name") or d.get("street") or "Street", d.get("town"))
 
 
 def _road(d):
@@ -251,23 +251,30 @@ def fill(kind, found):
 
 
 def guess(name_, private_):
-    """The kind and details an older place's name suggests (shown to be checked, never applied unseen)."""
-    text = str(name_ or "")
+    """The kind and details an older place's name suggests (shown to be checked, never applied unseen). What the
+    name already says is kept: the street of "Home on <street>, <town>", the name of "<name>, <town>"; the map
+    fills only the rest."""
+    text = " ".join(str(name_ or "").split())
     low = text.lower()
+    own = text.rsplit(", ", 1)[0] if ", " in text else text  # the name without its town
     if private_ or re.search(r"\b(home|house|maison|dar|villa|flat|apartment)\b", low):
         who = re.match(r"^(.*?)(?:'s|')\s+home\b(\s*\([^)]*\))?", text, re.I)
         if who and who[1].strip().lower() not in ("our", "my"):
             return "home", {"whose": "family", "who": (who[1] + (who[2] or "")).strip()}
-        return "home", {"whose": "ours"}
+        street = re.match(r"^home on (.+?)(?:,|$)", text, re.I)
+        return "home", {"whose": "ours", **({"street": street[1]} if street else {})}
     for word, kind, what in (("beach", "nature", "beach"), ("plage", "nature", "beach"), ("forest", "nature", "forest"),
                              ("foret", "nature", "forest"), ("park", "nature", "park"), ("parc", "nature", "park"),
                              ("cap ", "nature", "viewpoint"), ("cape", "nature", "viewpoint"), ("mosque", "landmark", "mosque"),
                              ("mosquee", "landmark", "mosque"), ("museum", "landmark", "museum"), ("hotel", "stay", "hotel"),
                              ("school", "school", "school"), ("ecole", "school", "school"), ("restaurant", "venue", "restaurant"),
                              ("cafe", "venue", "cafe"), ("road", "road", ""), ("route", "road", ""), ("avenue", "street", ""),
-                             ("rue ", "street", "")):
+                             ("rue ", "street", ""), ("place ", "street", ""), ("square", "street", ""), ("boulevard", "street", "")):
         if word in low:
-            return kind, ({"what": what} if what else {})
+            details = {"what": what} if what else {}
+            if kind == "road":
+                return kind, {**details, "road": own}
+            return kind, {**details, "map_name": own}
     return "", {}
 
 

@@ -39,8 +39,9 @@ class Names(unittest.TestCase):
     def test_an_older_name_suggests_its_kind(self):
         self.assertEqual(placetypes.guess("Grandparents' home (mother's side), Testfields", True),
                          ("home", {"whose": "family", "who": "Grandparents (mother's side)"}))
-        self.assertEqual(placetypes.guess("Home on Avenue Test, Testville", True), ("home", {"whose": "ours"}))
-        self.assertEqual(placetypes.guess("Testville beach", False), ("nature", {"what": "beach"}))
+        self.assertEqual(placetypes.guess("Home on Avenue Test, Testville", True), ("home", {"whose": "ours", "street": "Avenue Test"}))
+        self.assertEqual(placetypes.guess("Testville beach, Testville", False), ("nature", {"what": "beach", "map_name": "Testville beach"}))
+        self.assertEqual(placetypes.guess("Place Test (the square), Testville", False), ("street", {"map_name": "Place Test (the square)"}))
 
     def test_the_catalogue_lists_every_kind(self):
         keys = [k["key"] for k in placetypes.catalogue()["kinds"]]
