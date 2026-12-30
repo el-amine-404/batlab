@@ -3,7 +3,7 @@ import shutil
 import tempfile
 import unittest
 
-from photoindex import db, faces, people, tree
+from photoindex import db, faces, people, tree, treecheck
 
 # A made-up family. Ahmed and Fatima have Karim and Salma*; Karim alone has Youssef (1994); another Youssef
 # (2001) is in nobody's family; Nadia has a family of her own with no partner and child Rami.
@@ -95,6 +95,41 @@ class TreeTest(unittest.TestCase):
 
     def plan(self, **spec):
         return tree.plan(self.tree, {"given": "Lina", "surname": "TESTA", "sex": "F", **spec})
+
+    def test_someone_known_only_by_who_they_are_keeps_it_said(self):
+        name = tree.proper("karim's wife (NAME not known)")
+        self.assertEqual(name, "Karim's Wife (name not known)")
+        self.assertEqual(tree.name_state(name), "temporary")
+
+    def test_checks_a_family_name_from_the_father_and_years_that_cannot_be(self):
+        self.c.execute("UPDATE tree_people SET surname = '' WHERE gramps_id IN ('I0004', 'I0005', 'I0008')")
+        self.c.execute("UPDATE tree_people SET birth = '1945' WHERE gramps_id = 'I0004'")
+        found = treecheck.checks(tree.Tree(self.c))
+        first = found[0]
+        self.assertEqual((first["id"], first["fix"]), ("I0004", {"surname": "TESTA"}))
+        adopted = next(c for c in found if c["id"] == "I0005" and c["kind"] == "surname")
+        self.assertIsNone(adopted["fix"])  # adopted: the father's name is not theirs by birth
+        rami = next(c for c in found if c["id"] == "I0008" and c["kind"] == "surname")
+        self.assertIsNone(rami["fix"])  # no father in the tree: said, not fixed
+        self.assertTrue(any(c["id"] == "I0004" and c["kind"] == "dates" and "not born yet" in c["text"] for c in found))
+        self.assertEqual(treecheck.plan_fix(self.c, ["I0004"])["steps"], ["Give Salma* the family name TESTA (their father's)."])
+        with self.assertRaises(tree.Refused):
+            treecheck.plan_fix(self.c, ["I0008"])
+        self.assertEqual(treecheck.fix(self.fake, self.c, ["I0004"]), 1)
+        put = [b for m, path, b in self.fake.sent if m == "PUT" and path == "/api/people/h4"][-1]
+        self.assertEqual(put["primary_name"]["surname_list"][0]["surname"], "TESTA")
+        self.assertEqual(put["primary_name"]["first_name"], "Salma*")
+
+    def test_someone_of_the_tree_with_no_photo_yet_becomes_a_person_here_linked_and_undone(self):
+        key = people.from_tree(self.c, "I0003", "t")
+        row = self.c.execute("SELECT name, gramps_id FROM people WHERE id = ?", (int(key[1:]),)).fetchone()
+        self.assertEqual(row["gramps_id"], "I0003")
+        self.assertEqual(row["name"], people.proper(self.tree.name(self.tree.get("I0003"))))
+        self.assertEqual(people.from_tree(self.c, "I0003", "t"), key)  # asked again: the same one
+        people.undo(self.c, key.change, "t")
+        self.assertIsNone(self.c.execute("SELECT 1 FROM people WHERE gramps_id = 'I0003'").fetchone())
+        with self.assertRaises(people.Refused):
+            people.from_tree(self.c, "I9999", "t")
 
     def test_the_copy_knows_relations_and_tells_namesakes_apart(self):
         karim = self.tree.detail(self.tree.get("I0003"))

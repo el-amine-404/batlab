@@ -130,7 +130,10 @@ def _proper_part(part):
 def proper(name):
     """A name written the usual way: each word with a capital, the rest small (lina el amrani and LINA EL
     AMRANI: Lina El Amrani; fatima-zahra: Fatima-Zahra). A word mixed on purpose (McDonald), a word with a
-    digit (3amti) and the * stay as written."""
+    digit (3amti) and the * stay as written; so does the ending (name not known): Karim's wife (name not known)."""
+    at = " ".join(name.split()).lower().find(NOT_KNOWN)
+    if at >= 0:
+        return " ".join(x for x in (proper(" ".join(name.split())[:at]), NOT_KNOWN) if x)
     return " ".join("-".join(_proper_part(p) for p in word.split("-")) for word in " ".join(name.split()).split(" "))
 
 
@@ -138,13 +141,16 @@ def display(given, surname):
     return " ".join(x for x in (given.strip(), " ".join(_word(w) for w in surname.split())) if x)
 
 
+NOT_KNOWN = "(name not known)"
+
+
 def name_state(name):
     """'unsure' when the name has a * (spelling not sure), 'temporary' when it has a digit (3amti, l7ala9:
-    a word for the relation, until the real name is known), else ''. Such names are shown with a mark and
-    are not written into the photos."""
+    a word for the relation) or says it (Karim's wife (name not known)): until the real name is known; else ''.
+    Such names are shown with a mark and are not written into the photos (step 7 asks this)."""
     if "*" in name:
         return "unsure"
-    if any(ch.isdigit() for ch in name):
+    if any(ch.isdigit() for ch in name) or NOT_KNOWN in name.lower():
         return "temporary"
     return ""
 

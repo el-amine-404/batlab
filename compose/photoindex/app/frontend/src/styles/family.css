@@ -80,28 +80,11 @@
 .fc-hint > svg { flex: none; margin-top: var(--space-05); color: var(--acc); }
 .fc-hint .fc-knob { vertical-align: -3px; margin: 0 var(--space-05); }
 .fc-wrap .react-flow__edgelabel-renderer { z-index: 6; }
-.fc-who > span { display: grid; line-height: 1.2; }
-.fc-who small { font-size: var(--text-xs); color: var(--muted); }
 .fc-knob { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: var(--radius-full); background: var(--acc); color: var(--on-acc); flex: none; }
 .fc-saved { display: flex; align-items: center; gap: var(--space-2); max-width: 80%; font-size: var(--text-sm); padding: var(--space-2) var(--space-25) var(--space-2) var(--space-3); border-radius: var(--radius-xl);
   background: var(--card); border: 1px solid var(--good); color: var(--ink); box-shadow: 0 4px 16px rgba(0,0,0,.18); }
 .fc-saved svg:first-child { color: var(--good); flex: none; }
 .fc-minimap { border-radius: var(--radius-lg); overflow: hidden; border: 1px solid var(--line); }
-.fc-modal { width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 40px); padding: 0; border: 1px solid var(--line); border-radius: var(--radius-3xl);
-  background: var(--card); color: var(--ink); box-shadow: var(--shadow-xl); }
-.fc-modal.wide { width: min(760px, calc(100vw - 24px)); }
-.fc-modal::backdrop { background: rgba(0,0,0,.5); }
-.fc-modal > header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: var(--space-35) var(--space-5);
-  background: var(--card); border-bottom: 1px solid var(--line); }
-.fc-modal > header h2 { margin: 0; font-size: var(--text-base); }
-.fc-modal > :not(header) { padding: var(--space-4) var(--space-5) var(--space-5); }
-.fc-link { display: grid; gap: var(--space-35); }
-.fc-pair { display: flex; align-items: center; gap: var(--space-25); flex-wrap: wrap; }
-.fc-who { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-15) var(--space-3) var(--space-15) var(--space-15); border-radius: var(--radius-full); background: var(--soft); font-size: var(--text-md); }
-.fc-link fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-15); align-items: center; }
-.fc-link legend { font-size: var(--text-sm); font-weight: var(--weight-semibold); margin-bottom: var(--space-15); }
-.fc-more, .fc-also { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
-.fc-sentence { margin: 0; padding: var(--space-25) var(--space-3); border-radius: var(--radius-lg); background: var(--accsoft); font-weight: var(--weight-semibold); }
 .fc-new { display: grid; gap: var(--space-3); }
 .fc-new p { margin: 0; }
 .fc-new-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-2); }
@@ -196,3 +179,13 @@
 .tf-stale { display: flex; gap: var(--space-15); align-items: center; color: var(--warn, #c98a00); margin: 0 0 var(--space-15); font-size: var(--text-sm); }
 .tf-done { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); }
 .tf-done ul { margin: var(--space-1) 0 0; padding-left: var(--space-5); }
+
+/* To check in the tree (components/TreeChecks.tsx). */
+.tc-list { list-style: none; margin: var(--space-2) 0; padding: 0; display: grid; gap: var(--space-1); }
+.tc-list li { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-15) var(--space-2); border-radius: var(--radius-lg); background: var(--soft); }
+.tc-list .tc-warn { color: var(--warn, var(--acc2)); flex: none; margin-top: 3px; }
+.tc-foot { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; margin-top: var(--space-2); }
+.tc-plan { margin-top: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.tc-plan ul { margin: 0 0 var(--space-2); padding-left: var(--space-4); }
+.tc-list .tc-check { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--acc); }
+.tc-list .link-btn { min-height: 24px; }

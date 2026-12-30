@@ -53,6 +53,14 @@ class BrowseTest(unittest.TestCase):
         both = self.find({"place": ["none"], "faces": ["to_name"]})
         self.assertEqual(self.names(both), ["3.jpg"])
 
+    def test_a_small_face_nobody_named_is_not_all_named(self):
+        # An old phone photo: its one face 30 px; once "All named", it was nowhere to find.
+        self.c.execute("INSERT INTO faces (file_id, x1, y1, x2, y2, score, size_px) VALUES (?, 0, 0, .1, .1, .9, 30)", (self.deep,))
+        out = self.find({"faces": ["small"]})
+        self.assertEqual(self.names(out), ["4.jpg"])
+        self.assertEqual(next(f for f in out["files"])["small_faces"], 1)
+        self.assertNotIn("4.jpg", self.names(self.find({"faces": ["named"]})))
+
     def test_a_photo_shows_its_date_place_faces_and_people(self):
         row = next(f for f in self.find()["files"] if f["name"] == "1.jpg")
         self.assertEqual((row["date"], row["is"]["place"], row["is"]["from"], row["faces_n"], row["to_name"]),

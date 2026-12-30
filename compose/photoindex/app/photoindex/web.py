@@ -23,7 +23,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import address, addfaces, guard, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
+from . import address, addfaces, guard, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -304,7 +304,7 @@ def create_app(settings, schedule=True) -> FastAPI:
     @api.get("/library/files", tags=["Library"])
     def library_files(request: Request, folder: str = "", deep: bool = True, q: str = "", people_keys: str = Query("", alias="people"),
                       year: int | None = None, sort: str = "date", offset: int = 0, limit: int = 120, camera: str = "",
-                      ids: str = ""):
+                      ids: str = "", people_any: bool = Query(False, alias="any")):
         """Every photo and video with what is known of it, filtered: facets as params, values comma separated
         (place=none,5km&faces=to_name; see browse.FACETS), a folder (and the ones in it, unless deep=false),
         words of the path, people who are all in it (p1,p7), a year. Each facet value comes with its count.
@@ -319,7 +319,7 @@ def create_app(settings, schedule=True) -> FastAPI:
             c.close()
         out = browse.find(s, x, browse.parse(request.query_params), folder, deep, q[:200],
                           [k for k in people_keys.split(",") if k][:10], year, sort, max(offset, 0), 0 if limit == 0 else min(max(limit, 1), 500),
-                          camera[:120], {int(i) for i in ids.split(",") if i.isdigit()} if ids else None)
+                          camera[:120], {int(i) for i in ids.split(",") if i.isdigit()} if ids else None, people_any)
         return Response(dashboard.dumps(out).encode(), media_type="application/json")
 
     @api.get("/devices/{camera:path}", tags=["Library"])
@@ -1006,6 +1006,20 @@ def create_app(settings, schedule=True) -> FastAPI:
                 return {"steps": again["steps"], "warnings": [], "done": True}
             return _with_tree(c, save)
         return tree_call(work)
+
+    @api.get("/tree-checks", tags=["Family tree"])
+    def family_tree_checks():
+        """What the family tree may have wrong or missing (a family name, dates, a name not known), each with why,
+        and a sure fix when there is one (treecheck)."""
+        return tree_call(lambda c: {"checks": treecheck.checks(tree.Tree(c))})
+
+    @api.post("/tree-checks/fix", tags=["Family tree"])
+    def family_tree_checks_fix(body: dict, who=Depends(gate.principal)):
+        """{ids: [Gramps ids], confirm, seen}: their sure fixes (a family name from the father by birth) written
+        into the tree. Without confirm, says what it would do."""
+        ids = [str(i) for i in body.get("ids") or []][:200]
+        return _tree_change(body, lambda c: treecheck.plan_fix(c, ids), lambda client, c: treecheck.fix(client, c, ids),
+                            f"{who.name} gave family names to {', '.join(ids)}")
 
     @api.post("/tree-merge", tags=["Family tree"])
     def family_tree_merge(body: dict, who=Depends(gate.principal)):
@@ -1943,6 +1957,22 @@ def create_app(settings, schedule=True) -> FastAPI:
         if body.get("not_family"):
             return done(people_call(lambda c: people.not_family(c, key, ids, who.name)))
         return done(people_call(lambda c: people.remove(c, key, ids, who.name, bool(body.get("not_a_face")))))
+
+    @api.post("/people/from-tree", tags=["People"])
+    def person_from_tree(body: dict, who=Depends(gate.principal)):
+        """{gramps_id}: the person here for someone of the family tree (linked; made with the tree's name when
+        there is none yet), to name a face as them."""
+        return done(people_call(lambda c: people.from_tree(c, body.get("gramps_id"), who.name)))
+
+    @api.get("/tree-names", tags=["Family tree"])
+    def family_tree_names():
+        """Everyone of the family tree, with their years and the person here linked to them (key), if any: to name
+        a face as someone the photos don't have yet."""
+        def work(c):
+            linked = faces_by_tree_id(c)
+            return {"people": [{"id": p["id"], "name": p["name"], "born": p["birth_year"], "died": p["death_year"],
+                                "key": linked.get(p["id"], {}).get("key")} for p in tree.Tree(c).chart() if p["name"]]}
+        return people_call(work)
 
     @api.post("/people-merge", tags=["People"])
     def person_merge(body: dict, who=Depends(gate.principal)):

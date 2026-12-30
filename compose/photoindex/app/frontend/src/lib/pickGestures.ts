@@ -89,7 +89,9 @@ export function usePickGestures({ box, ids, picked, setPicked, anchor }: Opts) {
     if (!el) return;
 
     // ---- the keyboard
+    let range: { from: number; base: Set<number> } | null = null; // a Shift+arrows range being made
     const key = (e: KeyboardEvent) => {
+      if (e.key !== "Shift" && !(e.shiftKey && e.key.startsWith("Arrow"))) range = null;
       const target = e.target as HTMLElement;
       if (target.closest("input, textarea, select")) return;
       const item = target.closest<HTMLElement>("[data-pick-id]");
@@ -112,11 +114,17 @@ export function usePickGestures({ box, ids, picked, setPicked, anchor }: Opts) {
       e.preventDefault();
       focusItem(next);
       if (e.shiftKey) {
+        // As in a file manager: the range runs from where Shift+arrows began to where the keyboard is now, so
+        // going back takes off what going forward added (what was picked before the range stays).
         const to = Number(next.dataset.pickId);
         const { ids: all, picked: had, setPicked: put } = now.current;
-        if (anchor.current === null) anchor.current = id;
-        put(new Set([...had, ...between(all, anchor.current, to)]));
-      }
+        if (!range || range.from !== (anchor.current ?? id)) {
+          const from = anchor.current ?? id;
+          anchor.current = from;
+          range = { from, base: new Set(had) };
+        }
+        put(new Set([...range.base, ...between(all, range.from, to)]));
+      } else range = null;
     };
 
     // ---- a box drawn with the mouse

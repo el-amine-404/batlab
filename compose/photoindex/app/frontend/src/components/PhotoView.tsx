@@ -1,6 +1,6 @@
 import "@/styles/photoview.css";
-import { Calendar, Camera, Folder, Check, RotateCw, Trash2, UserRound, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Search, Sparkles, UserMinus, UserX, X } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Calendar, Camera, CircleHelp, Folder, Check, RotateCw, Trash2, Network, UserRound, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Search, Sparkles, UserMinus, UserX, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
 import { faceSrc } from "@/components/TreeBits";
@@ -483,6 +483,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
         {picked !== null && data?.faces.find((f) => f.id === picked) && <FacePanel key={picked} face={data.faces.find((f) => f.id === picked)!}
           onCancel={() => setPicked(null)}
           onSaved={(text) => { setPicked(null); setNote(text); load(); onChanged?.(); }} />}
+        {data && <RelateRow data={data} onSaved={(text) => setNote(text)} />}
         {<ShownRow fileId={fileId} ready={!!data} shown={data?.shown ?? []} onChanged={(text) => { setNote(text); load(); onChanged?.(); }} />}
         {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
         {problem && <Problem text={problem} />}
@@ -548,7 +549,7 @@ function AddPanel({ n, fileId, box, kind, onFound, onAgain, onCancel, onSaved }:
   const [look, setLook] = useState<Look | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [named, setNamed] = useState<Named[] | null>(null);
-  const [who, setWho] = useState<{ key?: string; name: string } | null>(null);
+  const [who, setWho] = useState<Who | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     request<{ people: Named[] }>("/people").then((d) => setNamed(d.people.filter((p) => p.name)), () => setNamed([]));
@@ -557,7 +558,8 @@ function AddPanel({ n, fileId, box, kind, onFound, onAgain, onCancel, onSaved }:
   const save = async () => {
     setBusy(true);
     try {
-      await post(`/photos/${fileId}/faces`, { box, kind: asDrawn ? "box" : kind, person: who?.key, name: who && !who.key ? who.name : undefined });
+      const key = who ? await keyOf(who) : undefined;
+      await post(`/photos/${fileId}/faces`, { box, kind: asDrawn ? "box" : kind, person: key, name: who && !key ? who.name : undefined });
       onSaved(`${kind === "face" ? (asDrawn ? "Face kept as drawn" : "Face added") : "Added"}${who ? `: ${who.name}` : ""}. History can undo it.`);
     } catch (e) { setProblem(said(e)); setBusy(false); }
   };
@@ -609,7 +611,7 @@ const MATES = 23;  // the other faces of a group shown with a face (three rows)
 function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => void; onSaved: (text: string) => void }) {
   const [named, setNamed] = useState<Named[] | null>(null);
   const [like, setLike] = useState<Look["like"] | null>(null);
-  const [who, setWho] = useState<{ key?: string; name: string } | null>(null);
+  const [who, setWho] = useState<Who | null>(null);
   const [whole, setWhole] = useState(false);
   const [mates, setMates] = useState<{ id: number; path: string | null }[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -633,14 +635,15 @@ function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => vo
       onSaved(`${out.what || "Done"}. History can undo it.`);
     } catch (e) { setProblem(said(e)); setBusy(false); }
   };
-  const save = () => act(() => {
+  const save = () => act(async () => {
     if (!who) throw new Error();
+    const key = await keyOf(who);
     if (whole && group) {
-      return who.key
-        ? post<Done>("/people-merge", { keys: [face.key, who.key], into: who.key })
+      return key
+        ? post<Done>("/people-merge", { keys: [face.key, key], into: key })
         : request<Done>(`/people/${face.key}`, { method: "PUT", body: JSON.stringify({ name: who.name })});
     }
-    return post<Done>(`/faces/${face.id}/who`, who.key ? { person: who.key } : { name: who.name });
+    return post<Done>(`/faces/${face.id}/who`, key ? { person: key } : { name: who.name });
   });
   const all = whole && group > 0;
   const notFace = () => act(() => post<Done>(`/faces/${face.id}/remove`, { group: all }));
@@ -689,15 +692,66 @@ function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => vo
   );
 }
 
+/** Two or more people of the photo in the family tree: say how they are related (components/Relate, fetched
+ * when asked: the tree's dialogs are not part of the viewer's own code). */
+const Relate = lazy(() => import("@/components/Relate"));
+function RelateRow({ data, onSaved }: { data: InPhoto; onSaved: (text: string) => void }) {
+  const tree = useTreeNames();
+  const [open, setOpen] = useState(false);
+  const byKey = new Map(tree.filter((t) => t.key).map((t) => [t.key!, t.id]));
+  const seen = new Map<string, string>();
+  for (const f of data.faces) if (f.name && f.key) seen.set(f.key, f.name);
+  for (const s of data.said ?? []) if (s.name) seen.set(s.key, s.name);
+  const people = [...seen].map(([key, name]) => ({ key, name, gramps: byKey.get(key) ?? null }));
+  if (people.filter((p) => p.gramps).length < 2) return null;
+  return (
+    <div className="relate-row">
+      <button type="button" className={`btn small${open ? " primary" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}
+        title="Two people of this photo: how they are related (a couple, a parent and child, siblings), saved in the family tree">
+        <Network size={15} aria-hidden />How they're related</button>
+      {open && <Suspense fallback={<span className="sub">…</span>}><Relate people={people} onSaved={onSaved} /></Suspense>}
+    </div>
+  );
+}
+
+/** Who a face is: someone here (key), someone of the family tree with no photo yet (gramps), or a new name. */
+type Who = { key?: string; gramps?: string; name: string };
+/** The person's key; someone of the tree becomes a person here (linked) only now, when the face is saved. */
+async function keyOf(who: Who) {
+  if (who.key || !who.gramps) return who.key;
+  treeNames = null;
+  return (await post<{ key: string }>("/people/from-tree", { gramps_id: who.gramps })).key;
+}
+
+type TreeName = { id: string; name: string; born: number | null; died: number | null; key: string | null };
+let treeNames: Promise<TreeName[]> | null = null;
+/** The family tree's people (fetched once per page; [] while it comes or when there is no tree). */
+function useTreeNames() {
+  const [names, setNames] = useState<TreeName[]>([]);
+  useEffect(() => {
+    treeNames ??= request<{ people: TreeName[] }>("/tree-names").then((d) => d.people, () => { treeNames = null; return []; });
+    void treeNames.then(setNames);
+  }, []);
+  return names;
+}
+
 function WhoPicker({ named, like, who, setWho, required }: {
-  named: Named[] | null; like?: Look["like"] | null; who: { key?: string; name: string } | null; setWho: (w: { key?: string; name: string } | null) => void; required: boolean;
+  named: Named[] | null; like?: Look["like"] | null; who: Who | null; setWho: (w: Who | null) => void; required: boolean;
 }) {
   const [text, setText] = useState("");
   const inputId = useId();
   const typed = text.trim().replace(/\s+/g, " ");
-  const shown = typed ? (named ?? []).filter((p) => p.name.toLowerCase().includes(typed.toLowerCase())).slice(0, 8) : [];
+  const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const words = plain(typed).split(" ").filter(Boolean);
+  const matches = (name: string) => words.every((w) => plain(name).includes(w));
+  const shown = typed ? (named ?? []).filter((p) => matches(p.name)).slice(0, 8) : [];
+  // Someone the family tree has and the photos don't yet: named so, they are linked to the tree at once.
+  const tree = useTreeNames();
+  const listed = new Set((named ?? []).map((p) => p.key));
+  const inTree = typed ? tree.filter((t) => !(t.key && listed.has(t.key)) && matches(t.name)).slice(0, 6) : [];
+  const pickTree = (t: TreeName) => setWho({ gramps: t.id, name: t.name });
   const exact = (named ?? []).some((p) => p.name.toLowerCase() === typed.toLowerCase());
-  if (who) return <p className="add-face-who">Who: <b>{who.name}</b>{who.key ? "" : " (someone new)"} <button className="btn small ghost" onClick={() => setWho(null)}>Change</button></p>;
+  if (who) return <p className="add-face-who">Who: <b>{who.name}</b>{who.key ? "" : who.gramps ? " (from the family tree)" : " (someone new)"} <button className="btn small ghost" onClick={() => setWho(null)}>Change</button></p>;
   return (
     <div className="add-face-pick">
       <label className="sub" htmlFor={inputId}>{required ? "Who is it?" : "Who is it? Or leave it: the face joins the group of faces like it."}</label>
@@ -715,15 +769,27 @@ function WhoPicker({ named, like, who, setWho, required }: {
       )}
       <input id={inputId} value={text} onChange={(e) => setText(e.target.value)} maxLength={120} placeholder="Search a name, or type a new one" autoComplete="off" />
       {typed && (
-        <ul className="name-list in-pop" role="listbox">
+        <ul className="name-list in-pop" aria-label="Who it may be">
           {shown.map((p) => (
-            <li key={p.key} role="option" aria-selected={false}>
+            <li key={p.key}>
               <button type="button" onClick={() => setWho({ key: p.key, name: p.name })}>
                 {p.faces[0] !== undefined && <img src={faceSrc(p.faces[0])} alt="" width={28} height={28} />}<span><b>{p.name}</b></span>
               </button>
             </li>
           ))}
+          {inTree.length > 0 && <li className="name-list-head">In the family tree, no photo here yet</li>}
+          {inTree.map((t) => (
+            <li key={t.id}>
+              <button type="button" onClick={() => pickTree(t)} title="Linked to them in the family tree">
+                <Network size={16} aria-hidden /><span><b>{t.name}</b>{(t.born || t.died) && <span className="sub"> {t.born ?? "?"}–{t.died ?? ""}</span>}</span>
+              </button>
+            </li>
+          ))}
           {!exact && <li><button type="button" onClick={() => setWho({ name: typed })}><Plus size={14} aria-hidden /><span><b>Someone new: “{typed}”</b></span></button></li>}
+          {!exact && !/name not known/i.test(typed) && (
+            <li><button type="button" onClick={() => setWho({ name: `${typed} (name not known)` })} title="For someone you know by who they are, not by name: “Karim's wife”, “the neighbour”. Marked, not written into the photos; renamed once the name is known.">
+              <CircleHelp size={14} aria-hidden /><span><b>Known only as “{typed}”</b><span className="sub"> name not known</span></span></button></li>
+          )}
         </ul>
       )}
     </div>

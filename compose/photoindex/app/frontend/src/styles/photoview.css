@@ -181,3 +181,8 @@ button.face-box:disabled { opacity: 1; cursor: default; }
 /* What a tool does, while the mouse is on it (or it has the focus). */
 .lb-hint-tool { display: flex; gap: var(--space-15); align-items: flex-start; color: var(--ink); }
 .lb-hint-tool svg { flex: none; margin-top: var(--space-05); color: var(--acc); }
+
+/* How two people of the photo are related (components/Relate.tsx). */
+.relate-row { display: grid; gap: var(--space-2); margin-top: var(--space-2); justify-items: start; }
+.relate { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-15); }
+.relate .note { flex-basis: 100%; margin: 0; }

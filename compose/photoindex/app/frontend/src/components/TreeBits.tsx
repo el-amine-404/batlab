@@ -50,7 +50,7 @@ export function NameMark({ state }: { state: NameState | undefined }) {
   if (!state) return null;
   return state === "unsure"
     ? <span className="name-mark" title="The * says the spelling isn't sure. Such names are not written into the photos.">spelling not sure</span>
-    : <span className="name-mark" title="A digit (3amti, 7ala…) says this is a word for the relation, until the real name is known. Such names are not written into the photos.">for now</span>;
+    : <span className="name-mark" title="A word for who they are (Karim's wife (name not known), 3amti), until the real name is known. Such names are not written into the photos.">name not known</span>;
 }
 
 export const years = (p: { birth_year: number | null; death_year?: number | null }) =>

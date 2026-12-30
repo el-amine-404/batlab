@@ -30,8 +30,10 @@ FACETS = {
              ("hand", "Set by hand", "In a sidecar: the photo tools or Immich"),
              ("none", "No date", "No date in the file")],
     "faces": [("none", "No face", "No face found or drawn"),
-              ("named", "All named", "Every face is someone named"),
-              ("to_name", "Faces to name", "At least one face nobody named yet (strangers and small faces left out)")],
+              ("named", "All named", "Every face is someone named (or said to be a stranger)"),
+              ("to_name", "Faces to name", "At least one clear face nobody named yet"),
+              ("small", "Small faces to name", "Only small or blurred faces left to name: often people in the background, "
+                                               "sometimes the only face of an old phone photo")],
     "filter": [("yes", "Filtered", "A filter or effect changed how it looks (found, or said by hand)"),
                ("no", "No filter", "")],
     "turn": [("maybe", "Maybe turned", "Its faces lie sideways or upside down: the photo may be turned wrong "
@@ -55,6 +57,7 @@ class Extras:
         names = {r[0]: r[1] for r in connection.execute("SELECT id, name FROM people WHERE name != ''")}
         self.faces = collections.Counter()
         self.to_name = collections.Counter()
+        self.small = collections.Counter()  # unnamed faces too small or unsure to be "to name" (often the background)
         self.people = collections.defaultdict(list)
         turned, upright = collections.Counter(), collections.Counter()
         lying = []
@@ -68,6 +71,8 @@ class Extras:
                     self.people[file_id].append(person)
             elif (size or 0) >= 40 and (score or 0) >= GOOD_FACE:
                 self.to_name[file_id] += 1
+            else:  # in a group with no name yet, or in none
+                self.small[file_id] += 1
             if sure and (score or 0) >= GOOD_FACE:
                 lying.append((fid, file_id, pixels.get(file_id) or (1, 1)))
         # A face's roll is worked out from its landmarks once (they never change: a face found again is a new one).
@@ -191,7 +196,7 @@ def _values(item, x):
     date = ("none" if not item.date else "hand" if item.date_by_hand else "zone" if item.zone else "nozone")
     faces = x.faces[item.id]
     return {"kind": item.kind, "place": place, "from": item.place_from or "none", "date": date,
-            "faces": "none" if not faces else "to_name" if x.to_name[item.id] else "named",
+            "faces": "none" if not faces else "to_name" if x.to_name[item.id] else "small" if x.small[item.id] else "named",
             "filter": "yes" if item.id in x.filtered else "no", "turn": "maybe" if item.id in x.turned and not item.turn_by_hand else "ok",
             "shown": "yes" if item.id in x.shown else "no"}
 
@@ -199,16 +204,17 @@ def _values(item, x):
 def _row(item, values, x):
     return {"id": item.id, "path": item.path, "name": item.path.rsplit("/", 1)[-1], "folder": item.folder,
             "kind": item.kind, "date": "%04d-%02d-%02d" % item.date if item.date else None, "is": values,
-            "error_m": item.error_m, "faces_n": x.faces[item.id], "to_name": x.to_name[item.id],
+            "error_m": item.error_m, "faces_n": x.faces[item.id], "to_name": x.to_name[item.id], "small_faces": x.small[item.id],
             "people": [{"key": f"p{p}", "name": x.names[p]} for p in x.people[item.id]],
             "size": item.size, "duration": round(item.duration) if item.duration else None, "camera": item.camera,
             "turn": item.turn, "moved_from": item.moved_from}
 
 
 def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=None, sort="date", offset=0, limit=120,
-         camera="", ids=None):
+         camera="", ids=None, people_any=False):
     """The files that pass every filter, a page of them, and each facet value's count among the files the other
-    facets (and the folder, the words, the people, the year) leave."""
+    facets (and the folder, the words, the people, the year) leave. people: all of them in it (people_any: one of
+    them); "people" in the answer: how many of the files the other filters leave each person is in."""
     wanted = {k: set(v) for k, v in (wanted or {}).items() if k in FACETS and v}
     folder = folder.strip("/")
     camera = " ".join(str(camera or "").split()).lower()
@@ -216,28 +222,30 @@ def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=N
     people = [int(p[1:]) for p in people if p[1:].isdigit()]
     table = _table_for(snap, x)
     key = (tuple(sorted((k, frozenset(v)) for k, v in wanted.items())), folder, deep, tuple(words), tuple(people), year, sort,
-           camera, frozenset(ids) if ids is not None else None)
+           camera, frozenset(ids) if ids is not None else None, bool(people_any))
     with _lock:
         answer = table.answers.get(key)
         if answer is not None:
             table.answers.move_to_end(key)
     if answer is None:
-        answer = _find(table, x, wanted, folder, deep, words, people, year, sort, camera, ids)
+        answer = _find(table, x, wanted, folder, deep, words, people, year, sort, camera, ids, people_any)
         with _lock:
             table.answers[key] = answer
             while len(table.answers) > ANSWERS_KEPT:
                 table.answers.popitem(last=False)
-    kept, counts = answer
+    kept, counts, with_whom = answer
     if limit == 0:  # only which ones: to pick them all
         return {"total": len(kept), "ids": [item.id for item, _ in kept]}
     return {"total": len(kept), "offset": offset,
             "facets": [{"key": k, "values": [{"id": v, "label": label, "hint": hint, "count": counts[k][v]}
                                              for v, label, hint in FACETS[k]]} for k in FACETS],
+            "people": [{"key": f"p{p}", "count": n} for p, n in with_whom.most_common()],
             "files": [_row(item, values, x) for item, values in kept[offset:offset + limit]]}
 
 
-def _find(table, x, wanted, folder, deep, words, people, year, sort, camera, ids):
+def _find(table, x, wanted, folder, deep, words, people, year, sort, camera, ids, people_any=False):
     counts = {k: collections.Counter() for k in FACETS}
+    with_whom = collections.Counter()  # each person: the files they are in among those the other filters leave
     kept = []
     inside = folder + "/"
     for item, values in table.order(sort):
@@ -246,8 +254,6 @@ def _find(table, x, wanted, folder, deep, words, people, year, sort, camera, ids
         if words and not all(w in item.path.lower() for w in words):
             continue
         if year and (not item.date or item.date[0] != year):
-            continue
-        if people and not all(p in x.people[item.id] for p in people):
             continue
         if camera and item.camera.lower() != camera:
             continue
@@ -261,12 +267,19 @@ def _find(table, x, wanted, folder, deep, words, people, year, sort, camera, ids
                     break
                 missed = k
         if missed is None:
+            here = x.people[item.id]
+            for p in here:
+                with_whom[p] += 1
+            if people and not (any if people_any else all)(p in here for p in people):
+                continue
             kept.append((item, values))
             for k in FACETS:
                 counts[k][values[k]] += 1
         elif missed:
+            if people and not (any if people_any else all)(p in x.people[item.id] for p in people):
+                continue
             counts[missed][values[missed]] += 1
-    return kept, counts
+    return kept, counts, with_whom
 
 
 def folders(snap, under=""):

@@ -1,6 +1,6 @@
 import "@/styles/photos.css";
 import { Check, Play, Maximize2, ArrowDownUp, Calendar, Camera, CheckSquare, ChevronDown, ChevronRight, Folder, RotateCcw, CircleHelp, Columns3, FolderOpen, SlidersHorizontal, Image as ImageIcon, LayoutGrid, Landmark, List, MapPin, RotateCw, ScanFace, Search, Sparkles, UserRound, Users, X } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { BulkBar, usePicked } from "@/components/Bulk";
 import { Crumbs } from "@/components/Crumbs";
@@ -12,20 +12,21 @@ import { Toast, type Toasted } from "@/components/Toast";
 import { post, request } from "@/lib/api";
 import { fmt, useData, useDismiss, usePersisted, useSmall } from "@/lib/hooks";
 import { usePickGestures, type Mods } from "@/lib/pickGestures";
+import { PeopleFilter } from "@/components/PeopleFilter";
 
 type Value = { id: string; label: string; hint: string; count: number };
 type Facet = { key: string; values: Value[] };
 type File = {
   id: number; path: string; name: string; folder: string; kind: "photo" | "video"; date: string | null;
   /** Each facet's value: place, from, date, faces, filter, turn, shown (browse.FACETS). */
-  is: Record<string, string>; error_m: number | null; faces_n: number; to_name: number;
+  is: Record<string, string>; error_m: number | null; faces_n: number; to_name: number; small_faces?: number;
   people: { key: string; name: string }[]; size: number; duration: number | null; camera: string;
   /** The folder it is in on disk, when it is to be moved to folder (in step 7). */
   moved_from?: string | null;
   /** Quarters turned right here (step 7 writes it). */
   turn: number;
 };
-type Found = { total: number; offset: number; facets: Facet[]; files: File[] };
+type Found = { total: number; offset: number; facets: Facet[]; files: File[]; people?: { key: string; count: number }[] };
 type Person = { key: string; name: string; faces: number[] };
 
 // What each facet is, in a word, with what it means on hover.
@@ -192,7 +193,10 @@ export function PhotosPage({ path }: { path: string }) {
   });
   const turn = (n: number) => { set({ page: n ? String(n + 1) : null }, true); top.current?.scrollIntoView({ block: "start" }); };
   const folderParts = folder ? folder.split("/") : [];
-  const facetGroups = data && <Facets facets={data.facets} q={q} onToggle={toggle} />;
+  const counts = useMemo(() => new Map((data?.people ?? []).map((p) => [p.key, p.count])), [data]);
+  const peopleFilter = <PeopleFilter everyone={everyone} counts={counts} picked={people} any={q.get("any") === "1"}
+    onChange={(next, anyOf) => set({ people: next.join(","), any: anyOf && next.length > 1 ? "1" : null })} />;
+  const facetGroups = data && <Facets facets={data.facets} q={q} onToggle={toggle} after={{ faces: peopleFilter }} />;
   const shownCount = data ? Math.min(data.total, page * size + files.length) : 0;
   return (
     <main className="wrap">
@@ -219,7 +223,6 @@ export function PhotosPage({ path }: { path: string }) {
             <input value={words} onChange={(e) => setWords(e.target.value)} placeholder="Search folder or file names" aria-label="Search folder or file names" autoComplete="off" enterKeyHint="search" />
             {words && <button type="button" className="icon-btn" onClick={() => setWords("")} aria-label="Clear the search" title="Clear the search"><X size={14} /></button>}
           </label>
-          <PersonPick everyone={everyone} exclude={people} onPick={(k) => set({ people: [...people, k].join(",") })} />
         </div>
         <div className="photos-bar">
           <button type="button" className="btn photos-filters-btn" onClick={() => setSheet(true)} aria-haspopup="dialog">
@@ -251,7 +254,7 @@ export function PhotosPage({ path }: { path: string }) {
               <button type="button" className="icon-btn" onClick={() => set({ people: people.filter((x) => x !== k).join(",") })} aria-label={`Not only with ${nameOf(k)}`} title={`Not only with ${nameOf(k)}`}><X size={14} /></button></li>)}
             {chosen.map((c) => <li key={`${c.facet}:${c.value.id}`} className="chosen-chip" title={c.value.hint}><span className="sub">{FACET[c.facet]?.label}:</span> {c.value.label}
               <button type="button" className="icon-btn" onClick={() => toggle(c.facet, c.value.id)} aria-label={`Take away ${FACET[c.facet]?.label}: ${c.value.label}`} title="Take this filter away"><X size={14} /></button></li>)}
-            {any && <li><button type="button" className="link-btn" onClick={() => { setWords(""); writeQuery(new URLSearchParams()); }}>Clear all</button></li>}
+            {any && <li><button type="button" className="link-btn chips-clear" onClick={() => { setWords(""); writeQuery(new URLSearchParams()); }}>Clear all</button></li>}
           </ul>
         )}
         {error && <Problem text={error} />}
@@ -326,7 +329,7 @@ export function PhotosPage({ path }: { path: string }) {
 /** The filters: a group for each (place, date, faces…), each value a chip to tap with how many it gives (the
  * usual way on phones and shops' sites: big targets, the choice seen at a glance). Several in a group: any of
  * them; in different groups: all of them. A closed group says what is chosen in it. What each means: the ⓘ. */
-function Facets({ facets, q, onToggle }: { facets: Facet[]; q: URLSearchParams; onToggle: (facet: string, value: string) => void }) {
+function Facets({ facets, q, onToggle, after = {} }: { facets: Facet[]; q: URLSearchParams; onToggle: (facet: string, value: string) => void; after?: Record<string, React.ReactNode> }) {
   return (
     <div className="facet-groups">
       {facets.map((f) => {
@@ -345,7 +348,8 @@ function Facets({ facets, q, onToggle }: { facets: Facet[]; q: URLSearchParams; 
         );
         return (
           // The tip sits over the header, not in it: a button inside a <summary> (itself a button) is two controls in one.
-          <div key={f.key} className={`facet-slot${info?.hint || values.some((v) => v.hint) ? " tipped" : ""}`}>
+          <Fragment key={f.key}>
+          <div className={`facet-slot${info?.hint || values.some((v) => v.hint) ? " tipped" : ""}`}>
           <details className="facet-group" open={on.length > 0 || ["kind", "place", "date", "faces"].includes(f.key)}>
             <summary>
               <Icon size={16} aria-hidden className="facet-icon" />
@@ -364,6 +368,8 @@ function Facets({ facets, q, onToggle }: { facets: Facet[]; q: URLSearchParams; 
           </details>
           {(info?.hint || values.some((v) => v.hint)) && <span className="facet-about"><Tip text={about} label={info?.label ?? f.key} size={14} /></span>}
           </div>
+          {after[f.key]}
+          </Fragment>
         );
       })}
     </div>
@@ -460,8 +466,13 @@ function Mark({ f, k, small }: { f: File; k: Label; small?: boolean }) {
       return <span className={`mark${f.date ? "" : " warn"}`} title={f.date ? `Taken ${f.date}` : "No date in the file"}><Calendar size={s} aria-hidden />{f.date ?? "No date"}</span>;
     case "faces":
       if (!f.faces_n) return small ? null : <span className="sub">—</span>;
-      return <span className={`mark${f.to_name ? " warn" : ""}`} title={`${f.faces_n} ${f.faces_n === 1 ? "face" : "faces"}${f.to_name ? `, ${f.to_name} to name` : ", all named"}`}>
-        <ScanFace size={s} aria-hidden />{f.to_name === f.faces_n ? `${f.to_name} to name` : `${f.faces_n}${f.to_name ? `, ${f.to_name} to name` : ""}`}</span>;
+      {
+        // Small or blurred faces nobody named count too (said apart: often the background), never as "all named".
+        const left = f.to_name + (f.small_faces ?? 0);
+        const said = f.to_name ? `${f.to_name} to name` : f.small_faces ? `${f.small_faces} small to name` : "";
+        return <span className={`mark${left ? " warn" : ""}`} title={`${f.faces_n} ${f.faces_n === 1 ? "face" : "faces"}${f.to_name ? `, ${f.to_name} to name` : ""}${f.small_faces ? `, ${f.small_faces} small or blurred, not named` : ""}${left ? "" : ", all named"}`}>
+          <ScanFace size={s} aria-hidden />{left === f.faces_n ? said : `${f.faces_n}${said ? `, ${said}` : ""}`}</span>;
+      }
     case "people":
       if (!f.people.length) return small ? null : <span className="sub">—</span>;
       return <span className="mark people" title={f.people.map((p) => p.name).join(", ")}><Users size={s} aria-hidden />
@@ -505,38 +516,6 @@ function LabelPicker({ labels, onChange }: { labels: Set<Label>; onChange: (next
     </div>
   );
 }
-
-/** Only the photos with someone in them: named people, searched. */
-function PersonPick({ everyone, exclude, onPick }: { everyone: Person[]; exclude: string[]; onPick: (key: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
-  const box = useRef<HTMLDivElement>(null);
-  useDismiss(box, open, () => setOpen(false));
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = everyone.filter((p) => p.name && !exclude.includes(p.key) && words.every((w) => p.name.toLowerCase().includes(w))).slice(0, 30);
-  return (
-    <div className="add-to" ref={box}>
-      <button type="button" className="btn small" onClick={() => setOpen(!open)} aria-expanded={open} title="Only the photos someone is in (two people: the photos with both)">
-        <UserRound size={16} aria-hidden />With someone</button>
-      {open && (
-        <div className="add-to-pop" role="dialog" aria-label="Only the photos with someone">
-          <input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Search a name" aria-label="Search a name" />
-          <ul className="name-list in-pop" role="listbox">
-            {shown.map((p) => (
-              <li key={p.key} role="option" aria-selected={false}>
-                <button type="button" onClick={() => { onPick(p.key); setOpen(false); setText(""); }}>
-                  {p.faces[0] !== undefined && <img src={`/api/v1/faces/${p.faces[0]}.jpg?v=2`} alt="" width={32} height={32} />}<span><b>{p.name}</b></span>
-                </button>
-              </li>
-            ))}
-            {shown.length === 0 && <li className="name-list-head">No one named so.</li>}
-          </ul>
-        </div>
-      )}
-    </div>
-  );
-}
-
 
 type Sub = { name: string; path: string; files: number; folders: number };
 

@@ -976,6 +976,32 @@ def remove(connection, key, face_ids, by, not_a_face=False):
                        key=key if not_a_face or key.startswith("p") else f"p{pid}")
 
 
+def from_tree(connection, gramps_id, by):
+    """The person here for someone of the family tree: the one linked to them, or a new one with the tree's name,
+    linked (one change in the history). For naming a face as someone the tree has and the photos don't yet."""
+    from . import tree
+    gramps_id = str(gramps_id or "")
+    with db.transaction(connection):
+        row = connection.execute("SELECT id FROM people WHERE gramps_id = ?", (gramps_id,)).fetchone()
+        if row:
+            return Key(f"p{row['id']}")
+        known = tree.Tree(connection).get(gramps_id)
+        if not known:
+            raise Refused("That person is not in the family tree any more: reload the page.")
+        name = proper(_clean(tree.Tree(connection).name(known), 120))
+        taken = connection.execute("SELECT id, gramps_id FROM people WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
+        if taken and not taken["gramps_id"]:
+            raise Refused(f"There is already a person called {name} here, not linked to the tree: link them on the "
+                          "Family tree page (Named in photos, not in the tree yet), then name the face.")
+        # Its id known first: the history's "before" holds no one there, so Undo takes the new person away again.
+        pid = connection.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM people").fetchone()[0]
+        before = _snap(connection, [pid], [])
+        now = db.now()
+        connection.execute("INSERT INTO people (id, name, gramps_id, created, changed, by_whom) VALUES (?, ?, ?, ?, ?, ?)",
+                           (pid, name if not taken else f"{name} ({gramps_id})", gramps_id, now, now, by))
+        return _record(connection, f"Added {name} from the family tree", by, [pid], [], before, key=f"p{pid}")
+
+
 def set_face(connection, face_id, person, by, new_name=""):
     """One face is this person: person = their key (p12), or new_name for someone new. Taken from whoever it
     was given to (marked not them, so it isn't suggested to them again), and out of the not-sure list."""

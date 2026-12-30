@@ -10,6 +10,7 @@ import { AddToTree } from "@/components/TreeForm";
 import { NotInTree, type MissingData } from "@/components/NotInTree";
 import { DeleteDialog, MergeDialog } from "@/components/TreeFix";
 import { TreeFile } from "@/components/TreeFile";
+import { TreeChecks } from "@/components/TreeChecks";
 import { TreeProfile, TreeSearch, faceSrc, years, type TreeData, type TreeDetail, type TreePerson } from "@/components/TreeBits";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post } from "@/lib/api";
@@ -117,6 +118,7 @@ export function FamilyPage({ path }: { path: string }) {
                 </aside>}
           </div>
         )}
+        {data && <TreeChecks ready={data.ready} onPick={pick} onChanged={reload} />}
         {data && missing.data && <NotInTree data={missing.data} tree={data} openKey={openKey} setOpenKey={setOpenKey}
           onChanged={async () => { await Promise.all([reload(), missing.reload()]); }} />}
       </section>
