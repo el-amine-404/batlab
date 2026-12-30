@@ -370,37 +370,14 @@ def create_app(settings, schedule=True) -> FastAPI:
         small = not big and not huge
         if small and "image/webp" in request.headers.get("accept", ""):
             # The grid's pictures as WebP, a third smaller: made once from the JPEG (and its turn), kept beside it.
-            return Response(_webp(file_id, data, quarters), media_type="image/webp",
+            return Response(faces.small_webp(settings.thumb_cache, file_id, data, quarters), media_type="image/webp",
                             headers={"Cache-Control": "private, max-age=86400", "Vary": "Accept"})
         if quarters:
             # Turned here (step 7 writes the orientation tag): the picture shown turned.
-            data = _turned(data, quarters, "JPEG", quality=88)
+            data = faces.turned(data, quarters, "JPEG", quality=88)
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400", "Vary": "Accept"})
 
-    def _turned(data, quarters, kind, **options):
-        from PIL import Image
-        picture = Image.open(io.BytesIO(data))
-        if quarters:
-            picture = picture.rotate(-90 * quarters, expand=True)
-        out = io.BytesIO()
-        picture.convert("RGB").save(out, kind, **options)
-        return out.getvalue()
 
-    def _webp(file_id, data, quarters):
-        path = os.path.join(settings.thumb_cache, "webp", f"{int(file_id)}-{quarters}.webp")
-        source = os.path.join(settings.thumb_cache, f"{int(file_id)}.jpg")
-        try:
-            if os.path.getmtime(path) >= os.path.getmtime(source):
-                with open(path, "rb") as file:
-                    return file.read()
-        except OSError:
-            pass
-        out = _turned(data, quarters, "WEBP", quality=78, method=4)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path + ".part", "wb") as file:
-            file.write(out)
-        os.replace(path + ".part", path)
-        return out
 
     def _file(c, file_id):
         fixes.ensure(c)

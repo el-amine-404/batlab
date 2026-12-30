@@ -242,6 +242,11 @@ class WebTest(unittest.TestCase):
         c.close()
         self.assertEqual((made["made"], made["failed"]), (1, 1))
         self.assertTrue(os.path.isfile(os.path.join(self.settings.thumb_cache, "1.jpg")))
+        self.assertTrue(os.path.isfile(os.path.join(self.settings.thumb_cache, "webp", "1-0.webp")))
+        c = db.connect(self.settings.database)  # all made: nothing waits, the WebP included
+        again = faces_module.prepare_thumbnails(c, self.settings.library, self.settings.thumb_cache)
+        c.close()
+        self.assertEqual(again["made"], 0)
         self.assertEqual(self.client.get("/api/v1/settings").json(), {"copy_root": ""})
 
     def test_duplicate_choices_need_someone_and_the_page(self):

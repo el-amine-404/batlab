@@ -225,11 +225,40 @@ def thumbnail(connection, library, cache, file_id, big=False):
     return data
 
 
+def turned(data, quarters, kind, **options):
+    """An image's bytes turned by quarters to the right, saved as kind (JPEG, WEBP)."""
+    picture = Image.open(io.BytesIO(data))
+    if quarters:
+        picture = picture.rotate(-90 * quarters, expand=True)
+    out = io.BytesIO()
+    picture.convert("RGB").save(out, kind, **options)
+    return out.getvalue()
+
+
+def small_webp(cache, file_id, data, quarters=0):
+    """The small picture as WebP (a third smaller than the JPEG), turned as asked: made once from the JPEG and
+    kept beside it, made again when the JPEG is newer."""
+    path = os.path.join(cache, "webp", f"{int(file_id)}-{int(quarters)}.webp")
+    try:
+        if os.path.getmtime(path) >= os.path.getmtime(os.path.join(cache, f"{int(file_id)}.jpg")):
+            with open(path, "rb") as file:
+                return file.read()
+    except OSError:
+        pass
+    out = turned(data, quarters, "WEBP", quality=78, method=4)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".part", "wb") as file:
+        file.write(out)
+    os.replace(path + ".part", path)
+    return out
+
+
 def prepare_thumbnails(connection, library, cache, gate=None, progress=None, should_stop=None, log=None):
-    """Cuts the small picture of every photo and video that has none yet, so the page never waits for the disk.
-    A file that can't be read is counted and skipped; the page tries it again when someone looks."""
+    """Cuts the small picture of every photo and video that has none yet (the JPEG and its WebP), so the page never
+    waits for the disk. A file that can't be read is counted and skipped; the page tries it again when someone looks."""
     rows = [r["id"] for r in connection.execute("SELECT id FROM files WHERE present = 1 AND kind IN ('photo', 'video') ORDER BY id")]
-    waiting = [i for i in rows if not os.path.isfile(os.path.join(cache, f"{i}.jpg"))]
+    webp = set(os.listdir(os.path.join(cache, "webp"))) if os.path.isdir(os.path.join(cache, "webp")) else set()
+    waiting = [i for i in rows if f"{i}-0.webp" not in webp or not os.path.isfile(os.path.join(cache, f"{i}.jpg"))]
     made = failed = 0
     had = len(rows) - len(waiting)
     # Counted over every file, those already made included, so the page doesn't seem to start again from 0.
@@ -242,7 +271,9 @@ def prepare_thumbnails(connection, library, cache, gate=None, progress=None, sho
         if gate:
             gate.wait(should_stop)
         try:
-            thumbnail(connection, library, cache, file_id)
+            data = thumbnail(connection, library, cache, file_id)
+            if data:
+                small_webp(cache, file_id, data)
             made += 1
         except Exception as error:  # a broken file: noted, and the run goes on
             failed += 1

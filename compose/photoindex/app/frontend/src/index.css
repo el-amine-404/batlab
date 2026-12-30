@@ -48,7 +48,7 @@ html { scroll-padding-top: 84px; scroll-behavior: smooth; scrollbar-gutter: stab
 .n { font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 .mono { font-family: "Geist Mono Variable", monospace; }
 .wrap { max-width: 1240px; margin: 0 auto; padding: 0 20px; }
-header.top { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 85%, transparent); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+header.top { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 96%, transparent); border-bottom: 1px solid var(--line); }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; padding-block: 12px; }
 .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
 .logo i { width: 34px; height: 34px; border-radius: 10px; background: var(--acc); display: grid; place-items: center; color: var(--card); }
@@ -1101,16 +1101,16 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
 .pick-box:hover .pick-dot { transform: scale(1.08); }
 .photo-grid li:hover .pick-box, .pick-box:focus-visible, .photo-grid li.picked .pick-box { opacity: 1; }
 .photo-grid li.picked .pick-dot { background: var(--acc); border-color: var(--acc); }
-.open-box, .turn-box button { width: 30px; height: 30px; border-radius: 999px; background: rgb(20 20 24 / .5); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.open-box, .turn-box button { width: 30px; height: 30px; border-radius: 999px; background: rgb(20 20 24 / .68); }
 .open-box { position: absolute; z-index: 2; right: 8px; top: 8px; }
 .turn-box { position: absolute; z-index: 2; right: 8px; bottom: 8px; display: flex; gap: 2px; padding: 2px; border-radius: 999px;
-  background: rgb(20 20 24 / .5); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); opacity: 0; transition: opacity .12s; }
-.turn-box button { width: 28px; height: 28px; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  background: rgb(20 20 24 / .68); opacity: 0; transition: opacity .12s; }
+.turn-box button { width: 28px; height: 28px; background: none; }
 .photo-grid li:hover .turn-box, .turn-box:focus-within { opacity: 1; }
 .row-turn button { width: 28px; height: 28px; border-radius: 8px; background: #000b; }
 .turn-box button:hover, .row-turn button:hover, .open-box:hover { background: var(--acc); }
 .photo-video { position: absolute; z-index: 2; left: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600;
-  padding: 3px 8px; border-radius: 999px; background: rgb(20 20 24 / .55); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); color: #fff; }
+  padding: 3px 8px; border-radius: 999px; background: rgb(20 20 24 / .7); color: #fff; }
 /* A phone: the tick always there (lightly), no turning on the picture. */
 @media (hover: none) {
   .pick-box { opacity: 1; }
@@ -1606,7 +1606,7 @@ main:has(.bulk) .photos-foot { padding-bottom: 80px; }
 .lb-facts li.warn { color: var(--acc2); }
 .lb-tools .btn { background: rgba(255,255,255,.07); border-color: transparent; border-radius: 12px; }
 .lb-tools .btn:hover { background: rgba(255,255,255,.14); }
-.zoom-tools .icon-btn, .lightbox .lb-stage .nav { background: rgb(20 20 24 / .45) !important; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.zoom-tools .icon-btn, .lightbox .lb-stage .nav { background: rgb(20 20 24 / .62) !important; }
 @media (hover: none) {
   /* Pinch to zoom: the buttons only once zoomed in (to go back, the small map). */
   .zoom-tools [aria-label="Zoom in"], .zoom-tools [aria-label="Zoom out"] { display: none; }
