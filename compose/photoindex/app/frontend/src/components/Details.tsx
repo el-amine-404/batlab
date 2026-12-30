@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CopyValue } from "@/components/Actions";
 import { Term } from "@/components/Tip";
+import { EYES, Scene3D, type Posture, type SceneDepth, type SceneFace } from "@/components/Scene3D";
 import { Problem } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 
@@ -77,128 +78,89 @@ const rad = (d: number) => (d * Math.PI) / 180;
 const near = (n: number) => (n < 10 ? n.toFixed(1).replace(/\.0$/, "") : String(Math.round(n)));
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
-/** Where the camera was and what it saw, drawn twice: from the side (the height it was held at, how far it was
- * tilted from the horizon, its angle up and down, and where the view meets the ground) and from above (where it
- * faced, its angle across, north). Phones don't record the height: it is set here (1.5 m, about eye level, to
- * start with), and the distances follow. */
+/** Where the camera was and what it saw: in 3D (to turn round), and from above (where it faced, north).
+ * Phones don't record how high they were held: it is worked out from the faces when there are some (each
+ * face's distance from its size, its height above or below the camera from the tilt, and the eyes of someone
+ * sitting at 1.2 m or standing at 1.6 m), else guessed at 1.5 m (about eye level); it can be set by hand, and
+ * the distances on the ground follow. */
 export function CameraSketch({ g, fileId }: { g: Geometry; fileId: number }) {
-  const [height, setHeight] = useState(1.5);
+  const [manual, setManual] = useState<number | null>(null);
+  const [scene, setScene] = useState<{ faces: SceneFace[]; depth: SceneDepth | null } | null>(null);
+  const [postures, setPostures] = useState<Record<number, Posture>>({});
+  useEffect(() => {
+    let live = true;
+    setScene(null); setPostures({}); setManual(null);
+    request<{ faces: SceneFace[]; depth: SceneDepth | null }>(`/files/${fileId}/scene`).then((s) => { if (live) setScene(s); }).catch(() => {});
+    return () => { live = false; };
+  }, [fileId]);
   const across = g.angles?.horizontal ?? null, upDown = g.angles?.vertical ?? null;
   const pitch = g.pitch;
   const words = pitch == null ? "not recorded" : pitch >= 1 ? `${Math.round(pitch)}° up` : pitch <= -1 ? `${Math.round(-pitch)}° down` : "level";
   const v = upDown ?? 50, p = pitch ?? 0;
+  const faces = scene?.faces ?? [];
+  // The picture as shown, and its focal length in pixels (a usual phone's 26 mm when not recorded).
+  const W = g.width ?? 4032, H = g.height ?? 3024;
+  const F = ((g.focal35 ?? 26) * Math.hypot(W, H)) / Math.hypot(36, 24);
+  // Sitting or standing: as said here, else as a camera at eye level would see them (a face well below it sits).
+  const posture = (f: SceneFace): Posture => postures[f.id] ?? (1.5 + f.up < 1.4 ? "sitting" : "standing");
+  const fromFaces = pitch != null && faces.length
+    ? (() => { const all = faces.map((f) => EYES[posture(f)] - f.up).sort((a, b) => a - b); return Math.max(0.2, Math.min(20, all[Math.floor(all.length / 2)])); })()
+    : null;
+  const height = manual ?? fromFaces ?? 1.5;
   // Along the ground, ahead: where a ray at that angle (from the horizon, + up) from the camera meets it.
   const meets = (deg: number) => (deg < -0.3 ? height / Math.tan(rad(-deg)) : null);
   const middle = pitch != null ? meets(p) : null;
   const nearest = pitch != null && upDown != null ? meets(p - v / 2) : null;
   const farthest = pitch != null && upDown != null ? meets(p + v / 2) : null;
+  const people = useMemo(() => faces.map((f, i) => ({ face: f, posture: posture(f), label: f.name || `Person ${i + 1}` })),
+    [faces, postures]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sorted = [...faces].sort((a, b) => a.distance - b.distance);
+  const d = scene?.depth;
+  const depthRange = d ? (() => { const cm = d.cm.filter((x) => x > 0).sort((a, b) => a - b); return cm.length ? [cm[Math.floor(cm.length * 0.02)], cm[Math.floor(cm.length * 0.98)]] : null; })() : null;
   return (
     <section className="details-sec sketch">
       <h3><Camera size={15} aria-hidden /> How the camera saw it</h3>
       <div className="sketch-views">
-        <Scene fileId={fileId} height={height} pitch={p} across={across ?? 63} upDown={upDown ?? 48} known={upDown != null} front={g.front} tilted={pitch != null} />
+        <Scene3D fileId={fileId} height={height} pitch={p} tilt={g.tilt ?? 0} tilted={pitch != null} front={g.front} direction={g.direction}
+          width={W} heightPx={H} focal={F} known={upDown != null} people={people} depth={d ?? null} />
         {(g.direction != null || across != null) && <TopView direction={g.direction} across={across ?? 60} known={across != null} front={g.front} />}
       </div>
       <ul className="sketch-facts">
-        <li><Term tip="How far above or below the horizon the camera pointed, from the phone's motion sensor (the dashed line is level)">Tilt</Term><b>{words}</b></li>
-        <li><Term tip="How wide the camera saw: from side to side, and from top to bottom (worked out from the focal length)">Angle of view</Term>
+        <li><Term tip="How far above or below the horizon the camera pointed: from the phone's motion sensor, which feels which way is down (gravity). Straight up, gravity runs along the phone's edge; tipped forward, part of it goes through the screen: the tilt is the arc sine of that part.">Tilt</Term><b>{words}</b></li>
+        <li><Term tip="How wide the camera saw. A 35 mm frame is 36 × 24 mm; with the lens's 35 mm equivalent focal length f, the angle across is 2 × arctan(width ÷ 2f), and the same up and down.">Angle of view</Term>
           <b>{across != null && upDown != null ? `${across}° across × ${upDown}° up and down` : "not recorded"}</b></li>
         {g.direction != null && <li><Term tip="Where the camera pointed, from the phone's compass: 0° north, 90° east, 180° south, 270° west">Facing</Term>
           <b>{COMPASS[Math.round(g.direction / 45) % 8]} ({Math.round(g.direction)}°)</b></li>}
-        {middle != null && <li><Term tip="Where the middle of the picture meets the ground, if the camera was held at the height set below">Middle of the picture</Term><b>{near(middle)} m ahead</b></li>}
-        {nearest != null && <li><Term tip="The nearest ground in the picture (its bottom edge), at that height">Nearest ground seen</Term><b>{near(nearest)} m ahead</b></li>}
-        {pitch != null && upDown != null && <li><Term tip="The top of the picture: on the ground that far ahead, or above the horizon (the sky, the buildings)">Top of the picture</Term>
+        {middle != null && <li><Term tip="Where the middle of the picture meets the ground: the height ÷ tan(the tilt)">Middle of the picture</Term><b>{near(middle)} m ahead</b></li>}
+        {nearest != null && <li><Term tip="The nearest ground in the picture (its bottom edge): the height ÷ tan(the tilt + half the angle up and down)">Nearest ground seen</Term><b>{near(nearest)} m ahead</b></li>}
+        {pitch != null && upDown != null && <li><Term tip="The top of the picture: on the ground that far ahead, or above the horizon (the sky, the walls, the buildings)">Top of the picture</Term>
           <b>{farthest != null ? `ground ${near(farthest)} m ahead` : "above the horizon"}</b></li>}
+        {d && depthRange && <li><Term tip={`Recent iPhones keep a depth image beside the photo: how near each part is (from the two lenses, or the LiDAR on Pro models). Apple marks its scale as not exact, so it is ${d.scaled === "faces" ? `scaled to the faces' distances (× ${d.scale})` : "taken as it is (no face to scale it to)"}. The sky is left out.`}>Depth image</Term>
+          <b>{near(depthRange[0] / 100)} to {near(depthRange[1] / 100)} m</b><span className="sub">{d.scaled === "faces" ? "scaled to the faces" : "the phone's own scale"}</span></li>}
       </ul>
-      {(
-        <label className="sketch-height">
-          <Term tip="Phones don't record how high they were held: the altitude in the file is above the sea, often 10–30 m off. Set the height to see where the view meets the ground.">Held at</Term>
-          <input type="range" min={0.2} max={20} step={0.1} value={height} onChange={(e) => setHeight(Number(e.target.value))} aria-label="Height above the ground, in metres" />
-          <b className="n">{near(height)} m</b><span className="sub">{height === 1.5 ? "a guess: about eye level" : "set by you"}</span>
-        </label>
+      {sorted.length > 0 && (
+        <div className="sketch-people">
+          <Term tip="From the size of each face: eyes about 6.3 cm apart (or, turned away, a face about 13.6 cm wide). With the focal length in pixels f, something W metres wide and w pixels wide is f × W ÷ w metres away. About ±20%; children look farther than they are.">How far each one was</Term>
+          <ul>
+            {sorted.map((f) => { const one = people.find((x) => x.face.id === f.id)!; return (
+              <li key={f.id}>
+                <span className="who">{one.label}</span><b className="n">{near(f.distance)} m</b>
+                <span className="sub">{f.how === "eyes" ? "from the eyes" : "from the face's width"}{pitch != null ? `, ${near(Math.abs(f.up))} m ${f.up < 0 ? "below" : "above"} the camera` : ""}</span>
+                {pitch != null && <select className="sel-sm" value={one.posture} aria-label={`${one.label}: standing or sitting`}
+                  onChange={(e) => setPostures((all) => ({ ...all, [f.id]: e.target.value as Posture }))}>
+                  <option value="sitting">sitting</option><option value="standing">standing</option></select>}
+              </li>); })}
+          </ul>
+        </div>
       )}
+      <label className="sketch-height">
+        <Term tip={fromFaces != null ? "Worked out from the faces: each one's eyes are at 1.2 m sitting or 1.6 m standing, and the tilt says how far below or above the camera they were; the camera's height is the middle of what they say. Change who sits or stands above, or set it by hand." : "Phones don't record how high they were held: the altitude in the file is above the sea, often 10–30 m off. Set the height to see where the view meets the ground."}>Held at</Term>
+        <input type="range" min={0.2} max={20} step={0.05} value={height} onChange={(e) => setManual(Number(e.target.value))} aria-label="Height above the ground, in metres" />
+        <b className="n">{near(height)} m</b>
+        <span className="sub">{manual != null ? "set by you" : fromFaces != null ? `worked out from ${faces.length === 1 ? "the face" : `${faces.length} faces`}` : "a guess: about eye level"}</span>
+        {manual != null && fromFaces != null && <button type="button" className="link-btn" onClick={() => setManual(null)}>From the faces again</button>}
+      </label>
     </section>
-  );
-}
-
-/** The scene in 3D, seen from the side and a little above: the ground (a grid of 1 m squares), the one
- * holding the camera (1.75 m, for scale; a pole when it was held higher), the view as a pyramid, and the photo
- * itself at its far end, as the camera saw it. The front camera faces the one holding it: they stand in it. */
-function Scene({ fileId, height, pitch, across, upDown, known, front, tilted }: {
-  fileId: number; height: number; pitch: number; across: number; upDown: number; known: boolean; front: boolean; tilted: boolean;
-}) {
-  // World: x ahead (the way the camera faced), y to its left, z up, in metres; the camera at (0, 0, height).
-  const yaw = rad(32), el = rad(18);
-  const P = (x: number, y: number, z: number): [number, number] => {
-    const x1 = x * Math.cos(yaw) - y * Math.sin(yaw), y1 = x * Math.sin(yaw) + y * Math.cos(yaw);
-    return [x1 * 40, -(z * Math.cos(el) + y1 * Math.sin(el)) * 40];
-  };
-  const f = [Math.cos(rad(pitch)), 0, Math.sin(rad(pitch))], r = [0, -1, 0], u = [-Math.sin(rad(pitch)), 0, Math.cos(rad(pitch))];
-  // Where the middle of the view meets the ground, if it does.
-  const hit = pitch < -0.5 ? height / Math.tan(rad(-pitch)) : null;
-  const D = front ? 1.6 : Math.min(4, Math.max(1.8, hit != null ? hit * 0.7 : 3.2));
-  const hw = D * Math.tan(rad(across / 2)), hh = D * Math.tan(rad(upDown / 2));
-  const at = (a: number, b: number): [number, number, number] =>
-    [D * f[0] + a * hw * r[0] + b * hh * u[0], a * hw * r[1], height + D * f[2] + a * hw * r[2] + b * hh * u[2]];
-  const corners = [at(-1, 1), at(1, 1), at(1, -1), at(-1, -1)];
-  const cam = P(0, 0, height);
-  const reach = Math.max(5, Math.min(12, (hit ?? 4) * 1.25, D + 2));
-  const xs = Array.from({ length: Math.floor(reach) + 3 }, (_, i) => i - 2);
-  const ys = [-3, -2, -1, 0, 1, 2, 3];
-  const pts = [...corners.map((c) => P(...c)), cam, P(-2, -3, 0), P(-2, 3, 0), P(reach, -3, 0), P(reach, 3, 0), P(0, 0, Math.max(1.9, height + 0.3))];
-  const minX = Math.min(...pts.map((p) => p[0])) - 14, maxX = Math.max(...pts.map((p) => p[0])) + 14;
-  const minY = Math.min(...pts.map((p) => p[1])) - 14, maxY = Math.max(...pts.map((p) => p[1])) + 14;
-  // The photo on the pyramid's far end: a rectangle seen at a slant is a parallelogram, which an affine
-  // transform draws exactly.
-  const tl = P(...corners[0]), tr = P(...corners[1]), bl = P(...corners[3]);
-  const matrix = `matrix(${tr[0] - tl[0]},${tr[1] - tl[1]},${bl[0] - tl[0]},${bl[1] - tl[1]},${tl[0]},${tl[1]})`;
-  const poly = (list: [number, number][]) => list.map((p) => p.join(",")).join(" ");
-  // The one holding it: behind the camera, or in front of it (a selfie), facing it.
-  const px = front ? 0.55 : -0.35;
-  const held = height <= 2.1;
-  const person = (x: number) => {
-    const hip = P(x, 0, 0.95), neck = P(x, 0, 1.5), head = P(x, 0, 1.63);
-    const legL = P(x, 0.14, 0), legR = P(x, -0.14, 0);
-    const hand = P(front ? 0.05 : 0, 0, height);
-    return (
-      <g className="sk-person">
-        <line x1={hip[0]} y1={hip[1]} x2={legL[0]} y2={legL[1]} /><line x1={hip[0]} y1={hip[1]} x2={legR[0]} y2={legR[1]} />
-        <line x1={hip[0]} y1={hip[1]} x2={neck[0]} y2={neck[1]} />
-        {held && <line x1={(neck[0] * 3 + hip[0]) / 4} y1={(neck[1] * 3 + hip[1]) / 4} x2={hand[0]} y2={hand[1]} />}
-        <circle cx={head[0]} cy={head[1]} r={5.5} />
-        <title>Someone 1.75 m tall, for scale</title>
-      </g>
-    );
-  };
-  const g0 = P(hit ?? 0, 0, 0);
-  return (
-    <figure className="sketch-view sketch-scene">
-      <svg viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`} role="img"
-        aria-label={`The camera ${near(height)} m above the ground, ${tilted ? `pointing ${Math.abs(Math.round(pitch))}° ${pitch < 0 ? "down" : "up"}` : "its tilt not recorded"}, seeing ${Math.round(across)}° across${front ? ", the front camera, facing the one holding it" : ""}`}>
-        <defs>
-          <linearGradient id={`sky${fileId}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" className="sk-sky1" /><stop offset="1" className="sk-sky2" /></linearGradient>
-        </defs>
-        <rect x={minX} y={minY} width={maxX - minX} height={maxY - minY} fill={`url(#sky${fileId})`} />
-        <polygon className="sk-floor" points={poly([P(-2, -3, 0), P(reach, -3, 0), P(reach, 3, 0), P(-2, 3, 0)])} />
-        {xs.map((x) => { const a = P(x, -3, 0), b = P(x, 3, 0); return <line key={`x${x}`} className="sk-grid" x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} />; })}
-        {ys.map((y) => { const a = P(-2, y, 0), b = P(reach, y, 0); return <line key={`y${y}`} className="sk-grid" x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} />; })}
-        {!held && (() => { const a = P(0, 0, 0); return <line className="sk-pole" x1={a[0]} y1={a[1]} x2={cam[0]} y2={cam[1]} />; })()}
-        {front && person(px)}
-        <polygon className="sk-view" points={poly([cam, P(...corners[0]), P(...corners[1])])} />
-        <polygon className="sk-view" points={poly([cam, P(...corners[1]), P(...corners[2])])} />
-        <polygon className="sk-view" points={poly([cam, P(...corners[3]), P(...corners[0])])} />
-        <polygon className="sk-frame" points={poly(corners.map((c) => P(...c)))} />
-        {corners.map((c, i) => { const p = P(...c); return <line key={i} className={known ? "sk-edge" : "sk-edge guess"} x1={cam[0]} y1={cam[1]} x2={p[0]} y2={p[1]} />; })}
-        <polygon className="sk-view lower" points={poly([cam, P(...corners[2]), P(...corners[3])])} />
-        <image href={`/api/v1/files/${fileId}/thumb.jpg`} x={0} y={0} width={1} height={1} preserveAspectRatio="none" transform={matrix} />
-        <polygon className="sk-frame" points={poly(corners.map((c) => P(...c)))} />
-        {hit != null && hit < reach && <><line className="sk-mid" x1={cam[0]} y1={cam[1]} x2={g0[0]} y2={g0[1]} /><circle className="sk-dot" cx={g0[0]} cy={g0[1]} r={3.5} /></>}
-        {!front && person(px)}
-        <circle className="sk-cam" cx={cam[0]} cy={cam[1]} r={4} />
-      </svg>
-      <figcaption>{held ? "Someone 1.75 m tall holds the camera" : `The camera ${near(height)} m up`}; squares of 1 m
-        {hit != null && hit < reach ? "; the dot is where the middle of the photo meets the ground" : ""}{tilted ? "" : " (the tilt isn't recorded: drawn level)"}</figcaption>
-    </figure>
   );
 }
 

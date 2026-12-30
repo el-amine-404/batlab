@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import addfaces, borders, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
+from . import addfaces, borders, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -403,6 +403,19 @@ def create_app(settings, schedule=True) -> FastAPI:
                 seen_details.pop(next(iter(seen_details)))
             seen_details[(file_id, stamp)] = out
         return out
+
+    @api.get("/files/{file_id}/scene", tags=["Library"])
+    def file_scene(file_id: int):
+        """What was in front of the camera, in metres: each face placed (its distance from its size, ahead, left
+        and up from the camera), and for photos that keep one (recent iPhones), the depth image, small, in
+        centimetres along the camera's axis, scaled to the faces."""
+        geometry = file_details(file_id).get("geometry")
+        c = connection()
+        try:
+            row = _file(c, file_id)
+            return scene.of_file(c, settings.library, row, geometry)
+        finally:
+            c.close()
 
     @api.get("/files/{file_id}/video", tags=["Library"])
     def file_video(file_id: int):

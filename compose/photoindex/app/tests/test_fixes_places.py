@@ -2,13 +2,14 @@
 read from pasted links; saved places; a device's specs; which videos get a copy made ahead. Made-up data only."""
 import io
 import json
+import math
 import os
 import shutil
 import tempfile
 import unittest
 import urllib.error
 
-from photoindex import browse, dashboard, db, details, devices, fixes, myplaces, nearby, people, play
+from photoindex import scene, browse, dashboard, db, details, devices, fixes, myplaces, nearby, people, play
 from tests.test_dashboard import add
 
 
@@ -152,6 +153,29 @@ class DevicesTest(unittest.TestCase):
         self.assertEqual(devices.specs(text), [
             {"label": "Released", "value": "2019-02-25"}, {"label": "Software", "value": "Original: Android 9; Current: Android 11"},
             {"label": "Chip", "value": "Exynos 9610"}, {"label": "Memory", "value": "4 GB, 6 GB"}, {"label": "Weight", "value": "166 g"}])
+
+
+class SceneTest(unittest.TestCase):
+    def test_a_face_far_away_by_its_size_and_placed_by_the_tilt(self):
+        f = scene.focal_px(24, 4032, 3024)
+        self.assertAlmostEqual(f, 24 * 5040 / math.hypot(36, 24), places=3)
+        # Eyes 6.3 cm apart seen 100 px apart, in the middle: f * 0.063 / 100 metres ahead.
+        eyes = [[0.5 - 50 / 4032, 0.5], [0.5 + 50 / 4032, 0.5], [0.5, 0.53], [0.49, 0.56], [0.51, 0.56]]
+        one = scene.face((0.5 - 108 / 4032, 0.45, 0.5 + 108 / 4032, 0.6), eyes, 4032, 3024, f)
+        self.assertEqual(one["how"], "eyes")
+        self.assertAlmostEqual(one["z"], f * 0.063 / 100, places=3)
+        # Turned away (the nose off to one side): from the box's width instead.
+        turned = [[0.49, 0.5], [0.5, 0.5], [0.53, 0.53], [0.49, 0.56], [0.51, 0.56]]
+        self.assertEqual(scene.face((0.45, 0.45, 0.55, 0.6), turned, 4032, 3024, f)["how"], "face")
+        # Level: straight ahead; 30 degrees down: ahead cos 30, below sin 30.
+        self.assertEqual(tuple(round(v, 6) for v in scene.place(0, 0, 2, 0, 0)), (2, 0, 0))
+        ahead, left, up = scene.place(0, 0, 2, -30, 0)
+        self.assertAlmostEqual(ahead, 2 * math.cos(math.radians(30)))
+        self.assertAlmostEqual(up, -1)
+        # Right of the middle is to the right (negative left); lower in the picture is lower in the room.
+        self.assertLess(scene.place(1, 0, 2, 0, 0)[1], 0)
+        self.assertLess(scene.place(0, 1, 2, 0, 0)[2], 0)
+        self.assertIsNone(scene.depth_of("/nowhere/a.jpg", [], {}))
 
 
 class HandWrittenDevicesTest(unittest.TestCase):

@@ -309,6 +309,27 @@ picture once zoomed). All of it in the history.
   keeps it anyway (source `box`). Draw several boxes, then name each; "Find more faces" lists the less sure ones
   in the whole photo (and its quarters) to add one by one or all.
 
+### How the camera saw it, in 3D
+
+A photo's Details draw the scene in 3D (`Scene3D.tsx`, on a canvas, no library): drag to turn it round,
+pinch or scroll to come nearer, or jump to Side, Above, Behind or From the ground. It turns by itself until
+touched (not when the system asks for less motion).
+
+- **Angles**, from the photo's tags: the angle of view from the 35 mm equivalent focal length
+  (2 × arctan(36 ÷ 2f) across), the tilt and the horizon from Apple's AccelerationVector (where gravity
+  points inside the phone), the facing from the compass (GPSImgDirection).
+- **People** (`scene.py`, `GET /files/{id}/scene`): each face's distance from its size, f × 6.3 cm ÷ the
+  eyes' distance in pixels (or × 13.6 cm ÷ the box's width when it is turned: the face finder's box is 2.15
+  times the eyes' distance, measured on the library), f being the focal length in pixels; then placed by its
+  direction in the picture and the tilt. About ±20%; children look farther than they are.
+- **The camera's height**, which no phone records: from the faces (eyes at 1.2 m sitting, 1.6 m standing,
+  each person's posture can be changed), else 1.5 m; or set by hand. The ground distances follow
+  (height ÷ tan(angle below the horizon)). The floor in the depth image was tried and left out: portraits
+  don't show it, and a table or the sky passed for it.
+- **Depth**: recent iPhone HEIC photos keep a depth image (HEIF depth, as disparity; Apple marks it
+  "relative"). It is read with pillow-heif, made small (128 px), scaled to the faces' distances, the sky
+  (Apple's sky matte) left out, and drawn as points in the photo's colours; tap one for its distance.
+
 ### Where someone is known from (organizations)
 
 - `circles.py`, tables `circles`, `circle_members`, `circle_different`: organizations, as circles: a school
