@@ -1613,3 +1613,71 @@ main:has(.bulk) .photos-foot { padding-bottom: 80px; }
   .lb-toggle .tip { position: absolute; top: 2px; right: 2px; }
   .lightbox .lb-stage .nav { width: 34px; height: 34px; }
 }
+
+/* ---- The header: an app bar. On a phone 56 px, its buttons plain (no frames), all 40 px, the same space
+ * round them; on a wide screen the logo, the pages, the temperature and the account in one line. ---- */
+header.top .bar { flex-wrap: nowrap; gap: 8px 16px; min-height: 64px; padding-block: 10px; }
+.acct-btn { width: 40px; height: 40px; min-height: 0; padding: 0; justify-content: center; border-radius: 999px; flex: none; }
+header.top .btn-chip { height: 36px; padding: 0 12px; font-size: 13.5px; }
+@media (max-width: 1100px) {
+  header.top .bar { min-height: 56px; padding-block: 8px; gap: 6px; }
+  .sections-btn { width: 40px; height: 40px; border: 0; background: transparent; border-radius: 999px; margin-inline-end: 2px; }
+  .sections-btn:hover, .sections-btn[aria-expanded="true"] { background: var(--soft); }
+  .acct-btn { border: 0; background: transparent; }
+  .acct-btn:hover, .acct-btn[aria-expanded="true"] { background: var(--soft); }
+  header.top .btn-chip { height: 32px; padding: 0 10px; border: 0; background: var(--soft); font-size: 13px; gap: 5px; }
+  .bar .logo { gap: 8px; font-size: 17px; }
+  .bar .logo i { width: 30px; height: 30px; border-radius: 9px; }
+}
+@media (max-width: 600px) {
+  .wrap { padding: 0 16px; }
+  header.top .wrap.bar { padding: 8px 10px; }
+  main.wrap { padding-top: 16px; }
+  /* The Photos page on a phone: the whole screen, not a card in the screen (a frame inside a frame). */
+  .card.photos-page { background: none; border: 0; border-radius: 0; padding: 0; }
+}
+
+/* ---- The filters: groups that open and close, each value a chip with its count. ---- */
+.facet-groups { gap: 0; }
+.facet-group { border-bottom: 1px solid var(--line); padding: 2px 0 6px; }
+.facet-group:not([open]) { padding-bottom: 2px; }
+.facet-group summary { gap: 10px; padding: 10px 2px; min-height: 44px; font-size: 14.5px; }
+.facet-icon { color: var(--muted); flex: none; }
+.facet-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.facet-chosen { font-weight: 500; font-size: 12.5px; color: var(--acc); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.facet-group[open] .facet-chosen { display: none; }
+.facet-about { display: inline-flex; color: var(--muted); }
+.facet-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 2px 8px; }
+.fchip { min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--soft); color: var(--ink);
+  font-size: 13.5px; font-weight: 500; gap: 6px; display: inline-flex; align-items: center; transition: background .12s, border-color .12s; }
+.fchip:hover { border-color: color-mix(in srgb, var(--acc) 60%, var(--line)); background: var(--soft); }
+.fchip-n { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.fchip.on { background: color-mix(in srgb, var(--acc) 20%, var(--card)); border-color: var(--acc); color: var(--ink); font-weight: 600; }
+.fchip.on .fchip-n { color: var(--ink); opacity: .7; }
+/* The sheet on a phone: a handle, the title and Clear in its head. */
+.filter-sheet { border-radius: 20px 20px 0 0; }
+.filter-sheet-head { position: relative; padding: 18px 16px 12px; }
+.filter-sheet-head::before { content: ""; position: absolute; top: 7px; left: 50%; width: 38px; height: 4px; margin-left: -19px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 22%, transparent); }
+.filter-sheet-head b { font-size: 17px; }
+.filter-sheet-body { padding: 4px 16px 16px; }
+.filter-sheet-foot .btn { border-radius: 12px; }
+.photos-top:empty { display: none; }
+.photos-main > .photos-pick { margin-top: 0; }
+/* The tools on a phone: one row (Filters, the sort, the labels and the view as icons), the count under it. */
+@media (max-width: 640px) {
+  .photos-bar { flex-wrap: wrap; gap: 8px; }
+  .photos-bar .photos-filters-btn { padding: 0 12px; min-height: 42px; border-radius: 12px; }
+  .photos-sort { flex: 1 1 0; min-width: 0; }
+  .photos-sort > svg { display: none; }
+  .photos-view { gap: 6px; }
+  .photos-view .label-picker > button, .photos-view > :first-child > button { font-size: 0; gap: 0; width: 42px; min-height: 42px; padding: 0; justify-content: center; border-radius: 12px; }
+  .photos-view .seg button { min-height: 34px; }
+}
+@media (max-width: 640px) {
+  .photos-bar .photos-filters-btn { order: 1; }
+  .photos-bar .photos-sort { order: 2; flex: 1 1 calc(100% - 150px); }
+  .photos-sort > svg { display: inline; }
+  .photos-bar .photos-count { order: 3; flex: 1 1 auto; flex-basis: auto; align-self: center; }
+  .photos-bar .photos-view { order: 4; }
+}
+@media (max-width: 640px) { .photos-bar .photos-count { flex: 1 1 45%; } }

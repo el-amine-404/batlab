@@ -124,8 +124,7 @@ function Header({ me, job, heat, p, onSignedOut }: { me: Me; job: Job | null; he
         <Sections />
         <HeatChip heat={heat} job={job} p={p} />
         <div className="menu" ref={menu}>
-          <button aria-label="Account and sign out" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}
-            style={{ width: 44, padding: 0, justifyContent: "center", borderRadius: 99 }}>
+          <button className="acct-btn" aria-label="Account and sign out" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
             <User size={18} aria-hidden />
           </button>
           {open && (

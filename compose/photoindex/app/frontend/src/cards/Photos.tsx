@@ -335,8 +335,9 @@ export function PhotosPage({ path }: { path: string }) {
   );
 }
 
-/** The filters: a group for each (place, date, faces…), each a list of checkboxes with how many each gives.
- * Several in a group: any of them; in different groups: all of them. A group with one on starts open. */
+/** The filters: a group for each (place, date, faces…), each value a chip to tap with how many it gives (the
+ * usual way on phones and shops' sites: big targets, the choice seen at a glance). Several in a group: any of
+ * them; in different groups: all of them. A closed group says what is chosen in it. What each means: the ⓘ. */
 function Facets({ facets, q, onToggle }: { facets: Facet[]; q: URLSearchParams; onToggle: (facet: string, value: string) => void }) {
   return (
     <div className="facet-groups">
@@ -346,26 +347,29 @@ function Facets({ facets, q, onToggle }: { facets: Facet[]; q: URLSearchParams; 
         const values = f.values.filter((v) => v.count > 0 || on.includes(v.id));
         if (!values.length) return null;
         const Icon = info?.icon ?? CircleHelp;
+        const chosen = values.filter((v) => on.includes(v.id)).map((v) => v.label);
+        const about = (
+          <>{info?.hint && <p style={{ margin: "0 0 6px" }}>{info.hint}</p>}
+            {values.some((v) => v.hint) && <ul style={{ margin: 0, paddingLeft: 16 }}>{values.filter((v) => v.hint).map((v) => <li key={v.id}><b>{v.label}</b>: {v.hint}</li>)}</ul>}</>
+        );
         return (
           <details key={f.key} className="facet-group" open={on.length > 0 || ["kind", "place", "date", "faces"].includes(f.key)}>
             <summary>
-              <Icon size={15} aria-hidden /><span>{info?.label ?? f.key}</span>
-              {on.length > 0 && <span className="count-badge">{on.length}</span>}
+              <Icon size={16} aria-hidden className="facet-icon" />
+              <span className="facet-title">{info?.label ?? f.key}<span className="facet-chosen">{chosen.join(", ")}</span></span>
+              {(info?.hint || values.some((v) => v.hint)) && <span className="facet-about" onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>
+                <Tip text={about} label={info?.label ?? f.key} size={14} /></span>}
               <ChevronDown size={16} className="facet-open" aria-hidden />
             </summary>
-            {info?.hint && <p className="facet-hint">{info.hint}</p>}
-            <ul>
+            <div className="facet-chips" role="group" aria-label={info?.label ?? f.key}>
               {values.map((v) => (
-                <li key={v.id}>
-                  <label className={`facet-row${on.includes(v.id) ? " on" : ""}`}>
-                    <input type="checkbox" checked={on.includes(v.id)} onChange={() => onToggle(f.key, v.id)} />
-                    <span className="facet-label">{v.label}</span>
-                    <span className="facet-n">{fmt(v.count)}</span>
-                  </label>
-                  {v.hint && <Tip text={v.hint} label={v.label} size={13} />}
-                </li>
+                <button key={v.id} type="button" className={`fchip${on.includes(v.id) ? " on" : ""}`} aria-pressed={on.includes(v.id)}
+                  onClick={() => onToggle(f.key, v.id)} title={v.hint || undefined}>
+                  {on.includes(v.id) && <Check size={14} strokeWidth={2.6} aria-hidden />}
+                  <span>{v.label}</span><span className="fchip-n">{fmt(v.count)}</span>
+                </button>
               ))}
-            </ul>
+            </div>
           </details>
         );
       })}
