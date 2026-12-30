@@ -1,4 +1,4 @@
-import { Calendar, Check, Eye, FolderInput, MapPin, RotateCcw, RotateCw, UserPlus, X } from "lucide-react";
+import { Calendar, Check, Eye, FolderInput, MapPin, RotateCcw, RotateCw, Trash2, UserPlus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { MoveTo } from "@/components/MoveTo";
@@ -48,11 +48,11 @@ export function BulkBar({ picked, onClear, onDone, onlyPicked, onOnlyPicked, eve
   const [busy, setBusy] = useState(false);
   const files = [...picked];
   const n = files.length;
-  const run = async (path: string, body: object) => {
+  const run = async (path: string, body: object, then?: () => void) => {
     setBusy(true); setProblem(null);
     try {
       const out = await post<{ what: string; change?: number | null }>(path, { files, ...body });
-      setPanel(null); onDone(`${out.what || "Done"}.`, out.change);
+      setPanel(null); then?.(); onDone(`${out.what || "Done"}.`, out.change);
     } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
   };
   if (!n) return null;
@@ -79,8 +79,10 @@ export function BulkBar({ picked, onClear, onDone, onlyPicked, onOnlyPicked, eve
         <button type="button" className="btn small" disabled={busy} onClick={() => run("/files/turn", { quarters: 1, relative: true })} title="Turn them all a quarter right (R)" aria-label="Turn right"><RotateCw size={15} aria-hidden /></button>
         <button type="button" className={`btn small${panel === "people" ? " primary" : ""}`} onClick={() => setPanel(panel === "people" ? null : "people")}><UserPlus size={15} aria-hidden /><span className="bulk-word">People</span></button>
         <button type="button" className={`btn small${panel === "move" ? " primary" : ""}`} onClick={() => setPanel(panel === "move" ? null : "move")} title="Move them to another folder (checked first; the History undoes it)"><FolderInput size={15} aria-hidden /><span className="bulk-word">Move</span></button>
-        <button type="button" className={`btn small ghost${onlyPicked ? " on" : ""}`} onClick={() => onOnlyPicked(!onlyPicked)} aria-pressed={onlyPicked} title="Show only the picked ones"><Eye size={15} aria-hidden /><span className="bulk-word">{onlyPicked ? "Show all" : "Only these"}</span></button>
-        <button type="button" className="btn small ghost" onClick={() => { setPanel(null); onClear(); }} title="Clear selection"><X size={15} aria-hidden /><span className="bulk-word">Clear</span></button>
+        <button type="button" className="btn small" disabled={busy} onClick={() => run("/files/trash", {}, onClear)} aria-label="Delete"
+          title="Put them in the trash (Delete): shown nowhere at once, Undo puts them back; the files stay on disk until you empty the trash and step 7 deletes them"><Trash2 size={15} aria-hidden /><span className="bulk-word">Delete</span></button>
+        <button type="button" className={`btn small ghost bulk-soft${onlyPicked ? " on" : ""}`} onClick={() => onOnlyPicked(!onlyPicked)} aria-pressed={onlyPicked} aria-label={onlyPicked ? "Show all" : "Only these"} title="Show only the picked ones"><Eye size={15} aria-hidden /><span className="bulk-word">{onlyPicked ? "Show all" : "Only these"}</span></button>
+        <button type="button" className="btn small ghost bulk-soft" onClick={() => { setPanel(null); onClear(); }} title="Clear selection" aria-label="Clear"><X size={15} aria-hidden /><span className="bulk-word">Clear</span></button>
       </div>
     </div>
   );

@@ -25,14 +25,37 @@ export function useData<T>(path: string | null, every = 60_000) {
   return { data, error, reload: load };
 }
 
+export type Theme = "system" | "light" | "dark";
+const THEME_KEY = "photos:theme";
+const DEVICE_DARK = "(prefers-color-scheme: dark)";
+
+/** The theme chosen (System, Light, Dark), and a setter: put on <html data-theme> at once (public/theme.js did
+ * it before the first paint) and kept in this browser. */
+export function themeChosen(): Theme {
+  const t = localStorage.getItem(THEME_KEY);
+  return t === "light" || t === "dark" ? t : "system";
+}
+export function setTheme(t: Theme) {
+  if (t === "system") localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, t);
+  applyTheme();
+}
+function applyTheme() {
+  const t = themeChosen();
+  const dark = t === "dark" || (t === "system" && matchMedia(DEVICE_DARK).matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+
+/** Whether the dark theme is on: follows the switch, and the device while the switch says System. */
 export function useDark() {
-  const query = "(prefers-color-scheme: dark)";
-  const [dark, setDark] = useState(() => matchMedia(query).matches);
+  const read = () => document.documentElement.dataset.theme === "dark";
+  const [dark, setDark] = useState(read);
   useEffect(() => {
-    const media = matchMedia(query);
-    const changed = () => setDark(media.matches);
-    media.addEventListener("change", changed);
-    return () => media.removeEventListener("change", changed);
+    const media = matchMedia(DEVICE_DARK);
+    const device = () => { if (themeChosen() === "system") applyTheme(); };
+    const seen = new MutationObserver(() => setDark(read()));
+    seen.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    media.addEventListener("change", device);
+    return () => { media.removeEventListener("change", device); seen.disconnect(); };
   }, []);
   return dark;
 }

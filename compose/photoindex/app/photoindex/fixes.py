@@ -316,7 +316,9 @@ def people_in(connection):
 
 
 def pending(connection):
-    """The dates and turns set here not yet in their files, for the photo tools (step 7)."""
+    """The dates and turns set here not yet in their files, the moves, and the files to delete (the trash emptied),
+    for the photo tools (step 7)."""
+    from . import trash
     ensure(connection)
     return {"dates": [{"path": r[0], "taken": r[1], "zone": r[2]} for r in connection.execute(
                 "SELECT f.path, d.taken, d.zone FROM date_set d JOIN files f ON f.id = d.file_id AND f.present = 1 "
@@ -324,7 +326,7 @@ def pending(connection):
             "turns": [{"path": r[0], "quarters": r[1]} for r in connection.execute(
                 "SELECT f.path, t.quarters FROM turn_set t JOIN files f ON f.id = t.file_id AND f.present = 1 "
                 "WHERE t.written_at IS NULL ORDER BY f.path")],
-            "moves": _moves(connection)}
+            "moves": _moves(connection), "deletes": trash.pending(connection)}
 
 
 def _moves(connection):

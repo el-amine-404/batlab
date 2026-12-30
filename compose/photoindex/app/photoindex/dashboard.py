@@ -40,7 +40,7 @@ LEFT JOIN (SELECT sidecar_of, MAX(id) AS id FROM files
        ON x.sidecar_of = f.id
 LEFT JOIN meta s ON s.file_id = x.id
 LEFT JOIN pictures p ON p.file_id = f.id
-WHERE f.present = 1 AND f.kind IN ('photo', 'video')"""
+WHERE f.present = 1 AND f.kind IN ('photo', 'video') AND f.id NOT IN (SELECT file_id FROM trash_set)"""
 
 APPROXIMATE_M = 1000
 MAKERS = {"samsung": "Samsung", "apple": "Apple", "huawei": "Huawei", "xiaomi": "Xiaomi", "nikon": "Nikon",
@@ -215,9 +215,10 @@ class Snapshot:
     """Everything the page shows, worked out once from the index."""
 
     def __init__(self, connection, today=None):
-        from . import fixes, taken
+        from . import fixes, taken, trash
         taken.ensure(connection)
         fixes.ensure(connection)
+        trash.ensure(connection)
         self.items = [Item(row) for row in connection.execute(ROWS)]
         self.today = today or datetime.date.today()
         one = lambda sql, *a: connection.execute(sql, a).fetchone()[0]  # noqa: E731
@@ -249,6 +250,10 @@ class Snapshot:
         wanted = set(ids)
         new = copy.copy(self)
         new.items = [fresh.get(i.id, i) for i in self.items if i.id not in wanted or i.id in fresh]
+        # One shown again (out of the trash): put back in the index's order.
+        back = set(fresh) - {i.id for i in self.items}
+        if back:
+            new.items = sorted(new.items + [fresh[i] for i in back], key=lambda i: i.id)
         new.__dict__.pop("_spots", None)
         # What changed, for the photo list to redo only those (browse._table_for); one step back at most.
         self.__dict__.pop("patched_from", None)

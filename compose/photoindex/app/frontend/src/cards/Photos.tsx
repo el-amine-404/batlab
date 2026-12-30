@@ -11,6 +11,7 @@ import { Tip } from "@/components/Tip";
 import { Toast, type Toasted } from "@/components/Toast";
 import { post, request } from "@/lib/api";
 import { fmt, useData, useDismiss, usePersisted, useSmall } from "@/lib/hooks";
+import { usePickGestures, type Mods } from "@/lib/pickGestures";
 
 type Value = { id: string; label: string; hint: string; count: number };
 type Facet = { key: string; values: Value[] };
@@ -137,23 +138,15 @@ export function PhotosPage({ path }: { path: string }) {
   const [note, setNote] = useState<Toasted | null>(null);
   const [turned, setTurned] = useState<Record<number, number>>({});
   const turnOf = (f: File) => turned[f.id] ?? f.turn ?? 0;
-  const pickOne = (id: number, shift: boolean) => {
-    const next = new Set(picked);
-    if (shift && last.current !== null) {
-      const a = files.findIndex((f) => f.id === last.current), b = files.findIndex((f) => f.id === id);
-      if (a >= 0 && b >= 0) {
-        const on = !picked.has(id);
-        for (const f of files.slice(Math.min(a, b), Math.max(a, b) + 1)) { if (on) next.add(f.id); else next.delete(f.id); }
-        setPicked(next); last.current = id; return;
-      }
-    }
-    if (next.has(id)) next.delete(id); else next.add(id);
-    setPicked(next); last.current = id;
-  };
+  // Every way of picking many (Ctrl/Shift+click, a box drawn with the mouse, the arrows, hold and slide on a
+  // phone): lib/pickGestures, on the grid or the list shown.
+  const [pickArea, setPickArea] = useState<HTMLElement | null>(null);
+  const fileIds = useMemo(() => files.map((f) => f.id), [files]);
+  const pickOne = usePickGestures({ box: pickArea, ids: fileIds, picked, setPicked, anchor: last });
   // The cards get these through one object that never changes, so a pick redraws only the cards it changes.
   const acts = useRef({ pick: pickOne, open: setOpen, turn: (ids: number[], q: number) => { void ids; void q; } });
   const cardActs = useMemo<CardActs>(() => ({
-    pick: (id, shift) => acts.current.pick(id, shift), open: (id) => acts.current.open(id), turn: (ids, q) => acts.current.turn(ids, q),
+    pick: (id, mods) => acts.current.pick(id, mods), open: (id) => acts.current.open(id), turn: (ids, q) => acts.current.turn(ids, q),
     enter: (id) => { hover.current = id; preloadPhotoView(); }, leave: (id) => { if (hover.current === id) hover.current = null; },
   }), []);
   const [picking, setPicking] = useState(false);
@@ -165,6 +158,8 @@ export function PhotosPage({ path }: { path: string }) {
       setPicked(new Set([...picked, ...r.ids]));
     } finally { setPicking(false); }
   };
+  /** Gone from the page (put in the trash): no longer picked either. */
+  const drop = (ids: number[]) => { if (ids.some((i) => picked.has(i))) setPicked(new Set([...picked].filter((i) => !ids.includes(i)))); };
   const turnFiles = async (ids: number[], quarters: number) => {
     setTurned((t) => { const n = { ...t }; for (const id of ids) { const f = files.find((x) => x.id === id); n[id] = (((f ? turnOf(f) : 0) + quarters) % 4 + 4) % 4; } return n; });
     try { const out = await post<{ what: string; change?: number | null }>("/files/turn", { files: ids, quarters, relative: true }); setNote({ text: `${out.what}.`, change: out.change }); }
@@ -179,8 +174,18 @@ export function PhotosPage({ path }: { path: string }) {
         const h = hover.current;
         const ids = h !== null && !picked.has(h) ? [h] : picked.size ? [...picked] : h !== null ? [h] : [];
         if (ids.length) { e.preventDefault(); turnFiles(ids, e.shiftKey ? 3 : 1); }
-      } else if (k === "x" && hover.current !== null) { e.preventDefault(); pickOne(hover.current, e.shiftKey); }
+      } else if (k === "x" && hover.current !== null) { e.preventDefault(); pickOne(hover.current, { shift: e.shiftKey }); }
       else if (k === "escape" && picked.size && !sheet) setPicked(new Set());
+      else if (k === "delete") {
+        // The picked ones, else the one under the mouse or with the keyboard's focus: into the trash, Undo in the note.
+        const at = idOfFocus() ?? hover.current;
+        const ids = picked.size ? [...picked] : at !== null ? [at] : [];
+        if (!ids.length) return;
+        e.preventDefault();
+        post<{ what: string; change?: number | null }>("/files/trash", { files: ids }).then(
+          (out) => { setNote({ text: `${out.what}.`, change: out.change }); drop(ids); reload(); },
+          () => setNote({ text: "Nothing was put in the trash.", bad: true }));
+      }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -263,12 +268,13 @@ export function PhotosPage({ path }: { path: string }) {
               {data.total > files.length && <label className="pick-row"><input type="checkbox" checked={allOn} disabled={picking} onChange={() => (allOn ? setPicked(new Set()) : pickAll())} />
                 {picking ? "Picking…" : `Pick all ${fmt(data.total)} that match`}</label>}
               {picked.size > 0 && <span className="sub">{fmt(picked.size)} picked</span>}
+              <span className="facet-about"><Tip label="How to pick many" size={14} text={PICK_HOW} /></span>
             </div>
           );
         })()}
         {data && files.length === 0 && <p className="empty">No photo or video is so. Take a filter away above.</p>}
         {data && view === "grid" && (
-          <ul className={`photo-grid${picked.size ? " photos-picking" : ""}`}>
+          <ul ref={setPickArea} className={`photo-grid${picked.size ? " photos-picking" : ""}`}>
             {files.map((f, i) => <GridCard key={f.id} rank={i} f={f} on={picked.has(f.id)} picking={picked.size > 0} turn={turnOf(f)} labels={labels} acts={cardActs} />)}
           </ul>
         )}
@@ -276,7 +282,7 @@ export function PhotosPage({ path }: { path: string }) {
           <div className="photo-table-wrap">
             <table className="photo-table">
               <thead><tr><th aria-label="Pick" /><th aria-label="Picture" /><th>Name</th>{LABELS.filter(([k]) => labels.has(k)).map(([k, label]) => <th key={k}>{label}</th>)}</tr></thead>
-              <tbody>
+              <tbody ref={setPickArea}>
                 {files.map((f) => <ListRow key={f.id} f={f} on={picked.has(f.id)} picking={picked.size > 0} turn={turnOf(f)} labels={labels} acts={cardActs} />)}
               </tbody>
             </table>
@@ -310,7 +316,8 @@ export function PhotosPage({ path }: { path: string }) {
         <Toast toast={note} above={picked.size > 0} onClose={() => setNote(null)} onUndone={() => { setTurned({}); reload(); }} />
         <BulkBar picked={picked} everyone={everyone} onClear={() => { setPicked(new Set()); if (onlyPicked) set({ picked: null }); }} onlyPicked={onlyPicked}
           onOnlyPicked={(on) => set({ picked: on ? "1" : null })} onDone={(text, change) => { setNote({ text, change }); setTurned({}); reload(); }} />
-        {open !== null && <PhotoView fileId={open} list={steps} onClose={() => setOpen(null)} onChanged={() => { setTurned({}); reload(); }} />}
+        {open !== null && <PhotoView fileId={open} list={steps} onClose={() => setOpen(null)} onChanged={() => { setTurned({}); reload(); }}
+          onTrashed={(text, change) => { setNote({ text, change }); drop([open]); reload(); }} />}
       </section>
     </main>
   );
@@ -364,23 +371,45 @@ function Facets({ facets, q, onToggle }: { facets: Facet[]; q: URLSearchParams; 
 }
 
 /** The marks chosen with Labels, small, under a picture. */
-type CardActs = { pick: (id: number, shift: boolean) => void; open: (id: number) => void; turn: (ids: number[], quarters: number) => void;
+type CardActs = { pick: (id: number, mods?: Mods) => void; open: (id: number) => void; turn: (ids: number[], quarters: number) => void;
   enter: (id: number) => void; leave: (id: number) => void };
 type CardProps = { f: File; rank?: number; on: boolean; picking: boolean; turn: number; labels: Set<Label>; acts: CardActs };
 const thumbOf = (f: File, turn: number) => `/api/v1/files/${f.id}/thumb.jpg${turn ? `?v=2&turn=${turn}` : ""}`;
+
+const PICK_HOW = "Ctrl+click (⌘ on a Mac) picks one more without opening it. Shift+click picks every one between the last picked and this one. "
+  + "Drag across the grid to draw a box: every photo it touches is picked (Alt+drag takes them away); hold it at the top or bottom of the window to keep going. "
+  + "Keyboard: the arrows go from photo to photo, Space picks, Shift+arrow picks on the way, Ctrl+A picks all shown, Delete puts them in the trash, Escape clears. "
+  + "On a phone: hold a photo to pick it, then slide your finger to pick the ones between.";
+
+/** The photo the keyboard is on (its card or row has the focus). */
+function idOfFocus() {
+  const el = document.activeElement?.closest<HTMLElement>("[data-pick-id]");
+  return el ? Number(el.dataset.pickId) : null;
+}
+
+/** A click on a photo: Ctrl/⌘ picks it, Shift every one since the last picked; once some are picked a click picks too;
+ * else it opens. */
+function click(e: React.MouseEvent, id: number, picking: boolean, acts: CardActs) {
+  if (e.ctrlKey || e.metaKey) acts.pick(id, { add: true });
+  else if (e.shiftKey) acts.pick(id, { shift: true });
+  else if (picking) acts.pick(id);
+  else acts.open(id);
+}
+/** Shift+click would also select the page's text between the two. */
+const noTextPick = (e: React.MouseEvent) => { if (e.shiftKey || e.ctrlKey || e.metaKey) e.preventDefault(); };
 
 /** One photo of the grid: drawn again only when it is picked, turned or changed, not for every pick. */
 // The first row is the page's largest paint: asked for at once, the first few before anything else.
 const GridCard = memo(function GridCard({ f, rank = 99, on, picking, turn, labels, acts }: CardProps) {
   return (
-    <li className={on ? "picked" : undefined} onPointerEnter={() => acts.enter(f.id)} onPointerLeave={() => acts.leave(f.id)}>
+    <li data-pick-id={f.id} className={on ? "picked" : undefined} onPointerEnter={() => acts.enter(f.id)} onPointerLeave={() => acts.leave(f.id)}>
       <div className="photo-wrap">
-        <button type="button" className="photo-cell" onClick={(e) => (picking ? acts.pick(f.id, e.shiftKey) : e.shiftKey ? acts.pick(f.id, true) : acts.open(f.id))}
-          title={`${f.path}\n${picking ? "Click to pick it (Shift: every one between)" : "Click to see it whole, and fix it"}\nR: turn right, Shift+R: left, X: pick`}>
-          <img src={thumbOf(f, turn)} alt="" loading={rank < 10 ? "eager" : "lazy"} fetchPriority={rank < 5 ? "high" : "auto"} decoding="async" width={180} height={180} />
+        <button type="button" className="photo-cell" onClick={(e) => click(e, f.id, picking, acts)} onMouseDown={noTextPick}
+          title={`${f.path}\n${picking ? "Click to pick it" : "Click to see it whole, and fix it"} · Ctrl+click: pick · Shift+click: every one between · drag: a box`}>
+          <img src={thumbOf(f, turn)} alt="" draggable={false} loading={rank < 10 ? "eager" : "lazy"} fetchPriority={rank < 5 ? "high" : "auto"} decoding="async" width={180} height={180} />
           {f.kind === "video" && <span className="photo-video" aria-label="Video"><Play size={10} fill="currentColor" aria-hidden />{f.duration ? `${Math.floor(f.duration / 60)}:${String(f.duration % 60).padStart(2, "0")}` : "Video"}</span>}
         </button>
-        <button type="button" className="pick-box" role="checkbox" aria-checked={on} onClick={(e) => acts.pick(f.id, e.shiftKey)}
+        <button type="button" className="pick-box" role="checkbox" aria-checked={on} onClick={(e) => acts.pick(f.id, { shift: e.shiftKey })} onMouseDown={noTextPick}
           aria-label={`Pick ${f.name}`} title="Pick it (Shift: every one between)"><span className="pick-dot">{on && <Check size={14} strokeWidth={3} aria-hidden />}</span></button>
         {picking && <button type="button" className="open-box" onClick={() => acts.open(f.id)} aria-label={`Open ${f.name}`} title="See it whole"><Maximize2 size={14} /></button>}
         {f.kind === "photo" && <span className="turn-box">
@@ -399,10 +428,10 @@ const GridCard = memo(function GridCard({ f, rank = 99, on, picking, turn, label
 /** One row of the list, the same way. */
 const ListRow = memo(function ListRow({ f, on, picking, turn, labels, acts }: CardProps) {
   return (
-    <tr onClick={(e) => (picking || e.shiftKey ? acts.pick(f.id, e.shiftKey) : acts.open(f.id))} className={`photo-row${on ? " picked" : ""}`} tabIndex={0}
+    <tr data-pick-id={f.id} onClick={(e) => click(e, f.id, picking, acts)} onMouseDown={noTextPick} className={`photo-row${on ? " picked" : ""}`} tabIndex={0}
       onKeyDown={(e) => { if (e.key === "Enter") acts.open(f.id); }} onPointerEnter={() => acts.enter(f.id)} onPointerLeave={() => acts.leave(f.id)}>
-      <td className="photo-row-pick" onClick={(e) => { e.stopPropagation(); acts.pick(f.id, e.shiftKey); }}><input type="checkbox" className="round-check" checked={on} readOnly aria-label={`Pick ${f.name}`} /></td>
-      <td className="photo-row-pic"><img src={thumbOf(f, turn)} alt="" loading="lazy" decoding="async" width={44} height={44} />
+      <td className="photo-row-pick" onClick={(e) => { e.stopPropagation(); acts.pick(f.id, { shift: e.shiftKey }); }}><input type="checkbox" className="round-check" checked={on} readOnly aria-label={`Pick ${f.name}`} /></td>
+      <td className="photo-row-pic"><img src={thumbOf(f, turn)} alt="" draggable={false} loading="lazy" decoding="async" width={44} height={44} />
         {f.kind === "photo" && <span className="row-turn" onClick={(e) => e.stopPropagation()}>
           <button type="button" onClick={() => acts.turn([f.id], 3)} aria-label="Turn left" title="Turn left (Shift+R)"><RotateCcw size={13} /></button>
           <button type="button" onClick={() => acts.turn([f.id], 1)} aria-label="Turn right" title="Turn right (R)"><RotateCw size={13} /></button></span>}</td>

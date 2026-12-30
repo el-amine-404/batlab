@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import address, addfaces, placetypes, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
+from . import address, addfaces, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -368,6 +368,29 @@ def create_app(settings, schedule=True) -> FastAPI:
         step 7, with their sidecars, never over another file. The History undoes it."""
         files = picked(body)
         return done(people_call(lambda c: fixes.move(c, files, body.get("folder"), who.name)))
+
+    @api.post("/files/trash", tags=["Library"])
+    def files_trash(body: dict, who=Depends(gate.principal)):
+        """{files}: into the trash: shown nowhere, on disk as they are; Undo (the History) or Restore puts them back."""
+        files = picked(body)
+        return done(people_call(lambda c: trash.put(c, files, who.name)))
+
+    @api.get("/trash", tags=["Library"])
+    def trash_list():
+        """What is in the trash, the last put in first, and how many are to be deleted in step 7."""
+        return people_call(trash.listing)
+
+    @api.post("/trash/restore", tags=["Library"])
+    def trash_restore(body: dict, who=Depends(gate.principal)):
+        """{files}: out of the trash, shown again where they were."""
+        files = picked(body)
+        return done(people_call(lambda c: trash.restore(c, files, who.name)))
+
+    @api.post("/trash/empty", tags=["Library"])
+    def trash_empty(who=Depends(gate.principal)):
+        """Every file in the trash marked to be deleted in step 7: nothing is deleted now, and each can still be
+        restored until step 7 deletes it."""
+        return done(people_call(lambda c: trash.empty(c, who.name)))
 
     @api.get("/library/all-folders", tags=["Library"])
     def library_all_folders():

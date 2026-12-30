@@ -1,4 +1,4 @@
-import { Building2, CalendarDays, Copy, FileJson, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, LogOut, Map as MapIcon, MapPin, Menu, Network, User, Users, X, ChevronDown } from "lucide-react";
+import { Building2, CalendarDays, Copy, FileJson, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, LogOut, Map as MapIcon, MapPin, Menu, Monitor, Moon, Network, Sun, Trash2, User, Users, X, ChevronDown } from "lucide-react";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -15,6 +15,7 @@ const PeoplePage = lazy(() => import("@/cards/People").then((m) => ({ default: m
 const PlacesPage = lazy(() => import("@/components/Shown").then((m) => ({ default: m.PlacesPage })));
 const CirclePage = lazy(() => import("@/components/Orgs").then((m) => ({ default: m.CirclePage })));
 const OrganizationsPage = lazy(() => import("@/components/Orgs").then((m) => ({ default: m.OrganizationsPage })));
+const TrashPage = lazy(() => import("@/components/Trash").then((m) => ({ default: m.TrashPage })));
 const Duplicates = lazy(() => import("@/cards/Duplicates").then((m) => ({ default: m.Duplicates })));
 const MapCard = lazy(() => import("@/cards/MapCard").then((m) => ({ default: m.MapCard })));
 const TimelineCard = lazy(() => import("@/cards/Charts").then((m) => ({ default: m.TimelineCard })));
@@ -29,7 +30,7 @@ import { CopyPath, DownloadMenu, useCopyRoot } from "@/components/Actions";
 import { HeatChip, JobStrip } from "@/components/Status";
 import { Count, Problem, Skeleton } from "@/components/ui";
 import { post, type Faces, type Fix, type Health, type Heat, type Job, type Me, type Overview, type Ring } from "@/lib/api";
-import { fmt, palette, reduceMotion, useData, useDark, usePersisted, type Palette } from "@/lib/hooks";
+import { fmt, palette, reduceMotion, setTheme, themeChosen, useData, useDark, usePersisted, type Palette, type Theme } from "@/lib/hooks";
 
 // ---- the top bar -------------------------------------------------------------------------------
 
@@ -45,15 +46,16 @@ const SECTIONS = [
   { href: "#/circles", label: "Organizations", icon: Building2, hint: "Schools, workplaces, clubs" },
   { href: "#health", label: "Health", icon: HeartPulse, hint: "Damaged, moved or unreadable files" },
   { href: "#/duplicates", label: "Duplicates", icon: Copy, hint: "Copies of the same photo" },
+  { href: "#/trash", label: "Trash", icon: Trash2, hint: "Photos put in the trash: restore them, or empty it" },
 ];
 // The row on a wide screen: the pages used most; the others under More.
 const MAIN = ["#overview", "#/photos", "#map", "#time", "#/people", "#/my-places"];
-const MORE_GROUPS = [{ title: "Who", hrefs: ["#/tree", "#/circles"] }, { title: "Care", hrefs: ["#/duplicates", "#health"] }];
+const MORE_GROUPS = [{ title: "Who", hrefs: ["#/tree", "#/circles"] }, { title: "Care", hrefs: ["#/duplicates", "#health", "#/trash"] }];
 // The phone menu's groups.
 const GROUPS: { title: string; hrefs: string[] }[] = [
   { title: "The library", hrefs: ["#overview", "#/photos", "#map", "#time"] },
   { title: "Who and where", hrefs: ["#/people", "#/tree", "#/circles", "#/my-places"] },
-  { title: "Care", hrefs: ["#/duplicates", "#health"] },
+  { title: "Care", hrefs: ["#/duplicates", "#health", "#/trash"] },
 ];
 const sectionOf = (hash: string) => (hash.startsWith("#/devices/") ? SECTIONS.find((x) => x.href === "#/photos") : hash.startsWith("#/places") ? SECTIONS.find((x) => x.href === "#/my-places") : null) ?? SECTIONS.find((x) => x.href.startsWith("#/") && (hash === x.href || hash.startsWith(`${x.href}/`) || hash.startsWith(`${x.href}?`)))
   ?? SECTIONS.find((x) => x.href === hash) ?? null;
@@ -151,6 +153,35 @@ function MoreMenu({ now }: { now: typeof SECTIONS[number] | null }) {
   );
 }
 
+/** Light or dark at one tap (the header's sun or moon); System, which follows the device, is in the account menu. */
+function ThemeButton() {
+  const dark = useDark();
+  return (
+    <button type="button" className="acct-btn theme-btn" onClick={() => setTheme(dark ? "light" : "dark")}
+      aria-label={dark ? "Light theme" : "Dark theme"} title={dark ? "Light theme" : "Dark theme"}>
+      {dark ? <Sun size={18} aria-hidden /> : <Moon size={18} aria-hidden />}
+    </button>
+  );
+}
+
+function ThemeChoice() {
+  const [t, setT] = useState<Theme>(themeChosen);
+  useDark(); // drawn again when the header's button changes it
+  const pick = (x: Theme) => { setTheme(x); setT(x); };
+  const shown = themeChosen();
+  return (
+    <div className="theme-choice" role="group" aria-label="Theme">
+      <span className="note">Theme</span>
+      <span className="seg">
+        {([["system", "System", Monitor], ["light", "Light", Sun], ["dark", "Dark", Moon]] as const).map(([k, label, Icon]) => (
+          <button key={k} type="button" role="menuitemradio" aria-checked={(shown ?? t) === k} onClick={() => pick(k)} title={k === "system" ? "As the device is set" : undefined}>
+            <Icon size={15} aria-hidden />{label}</button>
+        ))}
+      </span>
+    </div>
+  );
+}
+
 function Header({ me, job, heat, p, onSignedOut }: { me: Me; job: Job | null; heat: Heat | null; p: Palette; onSignedOut: () => void }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
@@ -176,6 +207,7 @@ function Header({ me, job, heat, p, onSignedOut }: { me: Me; job: Job | null; he
         <div className="logo"><i><ImageIcon size={18} aria-hidden /></i>Photos</div>
         <Sections />
         <HeatChip heat={heat} job={job} p={p} />
+        <ThemeButton />
         <div className="menu" ref={menu}>
           <button className="acct-btn" aria-label="Account and sign out" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
             <User size={18} aria-hidden />
@@ -183,6 +215,7 @@ function Header({ me, job, heat, p, onSignedOut }: { me: Me; job: Job | null; he
           {open && (
             <div role="menu">
               <div style={{ padding: "8px 12px 10px" }}><b>{me.name}</b><div className="note">{me.permissions.includes("admin") ? "Admin" : "Can see everything"}</div></div>
+              <ThemeChoice />
               <button role="menuitem" onClick={signOut}><LogOut size={16} aria-hidden />Sign out</button>
             </div>
           )}
@@ -481,6 +514,14 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
         <Suspense fallback={<main className="wrap"><Skeleton height={560} /></main>}><FamilyPage path={hash} /></Suspense>
+      </>
+    );
+  }
+  if (hash === "#/trash") {
+    return (
+      <>
+        <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
+        <Suspense fallback={PAGE_WAIT}><TrashPage /></Suspense>
       </>
     );
   }

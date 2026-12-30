@@ -136,7 +136,9 @@ class _Table:
         # already: a few ms).
         changed = {i.id: (i, _values(i, x)) for i in snap.items if i.id in snap.patched_ids}
         def swap(rows):
-            return [changed.get(r[0].id, r) for r in rows if r[0].id not in snap.patched_ids or r[0].id in changed]
+            out = [changed.get(r[0].id, r) for r in rows if r[0].id not in snap.patched_ids or r[0].id in changed]
+            had = {r[0].id for r in rows}
+            return out + [row for i, row in changed.items() if i not in had]  # shown again (out of the trash)
         self.rows = swap(old.rows)
         for sort, rows in old.orders.items():
             self.orders[sort] = self._sorted(swap(rows), sort)

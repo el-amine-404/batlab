@@ -134,11 +134,13 @@
 @media (hover: none) { .row-turn { opacity: 1; }
 }
 .photos-pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-15) var(--space-5); margin: var(--space-2) 0 var(--space-05); font-size: var(--text-md); }
-.bulk { position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: var(--layer-bar); width: min(760px, calc(100vw - 16px));
+.bulk { position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: var(--layer-bar); width: min(860px, calc(100vw - 16px));
   display: grid; gap: var(--space-2); }
 .bulk-bar { display: flex; align-items: center; gap: var(--space-15); padding: var(--space-2) var(--space-25); border-radius: var(--radius-2xl); background: var(--card); border: 1px solid var(--line);
   box-shadow: 0 8px 30px #0005; overflow-x: auto; }
-.bulk-n { margin-right: auto; white-space: nowrap; padding-right: var(--space-15); }
+.bulk-n { margin-right: auto; white-space: nowrap; padding-right: var(--space-15); flex: none; }
+/* Between a phone and a wide screen the words of the last buttons go (their icons and names stay). */
+@media (min-width: 641px) and (max-width: 900px) { .bulk-bar .bulk-soft .bulk-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
 .bulk-bar .btn { flex: none; }
 .bulk-bar .btn.on { background: var(--accsoft); }
 .bulk-panel { max-height: min(70vh, 640px); overflow: auto; padding: var(--space-3); border-radius: var(--radius-2xl); background: var(--card); border: 1px solid var(--line); box-shadow: 0 8px 30px #0005; }
@@ -302,3 +304,17 @@ main:has(.bulk) .photos-foot { padding-bottom: var(--space-20); }
 @media (hover: none) { .open-box { width: 40px; height: 40px; right: 4px; top: 4px; } }
 
 .photo-row td > input.round-check { width: 24px; height: 24px; }
+
+/* Picking many: no text selected by Shift+click or a drag, no picture dragged out, no phone menu on a long press. */
+.photo-grid, .photo-table tbody { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.photo-grid img, .photo-table img { -webkit-user-drag: none; }
+.photo-row:focus-visible, .photo-cell:focus-visible { outline: 3px solid var(--acc); outline-offset: -3px; }
+body.picking-band { cursor: crosshair; user-select: none; }
+.pick-band { position: fixed; z-index: var(--layer-popover); pointer-events: none; border: 1.5px solid var(--acc); border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--acc) 14%, transparent); }
+
+/* The Trash page. */
+.trash-bar { justify-content: space-between; align-items: center; gap: var(--space-2); margin-top: var(--space-3); flex-wrap: wrap; }
+.trash-acts { gap: var(--space-2); flex-wrap: wrap; }
+.trash-gone { font-size: var(--text-xs); color: var(--bad); font-weight: var(--weight-semibold); }
+@media (max-width: 640px) { .trash-acts .btn { min-height: 44px; flex: 1 1 auto; justify-content: center; } }

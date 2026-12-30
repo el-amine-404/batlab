@@ -8,7 +8,7 @@
    which browsers paint when a frame's scheme differs from the page's. */
 html { background: var(--bg); }
 iframe { color-scheme: normal; }
-body { color-scheme: light dark; margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--font-sans); overflow-x: clip; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--font-sans); overflow-x: clip; }
 a { color: var(--acc); }
 html { scroll-padding-top: 84px; scroll-behavior: smooth; scrollbar-gutter: stable; }
 [hidden] { display: none !important; }
@@ -143,7 +143,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .badge { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-25) var(--space-1) var(--space-2); border-radius: var(--radius-full); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
 .badge.working { background: var(--accsoft); color: var(--acc); }
 .badge.cooling, .badge.starting { background: color-mix(in srgb, var(--acc2) 18%, transparent); color: color-mix(in srgb, var(--acc2) 62%, #000); }
-@media (prefers-color-scheme: dark) { .badge.cooling, .badge.starting { color: var(--acc2); } }
+:root[data-theme="dark"] .badge.cooling, :root[data-theme="dark"] .badge.starting { color: var(--acc2); }
 .badge .pulse { width: 7px; height: 7px; box-shadow: none; }
 
 .ctl { display: inline-flex; flex-direction: column; gap: var(--space-1); }
@@ -196,7 +196,8 @@ button.primary:hover { background: var(--acc); filter: brightness(1.08); }
 .lightbox figcaption .sub { color: var(--media-muted); }
 .lightbox .nav, .lightbox .close { position: absolute; background: var(--scrim); color: #fff; border: 0; border-radius: var(--radius-full); width: 44px; padding: 0; justify-content: center; }
 .lightbox .nav { top: 40%; } .lightbox .prev { left: 8px; } .lightbox .next { right: 8px; } .lightbox .close { top: 8px; right: 8px; }
-@media (prefers-color-scheme: dark) { button.primary { color: #0b0c10; } }
+:root[data-theme="dark"] button.primary { color: #0b0c10; }
+:root[data-theme="dark"] .btn.danger { color: #0b0c10; } /* the dark red is light: dark text on it */
 .maplibregl-ctrl-scale { background: color-mix(in srgb, var(--card) 80%, transparent) !important; color: var(--ink) !important; border: 1.5px solid var(--muted) !important; border-top: 0 !important; border-radius: 0 0 var(--radius-xs) var(--radius-xs); font: 500 11px var(--font-sans) !important; padding: 1px var(--space-15) !important; }
 .icon-btn { min-height: 26px; width: 26px; padding: 0; justify-content: center; border-radius: var(--radius-sm); border: 0; background: transparent; color: var(--muted); flex: none; }
 .icon-btn:hover { background: var(--soft); color: var(--ink); }
@@ -567,3 +568,12 @@ nav.sections .more-panel a:hover, nav.sections .more-panel a[aria-current="page"
 .more-panel a small { color: var(--muted); font-size: var(--text-sm); }
 .mark.moving { color: var(--acc); }
 .later { border-radius: var(--radius-3xl); margin-bottom: var(--space-5); }
+
+/* The theme: a sun or a moon in the header, and System / Light / Dark in the account menu. */
+.theme-choice { display: grid; gap: var(--space-1); padding: var(--space-1) var(--space-3) var(--space-25); border-bottom: 1px solid var(--line); margin-bottom: var(--space-1); }
+.theme-choice .seg { display: flex; }
+.theme-choice .seg button { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); font-size: var(--text-sm); padding: 0 var(--space-2); }
+.menu [role="menu"] .theme-choice .seg button { width: auto; min-width: 0; }
+.theme-choice .seg button svg { flex: none; }
+.menu [role="menu"]:has(.theme-choice) { min-width: 264px; }
+@media (pointer: coarse) { .theme-choice .seg button { min-height: 44px; } }

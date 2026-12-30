@@ -55,7 +55,7 @@
   {
    "name": "photo-open",
    "route": "#/photos",
-   "do": "(async()=>{document.querySelector('.photo-grid .photo-cell')?.click()})()",
+   "do": "(async()=>{document.querySelector('.bulk button[aria-label=Clear]')?.click(); await new Promise(r=>setTimeout(r,400)); document.querySelector('.photo-grid .photo-cell')?.click()})()",
    "wait": 2500
   },
   {
@@ -142,6 +142,22 @@
    "name": "device",
    "route": "#/photos",
    "do": "(async()=>{location.hash='#/devices/'+encodeURIComponent((await (await fetch('/api/v1/cameras',{headers:{'X-Photoindex-Page':'1'}})).json())[0].camera)})()",
+   "wait": 2500
+  },
+  {
+   "name": "account-menu",
+   "route": "#/photos",
+   "do": "(async()=>{document.querySelector('.acct-btn[aria-haspopup]')?.click()})()",
+   "wait": 600
+  },
+  {
+   "name": "trash-empty",
+   "route": "#/trash"
+  },
+  {
+   "name": "trash",
+   "route": "#/photos",
+   "do": "(async()=>{const h={'X-Photoindex-Page':'1','content-type':'application/json'}; const ids=(await (await fetch('/api/v1/library/files?limit=6',{headers:h})).json()).files.map(f=>f.id); await fetch('/api/v1/files/trash',{method:'POST',headers:h,body:JSON.stringify({files:ids})}); location.hash='#/trash'; await new Promise(r=>setTimeout(r,1500)); document.querySelector('#trash .pick-box')?.click()})()",
    "wait": 2500
   }
  ]

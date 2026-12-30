@@ -1,5 +1,5 @@
 import "@/styles/photoview.css";
-import { Calendar, Camera, Folder, Check, RotateCw, UserRound, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Search, Sparkles, UserMinus, UserX, X } from "lucide-react";
+import { Calendar, Camera, Folder, Check, RotateCw, Trash2, UserRound, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Search, Sparkles, UserMinus, UserX, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -123,7 +123,7 @@ function useZoom(view: React.RefObject<HTMLDivElement | null>, off: boolean) {
  * and what is found is shown before anything is kept; so can someone whose face can't be seen, by name. */
 type Near = { folder: string; at: number; total: number; prev: number | null; next: number | null };
 type Step = { file_id: number; face_id?: number };
-type Nav = { prev?: () => void; next?: () => void; bar: ReactNode; where: string };
+type Nav = { prev?: () => void; next?: () => void; bar: ReactNode; where: string; trash?: () => Promise<void> };
 
 /** The photo view with arrows (and the arrow keys): through the photos of the page it was opened from (a
  * person's faces, to check them one after another), or through the photos of its folder, in order (an
@@ -136,8 +136,10 @@ const placeShort = (g: { from: string; error_m: number | null }) => {
 const placeWords = (g: { from: string; error_m: number | null }) =>
   `${placeShort(g)}${g.from === "file" ? ", from the camera" : g.from === "sidecar" ? ", from a photo tool" : " (not in the file yet)"}`;
 
-export function PhotoView({ fileId, faceId, mark, onClose, onChanged, list, person }: {
+export function PhotoView({ fileId, faceId, mark, onClose, onChanged, list, person, onTrashed }: {
   fileId: number; faceId?: number; mark?: Box; onClose: () => void; onChanged?: () => void; list?: Step[]; person?: string;
+  /** Given: a Delete button (and the Delete key) puts the photo in the trash, the next one shown; the page says it, with Undo. */
+  onTrashed?: (text: string, change?: number | null) => void;
 }) {
   const [mode, setMode] = usePersisted("photo:walk", "page", ["page", "folder"] as const);
   const walk = list && list.length > 1 ? mode : "folder";
@@ -167,8 +169,14 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged, list, pers
     </label>
   ) : null;
   const first = here.file_id === fileId && here.face_id === faceId;
+  const trash = onTrashed ? async () => {
+    const gone = here.file_id;
+    const out = await post<{ what: string; change?: number | null }>("/files/trash", { files: [gone] });
+    onTrashed(`${out.what}.`, out.change);
+    if (next) next(); else if (prev) prev(); else onClose();
+  } : undefined;
   return <OnePhoto key={`${here.file_id}:${here.face_id ?? ""}`} fileId={here.file_id} faceId={here.face_id} mark={first ? mark : undefined}
-    person={person} nav={{ prev, next, bar, where }} onClose={onClose} onChanged={onChanged} />;
+    person={person} nav={{ prev, next, bar, where, trash }} onClose={onClose} onChanged={onChanged} />;
 }
 
 function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
@@ -235,6 +243,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
         (e.key === "ArrowLeft" ? nav.prev : nav.next)?.();
         return;
       }
+      if (e.key === "Delete" && !typing && !busy && nav.trash) { e.preventDefault(); nav.trash().catch((x: unknown) => setProblem(said(x))); return; }
       if (e.key !== "Escape") return;
       if (busy) { setDrawing(null); setDrawn(null); setMore(null); setPicked(null); setWhere(false); setAbout(false); setTurning(false); setCrowd(null); } else onClose();
     };
@@ -391,6 +400,8 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
               title="Turn it to stand upright: the four ways are shown to pick from"><RotateCw size={15} aria-hidden />Turn{q ? " (turned here)" : ""}</button>}
             <button className={`btn small${about ? " primary" : ""}`} onClick={() => open("about")} aria-expanded={about}
               title="Everything technical: size, resolution, camera and its settings, video and sound, and how the camera was held"><Info size={15} aria-hidden />Details</button>
+            {nav.trash && data && <button className="btn small" onClick={() => nav.trash?.().catch((x: unknown) => setProblem(said(x)))}
+              title="Put it in the trash (Delete): shown nowhere at once, Undo puts it back; the file stays on disk until you empty the trash and step 7 deletes it"><Trash2 size={15} aria-hidden />Delete</button>}
             {!video && <>
               <button className={`btn small${drawing === "face" ? " primary" : ""}`} onClick={() => start("face")} aria-pressed={drawing === "face"}
                 title="A face that wasn't found: draw a box round it"><ScanFace size={15} aria-hidden />Add a face</button>

@@ -34,6 +34,7 @@ export function PlaceForm({ place, places, dark, p, onDone }: {
   const [details, setDetails] = useState<Details>(place?.details ?? {});
   const touched = useRef(new Set<string>(place ? Object.keys(place.details) : []));
   const [auto, setAuto] = useState(place ? place.auto_name || !place.kind : true);
+  // (a place with no kind yet keeps its own name until a kind is chosen)
   const [name, setName] = useState(place?.name ?? "");
   const [note, setNote] = useState(place?.note ?? "");
   const [pin, setPin] = useState(place ? { lat: place.lat, lon: place.lon, error_m: place.error_m } : null);
@@ -85,11 +86,14 @@ export function PlaceForm({ place, places, dark, p, onDone }: {
       }, () => setMade(null));
     }, 180);
     return () => window.clearTimeout(t);
-  }, [kind, JSON.stringify(details)]); // eslint-disable-line react-hooks/exhaustive-deps
+    // spec too: the kinds arrive after the form opens, and the name is asked again then.
+  }, [kind, spec, JSON.stringify(details)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (key: string, value: string) => { touched.current.add(key); setDetails((d) => ({ ...d, [key]: value })); };
-  const named = spec && auto && spec.fields.length ? made?.name ?? "" : name;
-  const missing = !pin ? "Put it on the map first." : !kind ? "Say what it is." : !named.trim() ? "Give it a name." : secret === null ? "Say whether it is public or private." : "";
+  // Named by its kind: the name the rule gives (until it is known, the one it has). A place made before kinds
+  // can be changed (a note, a point) without choosing one; a new place says what it is.
+  const named = spec && auto && spec.fields.length ? made?.name || place?.name || "" : name;
+  const missing = !pin ? "Put it on the map first." : !kind && !place ? "Say what it is." : !named.trim() ? "Give it a name." : secret === null ? "Say whether it is public or private." : "";
   const save = async () => {
     if (missing || !pin) return;
     setBusy(true); setProblem(null);
@@ -170,17 +174,17 @@ export function PlaceForm({ place, places, dark, p, onDone }: {
             </div>
           </section>
         )}
-        {spec && (
+        {(spec || place) && (
           <section className="editor-part">
             <span className="field-title">Name</span>
-            {spec.fields.length > 0 && (
+            {spec && spec.fields.length > 0 && (
               <div className="seg name-mode" role="radiogroup" aria-label="How it is named">
                 <button type="button" role="radio" aria-checked={auto} onClick={() => setAuto(true)}>From what it is</button>
                 <button type="button" role="radio" aria-checked={!auto} onClick={() => { if (auto) setName(made?.name || name); setAuto(false); }}>My own</button>
               </div>
             )}
-            {auto && spec.fields.length > 0
-              ? <p className="made-name"><b>{made?.name || "…"}</b><span className="sub"> made from its kind, the fields and the address: it changes with them.</span></p>
+            {spec && auto && spec.fields.length > 0
+              ? <p className="made-name"><b>{named || "…"}</b><span className="sub"> made from its kind, the fields and the address: it changes with them.</span></p>
               : <label className="field"><span className="sr-only">Name</span><input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={made?.name || "Its name"} /></label>}
             {place && place.name !== named && named && <span className="sub">Now: {place.name}</span>}
           </section>

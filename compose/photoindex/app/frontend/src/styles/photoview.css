@@ -93,7 +93,7 @@ button.face-box:disabled { opacity: 1; cursor: default; }
 .lb-facts li.warn { background: color-mix(in srgb, var(--acc2) 25%, transparent); }
 .lb-tools { display: flex; gap: var(--space-15); flex-wrap: wrap; }
 .lb-tools .btn { background: var(--media-fill); color: #fff; border-color: var(--media-fill-hover); }
-.lb-tools .btn.primary, .lb-tools .btn.toggle.on { background: var(--acc); color: #000; border-color: var(--acc); }
+.lb-tools .btn.primary, .lb-tools .btn.toggle.on { background: var(--acc); color: var(--on-acc); border-color: var(--acc); }
 .lb-toggle { display: inline-flex; align-items: center; gap: var(--space-05); }
 .lb-hint { margin: 0; color: var(--media-faint) !important; font-size: var(--text-sm); }
 @media (max-width: 700px) {

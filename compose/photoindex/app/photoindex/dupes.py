@@ -53,7 +53,9 @@ CREATE TABLE IF NOT EXISTS decisions (
 
 
 def ensure(connection):
+    from . import trash
     connection.executescript(SCHEMA)
+    trash.ensure(connection)  # a pair with a file in the trash is not shown
 
 
 def key_of(ids):
@@ -101,7 +103,8 @@ def _groups(connection, kinds, guard=False):
     it as copies of one photo. Without a time, it joins the copy it is most like."""
     rows = connection.execute(
         f"SELECT s.a, s.b, s.kind, s.score FROM similar s JOIN files fa ON fa.id = s.a AND fa.present = 1 "
-        f"JOIN files fb ON fb.id = s.b AND fb.present = 1 WHERE s.kind IN ({','.join('?' * len(kinds))})", kinds).fetchall()
+        f"JOIN files fb ON fb.id = s.b AND fb.present = 1 WHERE s.kind IN ({','.join('?' * len(kinds))}) "
+        "AND s.a NOT IN (SELECT file_id FROM trash_set) AND s.b NOT IN (SELECT file_id FROM trash_set)", kinds).fetchall()
     rows.sort(key=lambda r: (STRENGTH.get(r["kind"], 9), -(r["score"] or 0)))
     # The time check is for copies only: a burst's shots are seconds apart by definition.
     when = _taken(connection, sorted({x for r in rows for x in (r["a"], r["b"])})) if rows and guard else {}

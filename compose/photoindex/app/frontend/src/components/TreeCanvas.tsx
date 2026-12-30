@@ -430,7 +430,7 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
         onEdgeClick={(_e, edge) => { if (editing && edge.data?.person && edge.data.family) setCut({ person: edge.data.person, family: edge.data.family }); }}
         onConnect={connect} onConnectEnd={ended} connectionMode={ConnectionMode.Strict} connectionRadius={36}
         nodesConnectable={editing} edgesFocusable={false} elementsSelectable fitView={!openedOn} fitViewOptions={{ padding: 0.08, maxZoom: 1, minZoom: 0.5 }}
-        minZoom={0.15} maxZoom={2} proOptions={{ hideAttribution: true }} forceColorMode={matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"}
+        minZoom={0.15} maxZoom={2} proOptions={{ hideAttribution: true }} forceColorMode={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}
         deleteKeyCode={null} selectionKeyCode={null} multiSelectionKeyCode={null}
       >
         <Background gap={22} size={1} />

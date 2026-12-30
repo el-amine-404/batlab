@@ -547,8 +547,8 @@ def _snap(connection, people, faces, files=None, places=None):
 def _parts():
     """What else a change can touch, besides people and faces (photos' places, filters, GPS): each module has
     snap(), put_back() and SAME, the rows compared (on their first n columns) to tell whether undo is safe."""
-    from . import filtered, fixes, shown, taken
-    return (shown, filtered, taken, fixes)
+    from . import filtered, fixes, shown, taken, trash
+    return (shown, filtered, taken, fixes, trash)
 
 
 def _person_parts():

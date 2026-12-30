@@ -121,8 +121,11 @@
   --map-edge: #ffffff;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+/* The theme on: <html data-theme>, set by public/theme.js before the page is drawn, from the switch in the
+   account menu (System follows the device: prefers-color-scheme). */
+:root { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
     /* ---- 2. Roles: dark theme (not an inversion: a cool near-black, text off-white) ---- */
     --bg: #0a0a0b;
     --card: #141416;
@@ -145,7 +148,6 @@
     --chart-none: #3a3a42;
     --map-land: #232327;
     --map-edge: #0a0a0b;
-  }
 }
 
 :root {
