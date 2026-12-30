@@ -2,21 +2,29 @@ import { Building2, CalendarDays, Copy, FileJson, FileSpreadsheet, HeartPulse, I
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { CalendarCard, CamerasCard, catHeight, categorical, FoldersCard, FormatsCard, TimelineCard } from "@/cards/Charts";
-import { PhotosPage } from "@/cards/Photos";
-import { DevicePage } from "@/components/Device";
-import { MyPlacesPage } from "@/components/MyPlaces";
-import { PeoplePage } from "@/cards/People";
-import { PlacesPage } from "@/components/Shown";
-import { CirclePage, OrganizationsPage } from "@/components/Orgs";
+import { catHeight, categorical } from "@/lib/categorical";
 
 // The family tree page draws with d3 (family-chart): loaded when opened.
 const FamilyPage = lazy(() => import("@/cards/Family").then((m) => ({ default: m.FamilyPage })));
+const PAGE_WAIT = <main className="wrap"><Skeleton height={560} /></main>;
+// Each page is its own file, fetched when it is opened: the first screen compiles only its own code.
+const PhotosPage = lazy(() => import("@/cards/Photos").then((m) => ({ default: m.PhotosPage })));
+const DevicePage = lazy(() => import("@/components/Device").then((m) => ({ default: m.DevicePage })));
+const MyPlacesPage = lazy(() => import("@/components/MyPlaces").then((m) => ({ default: m.MyPlacesPage })));
+const PeoplePage = lazy(() => import("@/cards/People").then((m) => ({ default: m.PeoplePage })));
+const PlacesPage = lazy(() => import("@/components/Shown").then((m) => ({ default: m.PlacesPage })));
+const CirclePage = lazy(() => import("@/components/Orgs").then((m) => ({ default: m.CirclePage })));
+const OrganizationsPage = lazy(() => import("@/components/Orgs").then((m) => ({ default: m.OrganizationsPage })));
+const Duplicates = lazy(() => import("@/cards/Duplicates").then((m) => ({ default: m.Duplicates })));
+const MapCard = lazy(() => import("@/cards/MapCard").then((m) => ({ default: m.MapCard })));
+const TimelineCard = lazy(() => import("@/cards/Charts").then((m) => ({ default: m.TimelineCard })));
+const CalendarCard = lazy(() => import("@/cards/Charts").then((m) => ({ default: m.CalendarCard })));
+const FormatsCard = lazy(() => import("@/cards/Charts").then((m) => ({ default: m.FormatsCard })));
+const FoldersCard = lazy(() => import("@/cards/Charts").then((m) => ({ default: m.FoldersCard })));
+const CamerasCard = lazy(() => import("@/cards/Charts").then((m) => ({ default: m.CamerasCard })));
 import { Chart } from "@/components/Chart";
 import { Later } from "@/components/Later";
 import { ViewPicker } from "@/components/ViewPicker";
-import { Duplicates } from "@/cards/Duplicates";
-import { MapCard } from "@/cards/MapCard";
 import { CopyPath, DownloadMenu, useCopyRoot } from "@/components/Actions";
 import { HeatChip, JobStrip } from "@/components/Status";
 import { Count, Problem, Skeleton } from "@/components/ui";
@@ -419,7 +427,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <PhotosPage path={hash} />
+        <Suspense fallback={PAGE_WAIT}><PhotosPage path={hash} /></Suspense>
       </>
     );
   }
@@ -427,7 +435,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <MyPlacesPage dark={dark} p={p} />
+        <Suspense fallback={PAGE_WAIT}><MyPlacesPage dark={dark} p={p} /></Suspense>
       </>
     );
   }
@@ -435,7 +443,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <DevicePage path={hash} />
+        <Suspense fallback={PAGE_WAIT}><DevicePage path={hash} /></Suspense>
       </>
     );
   }
@@ -443,7 +451,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <PeoplePage path={hash} />
+        <Suspense fallback={PAGE_WAIT}><PeoplePage path={hash} /></Suspense>
       </>
     );
   }
@@ -453,7 +461,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        {one ? <CirclePage key={one} id={one} admin={admin} /> : <OrganizationsPage admin={admin} />}
+        <Suspense fallback={PAGE_WAIT}>{one ? <CirclePage key={one} id={one} admin={admin} /> : <OrganizationsPage admin={admin} />}</Suspense>
       </>
     );
   }
@@ -461,7 +469,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <PlacesPage path={hash} />
+        <Suspense fallback={PAGE_WAIT}><PlacesPage path={hash} /></Suspense>
       </>
     );
   }
@@ -477,7 +485,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <Duplicates />
+        <Suspense fallback={PAGE_WAIT}><Duplicates /></Suspense>
       </>
     );
   }

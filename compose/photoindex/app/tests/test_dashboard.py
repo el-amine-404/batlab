@@ -226,6 +226,12 @@ class WebTest(unittest.TestCase):
         r = self.client.get("/api/v1/files/1/thumb.jpg")
         self.assertEqual(r.headers["content-type"], "image/jpeg")
         self.assertTrue(os.path.isfile(os.path.join(self.settings.thumb_cache, "1.jpg")))
+        # A browser that takes WebP gets it (made once, kept, turned as asked); the big ones stay JPEG.
+        webp = self.client.get("/api/v1/files/1/thumb.jpg?turn=1", headers={"Accept": "image/avif,image/webp,*/*"})
+        self.assertEqual((webp.headers["content-type"], webp.content[8:12]), ("image/webp", b"WEBP"))
+        self.assertTrue(os.path.isfile(os.path.join(self.settings.thumb_cache, "webp", "1-1.webp")))
+        big = self.client.get("/api/v1/files/1/thumb.jpg?big=true", headers={"Accept": "image/webp"})
+        self.assertEqual(big.headers["content-type"], "image/jpeg")
         self.assertEqual(self.client.get("/api/v1/files/999/thumb.jpg").status_code, 404)
         self.assertIn("pause_at", self.client.get("/api/v1/heat").json())
         os.remove(os.path.join(self.settings.thumb_cache, "1.jpg"))

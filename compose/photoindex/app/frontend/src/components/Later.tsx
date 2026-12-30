@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
 /** A part of a long page made only when it comes near the screen (or the menu goes to it, #id), so the first
  * screen is drawn without waiting for all the rest. Until then a box of about its height holds its place, so
@@ -26,6 +26,8 @@ export function Later({ id, height, children }: { id?: string; height: number; c
     if (shown && asked()) requestAnimationFrame(() => document.getElementById(id!)?.scrollIntoView());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
-  if (shown) return <>{children}</>;
-  return <div ref={box} id={id} className="later" style={{ minHeight: height }} aria-busy="true" />;
+  const holder = <div ref={box} id={id} className="later" style={{ minHeight: height }} aria-busy="true" />;
+  // A part whose code is fetched when needed (lazy) keeps the stand-in until it is there.
+  if (shown) return <Suspense fallback={holder}>{children}</Suspense>;
+  return holder;
 }
