@@ -1,5 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
+import { fmt } from "@/lib/hooks";
+
 /** Page numbers: the first, the last, and two on each side of the current one, with … between. */
 function numbers(page: number, pages: number): (number | "gap")[] {
   const wanted = new Set([0, pages - 1, page - 2, page - 1, page, page + 1, page + 2].filter((n) => n >= 0 && n < pages));
@@ -25,7 +27,7 @@ export function Pager({ page, size, total, onPage, label, sizes, onSize, unit = 
   const last = Math.min(total, (page + 1) * size);
   return (
     <nav className="pager" aria-label={label}>
-      <span className="pager-count">{first.toLocaleString()}–{last.toLocaleString()} of {total.toLocaleString()}</span>
+      <span className="pager-count">{fmt(first)}–{fmt(last)} of {fmt(total)}</span>
       <button className="icon-btn" onClick={() => onPage(page - 1)} disabled={page === 0} aria-label="Page before"><ChevronLeft size={16} /></button>
       {numbers(page, pages).map((n, i) => n === "gap"
         ? <span key={`gap${i}`} className="pager-gap" aria-hidden>…</span>

@@ -358,7 +358,10 @@ def create_app(settings, schedule=True) -> FastAPI:
         never one turned otherwise (a turn asked for just before it was saved)."""
         c = connection()
         try:
-            data = faces.thumbnail(c, settings.library, settings.thumb_cache, file_id, "huge" if huge else big)
+            try:
+                data = faces.thumbnail(c, settings.library, settings.thumb_cache, file_id, "huge" if huge else big)
+            except FileNotFoundError:  # gone from the disk since the last look: the next one marks it so
+                data = None
             quarters = (turn % 4 if turn is not None else fixes.turns(c, [file_id]).get(int(file_id), 0)) if data is not None else 0
         finally:
             c.close()

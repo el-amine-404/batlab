@@ -13,6 +13,7 @@ import { CirclePage, OrganizationsPage } from "@/components/Orgs";
 // The family tree page draws with d3 (family-chart): loaded when opened.
 const FamilyPage = lazy(() => import("@/cards/Family").then((m) => ({ default: m.FamilyPage })));
 import { Chart } from "@/components/Chart";
+import { Later } from "@/components/Later";
 import { ViewPicker } from "@/components/ViewPicker";
 import { Duplicates } from "@/cards/Duplicates";
 import { MapCard } from "@/cards/MapCard";
@@ -310,7 +311,7 @@ function Breakdown({ parts, p, title }: { parts: { key: string; label: string; c
     <div style={{ marginTop: 12 }}>
       <div className="row" style={{ justifyContent: "flex-end" }}><ViewPicker views={["bars", "donut", "tiles"] as const} value={view} onChange={setView} /></div>
       <div className="row" style={{ alignItems: "center", gap: 24 }}>
-        <div style={{ flex: "2 1 420px" }}><Chart option={option} height={catHeight(view, rows.length)} label={title} /></div>
+        <div style={{ flex: "2 1 420px" }}><Later height={catHeight(view, rows.length)}><Chart option={option} height={catHeight(view, rows.length)} label={title} /></Later></div>
         <ul className="hints" style={{ flex: "1 1 240px" }}>
           {parts.map((x) => <li key={x.key}><i style={{ background: x.colour }} aria-hidden /><b>{x.label}</b> <span className="sub">{x.hint}</span></li>)}
         </ul>
@@ -488,14 +489,14 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
         {overview.error && <Problem text={overview.error} />}
         <Totals o={overview.data} />
         <Coverage rings={coverage.data} total={overview.data?.files ?? 0} p={p} />
-        <MapCard p={p} dark={dark} />
-        <TimelineCard p={p} />
-        <CalendarCard p={p} />
-        <FormatsCard p={p} />
-        <FoldersCard p={p} />
-        <CamerasCard p={p} />
-        <People />
-        <HealthCard />
+        <Later id="map" height={620}><MapCard p={p} dark={dark} /></Later>
+        <Later id="time" height={520}><TimelineCard p={p} /></Later>
+        <Later height={320}><CalendarCard p={p} /></Later>
+        <Later height={420}><FormatsCard p={p} /></Later>
+        <Later height={420}><FoldersCard p={p} /></Later>
+        <Later height={420}><CamerasCard p={p} /></Later>
+        <Later height={360}><People /></Later>
+        <Later id="health" height={300}><HealthCard /></Later>
         <p className="note">Numbers are worked out from the index at most once a minute. Place names © GeoNames (CC BY 4.0); map © OpenStreetMap contributors, Protomaps.</p>
       </main>
     </>

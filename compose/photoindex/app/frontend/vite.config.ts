@@ -10,7 +10,7 @@ export default defineConfig({
   worker: { format: "es" },
   build: {
     outDir: "dist",
-    sourcemap: false,
+    sourcemap: process.env.MAPS === "1",
     chunkSizeWarningLimit: 1600,
     rollupOptions: {
       output: {

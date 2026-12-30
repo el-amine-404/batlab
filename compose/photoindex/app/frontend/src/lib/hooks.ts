@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useState, type RefObject } from "react";
 
 import { ApiError, request } from "./api";
 
@@ -23,30 +23,6 @@ export function useData<T>(path: string | null, every = 60_000) {
     return () => window.clearInterval(timer);
   }, [load, every]);
   return { data, error, reload: load };
-}
-
-/** The value, counting up from 0 the first time it arrives (not with Reduce Motion). */
-export function useCountUp(value: number | undefined, ms = 1400) {
-  const [shown, setShown] = useState(0);
-  const started = useRef(false);
-  useEffect(() => {
-    if (value === undefined) return;
-    if (started.current || reduceMotion()) {
-      setShown(value);
-      return;
-    }
-    started.current = true;
-    const t0 = performance.now();
-    let frame = 0;
-    const step = (now: number) => {
-      const x = Math.min(1, (now - t0) / ms);
-      setShown(value * (1 - (1 - x) ** 4));
-      if (x < 1) frame = requestAnimationFrame(step);
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [value, ms]);
-  return shown;
 }
 
 export function useDark() {
@@ -77,8 +53,16 @@ export function palette(dark: boolean) {
         series: ["#4F5BD5", "#C26F06", "#0F766E", "#B4235E", "#6D28D9", "#15803D", "#B45309", "#52525B"] };
 }
 
-export const fmt = (value: number, digits = 0) =>
-  value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+/** 12345.678 → "12,346" (digits 0) or "12,345.7" (digits 1), as en-US writes it. Done by hand: the first
+ * Intl.NumberFormat loads the browser's locale data, a quarter of a second on a slow phone. */
+export const fmt = (value: number, digits = 0) => {
+  if (!Number.isFinite(value)) return String(value);
+  const fixed = Math.abs(value).toFixed(digits);
+  const [whole, part] = fixed.split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const negative = value < 0 && Number(fixed) !== 0;
+  return `${negative ? "-" : ""}${grouped}${part ? `.${part}` : ""}`;
+};
 
 export const gb = (bytes: number) => fmt(bytes / 1e9, bytes >= 1e11 ? 0 : 1);
 
@@ -121,7 +105,8 @@ export function useDismiss(box: RefObject<HTMLElement | null>, open: boolean, cl
   }, [box, open, close]);
 }
 
-export const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+/** 14:05, in this browser's time. */
+export const clock = (iso: string) => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 export function ago(iso: string) {
   const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));

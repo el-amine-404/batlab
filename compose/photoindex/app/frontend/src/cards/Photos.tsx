@@ -9,7 +9,7 @@ import { Problem, Skeleton } from "@/components/ui";
 import { Tip } from "@/components/Tip";
 import { Toast, type Toasted } from "@/components/Toast";
 import { post, request } from "@/lib/api";
-import { fmt, useData, useDismiss, usePersisted } from "@/lib/hooks";
+import { fmt, useData, useDismiss, usePersisted, useSmall } from "@/lib/hooks";
 
 type Value = { id: string; label: string; hint: string; count: number };
 type Facet = { key: string; values: Value[] };
@@ -60,6 +60,7 @@ const bytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6
 
 /** #/photos: every photo and video with what is known of it; filter on any of it, to find and fix them. */
 export function PhotosPage({ path }: { path: string }) {
+  const narrow = useSmall(900);
   const q = readQuery(path);
   const page = Math.max(0, Number(q.get("page") ?? 1) - 1) || 0;
   const [sizeText, setSizeText] = usePersisted("photos:per-page", "120", SIZES.map(String));
@@ -197,12 +198,13 @@ export function PhotosPage({ path }: { path: string }) {
           </div>
         </div>
         <div className="photos-layout">
-          <aside className="photos-side" aria-label="Filters">
+          {/* Under 900 px the filters are in a sheet (the Filters button): the side isn't made at all. */}
+          {!narrow && <aside className="photos-side" aria-label="Filters">
             <div className="photos-side-head"><b><SlidersHorizontal size={16} aria-hidden />Filters</b>
               {any && <button type="button" className="link-btn" onClick={() => { setWords(""); writeQuery(new URLSearchParams()); }}>Clear all</button>}</div>
             {error ? null : !data ? <Skeleton height={300} /> : facetGroups}
             <FolderTree current={folder} />
-          </aside>
+          </aside>}
           <div className="photos-main">
         <div className="photos-tools" role="search">
           <label className="tree-search-box photos-search" title="Words of the folder or the file's name: henna, 2019, IMG_20">
@@ -295,7 +297,7 @@ export function PhotosPage({ path }: { path: string }) {
                 <b>Filters</b>
                 <button type="button" className="icon-btn" onClick={() => setSheet(false)} aria-label="Close the filters"><X size={18} /></button>
               </div>
-              <div className="filter-sheet-body">{facetGroups}</div>
+              <div className="filter-sheet-body">{facetGroups}<FolderTree current={folder} /></div>
               <div className="filter-sheet-foot">
                 <button type="button" className="btn ghost" onClick={() => { setWords(""); writeQuery(new URLSearchParams()); }} disabled={!any}>Clear all</button>
                 <button type="button" className="btn primary" onClick={() => setSheet(false)}>{data ? `Show ${fmt(data.total)} ${data.total === 1 ? "file" : "files"}` : "Show"}</button>
