@@ -313,7 +313,7 @@ def page(connection, items, tab, state="open", offset=0, limit=12):
                       "choice": {"keep": json.loads(choice["keep"]), "at": choice["at"], "by": choice["by_name"],
                                  "applied": choice["applied_at"]} if choice else None})
     totals = connection.execute(
-        "SELECT COUNT(*), COALESCE(SUM(f.size), 0) FROM decisions d, json_each(d.drop_ids) j JOIN files f ON f.id = j.value "
+        "SELECT COUNT(*), COALESCE(SUM(f.size), 0) FROM decisions d, json_each(d.drop_ids) j CROSS JOIN files f ON f.id = j.value "
         "WHERE d.applied_at IS NULL AND f.present = 1").fetchone()
     return {"tab": tab, "state": state, "total": len(wanted), "offset": offset, "groups": shown,
             "chosen": {"files_to_go": totals[0], "bytes_to_free": totals[1]}}

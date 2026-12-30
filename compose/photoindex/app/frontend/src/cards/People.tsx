@@ -88,7 +88,7 @@ function Everyone() {
   const regroup = async () => {
     setBusy("Grouping the faces again, about a minute…");
     setProblem(null);
-    try { await post("/people-regroup", {}); await reload(); } catch (e) { setProblem(said(e)); } finally { setBusy(null); }
+    try { await post("/people-regroup", {}, 20 * 60_000); /* a minute, longer while lab2 cools */ await reload(); } catch (e) { setProblem(said(e)); } finally { setBusy(null); }
   };
   // The last change, with its Undo: kept for the tab, so it is still there on a person's page and back.
   const [last, setLast] = useTabState<Last | null>("people:last", null);

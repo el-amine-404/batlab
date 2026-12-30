@@ -175,5 +175,5 @@ def say(connection, file_id, filtered, by):
                            "by_whom = excluded.by_whom", (int(file_id), int(bool(filtered)), db.now(), by))
         key = people._record(connection, f"Marked {name} {'a filtered photo' if filtered else 'not filtered'}", by, [], [],
                              before, key="", files=[int(file_id)], places=[])
-    pair(connection)
+    # The pairs under Duplicates follow (pair): the caller has them made, aside on the web (guard.later).
     return key

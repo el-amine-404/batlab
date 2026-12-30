@@ -10,6 +10,7 @@ import csv
 import io
 import logging
 import os
+import sqlite3
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -22,7 +23,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import address, addfaces, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
+from . import address, addfaces, guard, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -72,6 +73,14 @@ def create_app(settings, schedule=True) -> FastAPI:
         set_threads("photoindex")
         accounts.announce(log)
         threading.Thread(target=heat.loop, args=(stop,), name="heat", daemon=True).start()
+
+        def analyze():
+            c = db.connect(settings.database)
+            try:
+                db.analyze(c)
+            finally:
+                c.close()
+        guard.later("analyze", analyze)  # what SQLite knows of the tables, before the first questions
         worker = None
         if schedule:
             worker = threading.Thread(target=scheduler, args=(settings, stop), name="runs", daemon=True)
@@ -123,19 +132,34 @@ def create_app(settings, schedule=True) -> FastAPI:
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6,
                        exclude_content_types=("text/event-stream", "image/jpeg", "image/png", "image/webp", "video/mp4",
                                               "application/vnd.mapbox-vector-tile"))
+    app.add_middleware(guard.Once)
     app.add_middleware(BodyLimit)
     app.add_middleware(RequestLog, name="photoindex")
 
     def snap():
         return cache.get()
 
-    def connection():
-        return db.connect(settings.database)
+    def connection(job=False):
+        """The web's connections: each statement on a time budget (guard.budget), never one that runs for minutes.
+        job: a known long job, one at a time, that waits for the heat and can be stopped (grouping the faces)."""
+        c = db.connect(settings.database)
+        return c if job else guard.budget(c)
+
+    def repair():
+        """Duplicates' filtered pairs made again, aside and once however often asked (a filter said, a change undone)."""
+        def work():
+            c = db.connect(settings.database)
+            try:
+                filtered.pair(c)
+            finally:
+                c.close()
+        guard.later("filtered.pair", work)
 
     open_api = APIRouter(prefix="/api/v1")
 
     @open_api.get("/health", tags=["System"])
-    def health():
+    async def health():
+        """No database and no worker thread: it answers while every thread is busy (guard.py bounds those)."""
         return {"ok": True}
 
     open_api.include_router(gate.public)
@@ -666,8 +690,8 @@ def create_app(settings, schedule=True) -> FastAPI:
             raise HTTPException(404, "No such person or group.")
         return key
 
-    def people_call(work):
-        c = connection()
+    def people_call(work, job=False):
+        c = connection(job)
         try:
             people.ensure(c)
             return work(c)
@@ -1474,7 +1498,9 @@ def create_app(settings, schedule=True) -> FastAPI:
     @api.post("/photos/{file_id}/filter", tags=["People"])
     def photo_filter(file_id: int, body: dict, who=Depends(gate.principal)):
         """{filtered: true | false}: said by hand, wins over what was found."""
-        return done(people_call(lambda c: filtered.say(c, file_id, bool(body.get("filtered")), who.name)))
+        out = done(people_call(lambda c: filtered.say(c, file_id, bool(body.get("filtered")), who.name)))
+        repair()
+        return out
 
     @api.post("/photos/{file_id}/not-family", tags=["People"])
     def photo_strangers(file_id: int, body: dict, who=Depends(gate.principal)):
@@ -1936,6 +1962,7 @@ def create_app(settings, schedule=True) -> FastAPI:
         """Puts back what the change found, if nothing changed those people since."""
         out = people_call(lambda c: people.undo(c, change_id, who.name))
         log.info("people: %s undid change %s", who.name, change_id)
+        repair()  # it may have been a photo said to be filtered
         return out
 
     @api.post("/people-regroup", tags=["People"])
@@ -1945,7 +1972,7 @@ def create_app(settings, schedule=True) -> FastAPI:
             raise HTTPException(409, "The faces are being grouped already.")
         try:
             heat_gate = thermal.Gate(settings.temperature_file or None, settings.pause_at, settings.resume_at)
-            return people_call(lambda c: people.cluster(c, gate=heat_gate, should_stop=stop.is_set))
+            return people_call(lambda c: people.cluster(c, gate=heat_gate, should_stop=stop.is_set), job=True)
         finally:
             grouping.release()
 
@@ -1973,6 +2000,14 @@ def create_app(settings, schedule=True) -> FastAPI:
     @app.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException):
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def database_error(request: Request, exc: sqlite3.OperationalError):
+        if guard.stopped(exc):  # its budget ran out (guard.budget): rolled back, said plainly
+            log.warning("stopped after its budget: %s %s", request.method, request.url.path)
+            return JSONResponse({"detail": guard.TOO_LONG}, status_code=503)
+        log.error("database error on %s %s: %s", request.method, request.url.path, exc)
+        return JSONResponse({"detail": "The index could not be read just now: try again in a moment."}, status_code=503)
 
     @app.middleware("http")
     async def headers(request: Request, call_next):

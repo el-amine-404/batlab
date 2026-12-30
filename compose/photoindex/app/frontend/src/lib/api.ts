@@ -9,11 +9,66 @@ export class ApiError extends Error {
 /** Fired when the server says nobody is signed in: the sign-in screen comes back. */
 export const SIGNED_OUT = "photoindex:signed-out";
 
-export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+// ---- one click, one change -------------------------------------------------------------------------------
+// A change (not a GET) sent again while the same one is on its way gets the first one's answer, not a second
+// request; the button pressed for it ignores clicks until the answer comes (data-busy, aria-busy), whatever the
+// component does; and no request waits for ever (WAIT_MS, or `wait` for a known long one). The server refuses
+// the same change twice too, and stops a statement past its budget (photoindex/guard.py): this is the page's half.
+const WAIT_MS = 60_000;
+const PRESSED_MS = 2_000; // a change sent this soon after a press is that button's
+const going = new Map<string, Promise<unknown>>();
+let pressed: { el: HTMLElement; at: number } | null = null;
+
+if (typeof document !== "undefined") {
+  document.addEventListener("click", (e) => {
+    const el = (e.target as Element | null)?.closest?.<HTMLElement>("button, [role='button'], [role='menuitem'], [role='menuitemradio'], a.btn");
+    if (el?.dataset.busy) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    pressed = el ? { el, at: performance.now() } : null;
+  }, true);
+}
+
+function holdPressed(): () => void {
+  const p = pressed;
+  if (!p || performance.now() - p.at > PRESSED_MS || !p.el.isConnected) return () => undefined;
+  const { el } = p;
+  const count = Number(el.dataset.busy || 0) + 1;
+  el.dataset.busy = String(count);
+  el.setAttribute("aria-busy", "true");
+  return () => {
+    const left = Number(el.dataset.busy || 1) - 1;
+    if (left > 0) el.dataset.busy = String(left);
+    else { delete el.dataset.busy; el.removeAttribute("aria-busy"); }
+  };
+}
+
+export async function request<T>(path: string, init: RequestInit = {}, wait = WAIT_MS): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method === "GET") return send<T>(path, init, wait);
+  const key = `${method} ${path} ${typeof init.body === "string" ? init.body : ""}`;
+  const already = going.get(key);
+  if (already) return already as Promise<T>;
+  const release = holdPressed();
+  const sent = send<T>(path, init, wait).finally(() => { going.delete(key); release(); });
+  going.set(key, sent);
+  return sent;
+}
+
+/** The caller's signal and the deadline's, as one (AbortSignal.any where there is one: Safari 17.4 and later). */
+function both(theirs: AbortSignal | null | undefined, timer: AbortController): AbortSignal {
+  if (!theirs) return timer.signal;
+  if (typeof AbortSignal.any === "function") return AbortSignal.any([theirs, timer.signal]);
+  theirs.addEventListener("abort", () => timer.abort(), { once: true });
+  return timer.signal;
+}
+
+async function send<T>(path: string, init: RequestInit, wait: number): Promise<T> {
   let response: Response;
+  const timer = new AbortController();
+  const late = window.setTimeout(() => timer.abort(), wait);
   try {
     response = await fetch(`/api/v1${path}`, {
       ...init,
+      signal: both(init.signal, timer),
       credentials: "same-origin",
       headers: {
         Accept: "application/json",
@@ -22,9 +77,13 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
         ...(typeof init.body === "string" ? { "Content-Type": "application/json" } : {}),
       },
     });
-  } catch {
+  } catch (error) {
+    window.clearTimeout(late);
+    if (init.signal?.aborted) throw error; // the caller stopped it
+    if (timer.signal.aborted) throw new ApiError(`lab2 didn't answer within ${Math.round(wait / 1000)} s (busy or too hot): nothing more was sent. Try again in a moment.`, 0);
     throw new ApiError("Can't reach lab2. Check that you're on the home network or on Tailscale.", 0);
   }
+  window.clearTimeout(late);
   if (!response.ok) {
     let detail: string | undefined;
     try {
@@ -41,7 +100,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   return (await response.json()) as T;
 }
 
-export const post = <T,>(path: string, body: unknown) => request<T>(path, { method: "POST", body: JSON.stringify(body) });
+export const post = <T,>(path: string, body: unknown, wait?: number) => request<T>(path, { method: "POST", body: JSON.stringify(body) }, wait);
 
 export type Me = { kind: "user" | "key"; id: string; name: string; permissions: string[] };
 export type AuthState = { setup: boolean; me: Me | null };

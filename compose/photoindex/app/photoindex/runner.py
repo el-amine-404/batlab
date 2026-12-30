@@ -164,5 +164,9 @@ def run(settings, should_stop=None, notify=notices.send):
         detail["paused_seconds"] = gate.paused_seconds
         connection.execute("UPDATE runs SET finished = ?, status = ?, phase = NULL, paused = NULL, detail = ? "
                            "WHERE id = ?", (db.now(), status, json.dumps(detail), run_id))
+        try:
+            db.analyze(connection)  # the tables' sizes as they are now, for the web's queries (db.analyze)
+        except Exception:  # noqa: BLE001 - never fails a run
+            log.exception("analyze")
         connection.close()
         lock.close()

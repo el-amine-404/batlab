@@ -131,6 +131,9 @@ CREATE TABLE IF NOT EXISTS runs (
     paused      TEXT,
     detail      TEXT
 );
+-- Looked up inside other queries, once per row: without an index, each look reads the whole table.
+CREATE INDEX IF NOT EXISTS files_sidecar ON files(sidecar_of) WHERE sidecar_of IS NOT NULL;
+CREATE INDEX IF NOT EXISTS meta_taken ON meta(date_taken);
 """
 
 
@@ -178,6 +181,14 @@ def same_input(connection, key, signature):
 
 def remember_input(connection, key, signature):
     connection.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (f"input:{key}", signature))
+
+
+def analyze(connection):
+    """What SQLite knows of the tables' sizes, made again (ANALYZE on a sample, a few ms): without it, it guesses,
+    and once took an index on present = 1 for a narrow one and read every file for every file. After each nightly
+    run and when the web starts."""
+    connection.execute("PRAGMA analysis_limit=1000")
+    connection.execute("ANALYZE")
 
 
 @contextlib.contextmanager

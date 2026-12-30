@@ -80,6 +80,7 @@ class FilteredTest(unittest.TestCase):
         copy = add(self.c, "05/n_filter.jpg", taken="2020:01:02 10:11:12")
         add(self.c, "05/other.jpg", taken="2020:01:02 10:11:13")
         filtered.say(self.c, copy, True, "t")
+        filtered.pair(self.c)
         self.assertEqual([tuple(r) for r in self.c.execute("SELECT a, b, kind FROM similar")],
                          [(min(normal, copy), max(normal, copy), "filtered-copy")])
 

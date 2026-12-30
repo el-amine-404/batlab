@@ -577,3 +577,6 @@ nav.sections .more-panel a:hover, nav.sections .more-panel a[aria-current="page"
 .theme-choice .seg button svg { flex: none; }
 .menu [role="menu"]:has(.theme-choice) { min-width: 264px; }
 @media (pointer: coarse) { .theme-choice .seg button { min-height: 44px; } }
+
+/* A button whose change is on its way (lib/api.ts): clicks ignored until the answer. */
+[data-busy] { cursor: progress; opacity: 0.6; }
