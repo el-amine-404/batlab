@@ -154,6 +154,21 @@ class DevicesTest(unittest.TestCase):
             {"label": "Chip", "value": "Exynos 9610"}, {"label": "Memory", "value": "4 GB, 6 GB"}, {"label": "Weight", "value": "166 g"}])
 
 
+class HandWrittenDevicesTest(unittest.TestCase):
+    def test_every_entry_is_complete_and_says_its_sources(self):
+        with open(devices.HAND, encoding="utf-8") as f:
+            hand = json.load(f)
+        for camera, entry in hand.items():
+            if "specs" in entry:
+                self.assertTrue(entry["name"] and entry["about"] and entry["specs"] and entry["sources"], camera)
+                self.assertTrue(all(x["url"] for x in entry["sources"]), camera)
+            else:
+                self.assertTrue(entry["page"], camera)
+        self.assertEqual(devices.by_hand("nikon  COOLPIX A100")["name"], "Nikon Coolpix A100")
+        self.assertIsNone(devices.by_hand("ASUS K012"))  # a page's name only: looked up there
+        self.assertEqual(devices.page_hint("ASUS K012")[0], "Asus Fonepad")
+
+
 class PlayAheadTest(unittest.TestCase):
     def test_which_videos_get_a_copy(self):
         def info(v, a="aac", pix="yuv420p"):

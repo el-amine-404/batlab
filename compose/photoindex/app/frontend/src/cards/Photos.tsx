@@ -207,10 +207,6 @@ export function PhotosPage({ path }: { path: string }) {
           <button type="button" className="btn photos-filters-btn" onClick={() => setSheet(true)} aria-haspopup="dialog">
             <SlidersHorizontal size={16} aria-hidden />Filters{chosen.length ? <span className="count-badge">{chosen.length}</span> : null}</button>
           <span className="photos-count" aria-live="polite">{data ? <><b>{fmt(data.total)}</b> {data.total === 1 ? "file" : "files"}{any ? " match" : ""}</> : "…"}</span>
-          {data && data.total > 0 && <span className="photos-pick">
-            <button type="button" className="link-btn" onClick={() => setPicked(new Set([...picked, ...files.map((f) => f.id)]))} title="Pick every one shown here">Pick these {fmt(files.length)}</button>
-            {data.total > files.length && <button type="button" className="link-btn" onClick={pickAll} disabled={picking} title="Pick every one that matches, on every page">{picking ? "Picking…" : `Pick all ${fmt(data.total)}`}</button>}
-          </span>}
           <label className="ppl-select photos-sort" title="The order of the photos"><ArrowDownUp size={16} aria-hidden /><span className="sr-only">Sort</span>
             <select value={q.get("sort") ?? "date"} onChange={(e) => set({ sort: e.target.value === "date" ? null : e.target.value })} aria-label="Sort">
               {SORTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
@@ -243,11 +239,26 @@ export function PhotosPage({ path }: { path: string }) {
         {error && <Problem text={error} />}
         {!data && !error && <Skeleton height={300} />}
         <div ref={top} className="photos-top" />
+        {data && data.total > 0 && (() => {
+          const pageOn = files.length > 0 && files.every((f) => picked.has(f.id));
+          const allOn = picked.size >= data.total && pageOn;
+          return (
+            <div className="photos-pick" role="group" aria-label="Pick">
+              <label className="pick-row"><input type="checkbox" checked={pageOn} onChange={() => {
+                const next = new Set(picked); for (const f of files) { if (pageOn) next.delete(f.id); else next.add(f.id); } setPicked(next);
+              }} />Pick the {fmt(files.length)} shown</label>
+              {data.total > files.length && <label className="pick-row"><input type="checkbox" checked={allOn} disabled={picking} onChange={() => (allOn ? setPicked(new Set()) : pickAll())} />
+                {picking ? "Picking…" : `Pick all ${fmt(data.total)} that match`}</label>}
+              {picked.size > 0 && <span className="sub">{fmt(picked.size)} picked</span>}
+            </div>
+          );
+        })()}
         {data && files.length === 0 && <p className="empty">No photo or video is so. Take a filter away above.</p>}
         {data && view === "grid" && (
           <ul className="photo-grid">
             {files.map((f) => (
               <li key={f.id} className={picked.has(f.id) ? "picked" : undefined} onPointerEnter={() => { hover.current = f.id; }} onPointerLeave={() => { if (hover.current === f.id) hover.current = null; }}>
+                <div className="photo-wrap">
                 <button type="button" className="photo-cell" onClick={(e) => (picked.size ? pickOne(f.id, e.shiftKey) : e.shiftKey ? pickOne(f.id, true) : setOpen(f.id))}
                   title={`${f.path}\n${picked.size ? "Click to pick it (Shift: every one between)" : "Click to see it whole, and fix it"}\nR: turn right, Shift+R: left, X: pick`}>
                   <img src={thumb(f)} alt="" loading="lazy" decoding="async" width={180} height={180} />
@@ -260,6 +271,7 @@ export function PhotosPage({ path }: { path: string }) {
                   <button type="button" onClick={() => turnFiles([f.id], 3)} aria-label={`Turn ${f.name} left`} title="Turn left (Shift+R)"><RotateCcw size={14} /></button>
                   <button type="button" onClick={() => turnFiles([f.id], 1)} aria-label={`Turn ${f.name} right`} title="Turn right (R)"><RotateCw size={14} /></button>
                 </span>}
+                </div>
                 <span className="photo-name" title={f.path}>{f.name}</span>
                 <Marks f={f} labels={labels} />
               </li>

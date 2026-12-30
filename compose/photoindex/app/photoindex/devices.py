@@ -20,6 +20,7 @@ from . import db, lookup
 
 ANDROID_LIST = "https://storage.googleapis.com/play_public/supported_devices.csv"
 MONTH, KEEP = 30 * 86400, 90 * 86400
+VERSION = 2  # what was kept before is looked up again
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
     camera  TEXT PRIMARY KEY,   -- as the files say it: make and model
@@ -185,20 +186,47 @@ def _find(name, get):
     data = get(lookup.WIKIPEDIA, {"action": "query", "format": "json", "formatversion": "2", "list": "search",
                                   "srsearch": name, "srlimit": "3", "srprop": ""})
     want = set(lookup._words(name))
+    numbered = {w for w in want if any(c.isdigit() for c in w)}
     for hit in (data.get("query") or {}).get("search") or []:
-        if want and len(want & set(lookup._words(hit["title"]))) >= max(1, len(want) - 1):
+        words = set(lookup._words(hit["title"]))
+        if want and len(want & words) >= max(1, len(want) - 1) and numbered <= words:
             page = _page(hit["title"], get)
             if page:
                 return page
     return None
 
 
+def page_hint(camera):
+    """The Wikipedia page of a device known under another name (ASUS K012: Asus Fonepad), as HAND says."""
+    by_hand(camera)
+    found = _hand.get(key(camera)) or {}
+    return (found.get("page"), found.get("name")) if found.get("page") and "specs" not in found else (None, None)
+
+
 def look_up(camera, folder, get=None, fetch=None):
     """{name, brand, about, picture, url, specs, found}: found false when no page was found (the name only)."""
     get = get or lookup._get
     brand, name = sold_as(camera, folder, fetch)
+    hint, hinted = page_hint(camera)
+    if hint:
+        page = _page(hint, get)
+        if page:
+            text = page["revisions"][0]["slots"]["main"]["content"]
+            return {"name": hinted or page["title"], "page": page["title"], "series": False, "brand": brand,
+                    "about": page.get("description") or "", "url": page.get("fullurl") or "", "found": True,
+                    "picture": lookup._picture((page.get("thumbnail") or {}).get("source")), "specs": specs(text)}
     full = name if not brand or name.lower().startswith(brand.lower()) or name.lower().startswith("iphone") else f"{brand} {name}"
-    page = _find(full, get)
+    tries = [full]
+    make, model = split(camera)
+    for part in model.split("/"):  # Samsung WB600 / VLUU WB600 / SAMSUNG WB610: each name
+        part = part.strip()
+        if part and part.lower() != model.lower():
+            tries.append(part if part.lower().startswith((brand or make).lower()) else f"{brand or make.capitalize()} {part}")
+    page = None
+    for name_ in dict.fromkeys(tries):
+        page = _find(name_, get)
+        if page:
+            break
     if not page:
         return {"name": full, "page": "", "series": False, "brand": brand, "about": "", "picture": None, "url": "", "specs": [], "found": False}
     text = page["revisions"][0]["slots"]["main"]["content"]
@@ -212,18 +240,48 @@ def look_up(camera, folder, get=None, fetch=None):
             "specs": specs(text), "found": True}
 
 
+HAND = os.path.join(os.path.dirname(__file__), "data", "devices.json")
+_hand = {}
+
+
+def key(camera):
+    """samsung SM-A505F, Canon Canon EOS 5DS R → samsung sm-a505f, canon eos 5ds r: how a device is found."""
+    words = str(camera or "").lower().split()
+    return " ".join(w for k, w in enumerate(words) if not k or w != words[k - 1])
+
+
+def by_hand(camera):
+    """The devices no list or page knows (old phones, small cameras), written here from the maker's and other
+    pages (each says which): {name, about, picture, url, specs, sources} or None."""
+    if not _hand and os.path.exists(HAND):
+        with open(HAND, encoding="utf-8") as f:
+            _hand.update({key(k): v for k, v in json.load(f).items()})
+    found = _hand.get(key(camera))
+    if not found or "specs" not in found:  # none, or only its Wikipedia page's name (look_up reads it)
+        return None
+    picture = found.get("picture")
+    return {"page": "", "series": False, "brand": "", "found": True, "about": "", "url": "", "specs": [], **found,
+            "picture": lookup._picture(picture) if picture and picture.startswith("https://upload.wikimedia.org/") else None,
+            "by_hand": True}
+
+
 def device(connection, camera, folder, get=None, fetch=None):
-    """A device's page, from what was kept, looked up when not yet (or 90 days after)."""
+    """A device's page: written by hand when it is in HAND, else from what was kept, looked up when not yet
+    (or 90 days after)."""
     ensure(connection)
     camera = " ".join(str(camera or "").split())[:120]
+    hand = by_hand(camera)
+    if hand:
+        return hand
     row = connection.execute("SELECT data, at FROM devices WHERE camera = ?", (camera,)).fetchone()
-    if row and time.time() - row[1] < KEEP:
-        return json.loads(row[0])
+    kept = json.loads(row[0]) if row else None
+    if kept and kept.get("v") == VERSION and time.time() - row[1] < KEEP:
+        return kept
     try:
-        data = look_up(camera, folder, get, fetch)
+        data = {**look_up(camera, folder, get, fetch), "v": VERSION}
     except lookup.Unreachable:
-        if row:
-            return json.loads(row[0])
+        if kept:
+            return kept
         raise
     with db.transaction(connection):
         connection.execute("INSERT INTO devices (camera, data, at) VALUES (?, ?, ?) ON CONFLICT(camera) DO UPDATE SET "

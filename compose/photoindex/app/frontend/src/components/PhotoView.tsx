@@ -447,7 +447,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
                 <li key={k}>
                   <button type="button" className={`turn-choice${k === 0 ? " now" : ""}`} onClick={() => (k === 0 ? setTurning(false) : turnBy(k))}
                     aria-label={["As it is now", "A quarter right", "Upside down", "A quarter left"][k]}>
-                    <span className="turn-pic"><img src={`/api/v1/files/${fileId}/thumb.jpg${q ? `?turn=${q}` : ""}`} alt="" style={{ transform: `rotate(${k * 90}deg)` }} /></span>
+                    <span className="turn-pic"><img src={`/api/v1/files/${fileId}/thumb.jpg?big=true${q ? `&turn=${q}` : ""}`} alt="" style={{ transform: `rotate(${k * 90}deg)` }} /></span>
                     <span className="sub">{["As it is", "↻ Right", "Upside down", "↺ Left"][k]}</span>
                   </button>
                 </li>

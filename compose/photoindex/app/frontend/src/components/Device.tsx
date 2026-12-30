@@ -6,7 +6,7 @@ import { fmt, useData } from "@/lib/hooks";
 
 type Device = {
   camera: string; name: string; page?: string; series?: boolean; brand?: string; about?: string; picture?: string | null; url?: string;
-  specs: { label: string; value: string }[]; found: boolean; photos: number; videos: number; first: number | null; last: number | null; problem: string;
+  specs: { label: string; value: string }[]; found: boolean; by_hand?: boolean; sources?: { label: string; url: string }[]; photos: number; videos: number; first: number | null; last: number | null; problem: string;
 };
 
 /** #/devices/<camera as the files say it>: what the camera or phone is, and what it took here. */
@@ -39,7 +39,8 @@ export function DevicePage({ path }: { path: string }) {
                 {data.specs.map((s) => <div key={s.label}><dt>{s.label}</dt><dd>{s.value}</dd></div>)}
               </dl>
             ) : !data.problem && <p className="empty">No specs found for it{data.found ? " on its page" : ": Wikipedia has no page by that name"}.</p>}
-            {data.url && <p className="sub device-source">From Wikipedia{data.page && data.page !== data.name ? ` (${data.page})` : ""}; the name as sold from Google&apos;s list of Android devices.
+            {data.by_hand && <p className="sub device-source">No list or Wikipedia page knows it: written here from {(data.sources ?? []).map((x, i) => <span key={x.url}>{i ? ", " : ""}<a href={x.url} target="_blank" rel="noopener noreferrer">{x.label}</a></span>)}.</p>}
+            {!data.by_hand && data.url && <p className="sub device-source">From Wikipedia{data.page && data.page !== data.name ? ` (${data.page})` : ""}; the name as sold from Google&apos;s list of Android devices.
               {" "}<a href={data.url} target="_blank" rel="noopener noreferrer">Its page <ExternalLink size={12} aria-hidden /></a></p>}
           </>
         )}

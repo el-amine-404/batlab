@@ -1410,24 +1410,29 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
 .photo-grid li { position: relative; }
 .photo-grid li.picked .photo-cell { outline: 3px solid var(--acc); outline-offset: -3px; }
 .photo-grid li.picked .photo-cell img { transform: scale(.92); border-radius: 6px; transition: transform .12s; }
-.pick-box, .open-box { position: absolute; top: 6px; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 8px;
-  background: #000a; color: #fff; cursor: pointer; padding: 0; opacity: 0; transition: opacity .1s; }
-.pick-box { left: 6px; }
-.open-box { right: 6px; opacity: .85; }
-.photo-grid li:hover .pick-box, .pick-box:focus-visible, .photo-grid li.picked .pick-box, .photos-picking .pick-box { opacity: 1; }
+.photo-wrap { position: relative; }
+.pick-box, .open-box, .turn-box button, .row-turn button { min-height: 0; border: 0; padding: 0; display: grid; place-items: center; cursor: pointer;
+  background: #000b; color: #fff; border-radius: 8px; }
+.pick-box, .open-box { position: absolute; top: 6px; width: 32px; height: 32px; }
+.pick-box { left: 6px; opacity: 0; transition: opacity .1s; }
+.open-box { right: 6px; }
+.photo-grid li:hover .pick-box, .pick-box:focus-visible, .photo-grid li.picked .pick-box { opacity: 1; }
 .photo-grid li.picked .pick-box { background: var(--acc); }
-.turn-box { position: absolute; right: 6px; top: 6px; display: none; gap: 4px; }
-.photo-grid li:has(.open-box) .turn-box { top: 42px; }
+.turn-box { position: absolute; right: 6px; bottom: 6px; display: none; gap: 6px; }
 .photo-grid li:hover .turn-box, .turn-box:focus-within { display: flex; }
-.turn-box button, .row-turn button { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 8px; background: #000a; color: #fff; cursor: pointer; padding: 0; }
-.turn-box button:hover, .row-turn button:hover { background: var(--acc); }
-@media (hover: none) { .pick-box { opacity: .85; } .turn-box { display: flex; } }
+.turn-box button { width: 32px; height: 32px; }
+.row-turn button { width: 28px; height: 28px; }
+.turn-box button:hover, .row-turn button:hover, .open-box:hover { background: var(--acc); }
+.photo-wrap .photo-video { z-index: 1; }
+@media (hover: none) { .pick-box { opacity: .9; } .turn-box { display: flex; } }
 .photo-row.picked { background: var(--accsoft); }
 .photo-row-pic { position: relative; white-space: nowrap; }
 .row-turn { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: middle; opacity: 0; }
 .photo-row:hover .row-turn, .row-turn:focus-within { opacity: 1; }
 @media (hover: none) { .row-turn { opacity: 1; } }
-.photos-pick { display: inline-flex; gap: 10px; font-size: 13px; }
+.photos-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 8px 0 2px; font-size: 14px; }
+.pick-row { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
+.pick-row input { width: 18px; height: 18px; accent-color: var(--acc); margin: 0; }
 .photos-note { position: sticky; bottom: 76px; display: flex; align-items: center; gap: 8px; z-index: 5; }
 .bulk { position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 40; width: min(760px, calc(100vw - 16px));
   display: grid; gap: 8px; }
@@ -1492,3 +1497,5 @@ main:has(.bulk) .photos-foot { padding-bottom: 80px; }
 .device-specs dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .device-source { margin-top: 14px; }
 @media (max-width: 520px) { .device-pic { width: 110px; height: 140px; } .device-head { gap: 14px; } }
+
+.lightbox .turn-pic img, .turn-pic img { max-width: 76%; max-height: 76%; width: auto; height: auto; object-fit: contain; border-radius: 4px; }

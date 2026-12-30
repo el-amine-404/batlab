@@ -1,0 +1,650 @@
+{
+ "ASUS K012": {
+  "page": "Asus Fonepad",
+  "name": "Asus Fonepad 7 (FE170CG)"
+ },
+ "Samsung GT-S7582": {
+  "page": "Samsung Galaxy S Duos 2",
+  "name": "Samsung Galaxy S Duos 2"
+ },
+ "Samsung GT-P5100": {
+  "page": "Samsung Galaxy Tab 2 10.1",
+  "name": "Samsung Galaxy Tab 2 10.1"
+ },
+ "Samsung SM-T111": {
+  "page": "Samsung Galaxy Tab 3 Lite 7.0",
+  "name": "Samsung Galaxy Tab 3 Lite 7.0"
+ },
+ "Nokia 300": {
+  "page": "Nokia Asha 300",
+  "name": "Nokia Asha 300"
+ },
+ "Nokia 800": {
+  "page": "Nokia 800 Tough",
+  "name": "Nokia 800 Tough"
+ },
+ "Samsung TASSVE": {
+  "page": "Samsung Galaxy Mini",
+  "name": "Samsung Galaxy Mini (GT-S5570I)"
+ },
+ "Nikon COOLPIX A100": {
+  "name": "Nikon Coolpix A100",
+  "about": "2016 compact camera from Nikon",
+  "specs": [
+   {
+    "label": "Released",
+    "value": "2016-01 (announced 14 January 2016)"
+   },
+   {
+    "label": "Sensor",
+    "value": "1/2.3-inch CCD, 20.1 MP"
+   },
+   {
+    "label": "Picture size",
+    "value": "5152 × 3864"
+   },
+   {
+    "label": "Lens",
+    "value": "NIKKOR 5× zoom, 26–130 mm equivalent (10× with Dynamic Fine Zoom)"
+   },
+   {
+    "label": "Screen",
+    "value": "2.7-inch LCD, 230k dots"
+   },
+   {
+    "label": "Video",
+    "value": "720p HD"
+   }
+  ],
+  "sources": [
+   {
+    "label": "Nikon's announcement",
+    "url": "https://www.nikon.com/company/news/2016/0114_cpx_01/"
+   },
+   {
+    "label": "ePhotozine review",
+    "url": "https://www.ephotozine.com/article/nikon-coolpix-a100-review-28836"
+   }
+  ]
+ },
+ "Infinix HOT 4 Lite": {
+  "name": "Infinix Hot 4 Lite (X557)",
+  "about": "2016 smartphone from Infinix",
+  "specs": [
+   {
+    "label": "Released",
+    "value": "2016-10"
+   },
+   {
+    "label": "Software",
+    "value": "Android 6.0 Marshmallow, XOS"
+   },
+   {
+    "label": "Chip",
+    "value": "MediaTek MT6580, 1.3 GHz"
+   },
+   {
+    "label": "Memory",
+    "value": "1 GB"
+   },
+   {
+    "label": "Storage",
+    "value": "16 GB"
+   },
+   {
+    "label": "Screen",
+    "value": "5.5 inches, 720 × 1280"
+   },
+   {
+    "label": "Back camera",
+    "value": "8 MP, LED flash"
+   },
+   {
+    "label": "Front camera",
+    "value": "5 MP, flash"
+   },
+   {
+    "label": "Battery",
+    "value": "4000 mAh"
+   },
+   {
+    "label": "Weight",
+    "value": "175 g"
+   },
+   {
+    "label": "Size",
+    "value": "152.6 × 76.2 × 8.8 mm"
+   }
+  ],
+  "sources": [
+   {
+    "label": "Naija Tech Guide",
+    "url": "https://www.naijatechguide.com/infinix-hot-4-lite-specs-price.html"
+   },
+   {
+    "label": "DroidChart",
+    "url": "https://en.droidchart.com/infinix/hot-4-lite-2213"
+   }
+  ]
+ },
+ "Infinix HOT S": {
+  "name": "Infinix Hot S (X521)",
+  "about": "2016 smartphone from Infinix",
+  "specs": [
+   {
+    "label": "Released",
+    "value": "2016"
+   },
+   {
+    "label": "Software",
+    "value": "Android 6.0 Marshmallow"
+   },
+   {
+    "label": "Chip",
+    "value": "MediaTek MT6753, 8 cores, 1.3 GHz"
+   },
+   {
+    "label": "Memory",
+    "value": "2 GB or 3 GB"
+   },
+   {
+    "label": "Storage",
+    "value": "16 GB or 32 GB"
+   },
+   {
+    "label": "Screen",
+    "value": "5.2 inches, 720 × 1280"
+   },
+   {
+    "label": "Back camera",
+    "value": "13 MP, LED flash"
+   },
+   {
+    "label": "Front camera",
+    "value": "8 MP"
+   },
+   {
+    "label": "Battery",
+    "value": "3000 mAh"
+   },
+   {
+    "label": "Weight",
+    "value": "140 g"
+   },
+   {
+    "label": "Size",
+    "value": "148.8 × 73.2 × 8.1 mm"
+   }
+  ],
+  "sources": [
+   {
+    "label": "YugaTech",
+    "url": "https://www.yugatech.com/spec/infinix-hot-s-x521-3/"
+   },
+   {
+    "label": "Naija Tech Guide",
+    "url": "https://www.naijatechguide.com/infinix-hot-s-specs-price.html"
+   }
+  ]
+ },
+ "Samsung GT-S7580": {
+  "name": "Samsung Galaxy Trend Plus (GT-S7580)",
+  "about": "2013 smartphone from Samsung",
+  "specs": [
+   {
+    "label": "Released",
+    "value": "2013-12 (sold from January 2014)"
+   },
+   {
+    "label": "Software",
+    "value": "Android 4.2 Jelly Bean"
+   },
+   {
+    "label": "Processor",
+    "value": "2 cores, 1.2 GHz (Broadcom)"
+   },
+   {
+    "label": "Memory",
+    "value": "768 MB"
+   },
+   {
+    "label": "Storage",
+    "value": "4 GB"
+   },
+   {
+    "label": "Screen",
+    "value": "4 inches, 480 × 800"
+   },
+   {
+    "label": "Back camera",
+    "value": "5 MP"
+   },
+   {
+    "label": "Front camera",
+    "value": "0.3 MP"
+   },
+   {
+    "label": "Battery",
+    "value": "1500 mAh"
+   },
+   {
+    "label": "Weight",
+    "value": "118 g"
+   }
+  ],
+  "sources": [
+   {
+    "label": "91mobiles",
+    "url": "https://www.91mobiles.com/index.php/samsung-galaxy-trend-plus-s7580-price-in-india"
+   },
+   {
+    "label": "New Mobile",
+    "url": "https://www.newmobile.com/phones/samsung/galaxy-trend-plus-s7580/specifications"
+   },
+   {
+    "label": "iFixit",
+    "url": "https://www.ifixit.com/Device/Samsung_Galaxy_Trend_Plus"
+   }
+  ]
+ },
+ "Canon DIGITAL IXUS IIs": {
+  "name": "Canon Digital IXUS IIs (PowerShot SD110)",
+  "about": "2004 compact camera from Canon",
+  "specs": [
+   {
+    "label": "Released",
+    "value": "2004-02-09"
+   },
+   {
+    "label": "Sensor",
+    "value": "1/2.7-inch CCD, 3.2 MP"
+   },
+   {
+    "label": "Picture size",
+    "value": "2048 × 1536"
+   }
+  ],
+  "sources": [
+   {
+    "label": "Wikipedia: Canon Digital IXUS (the table of models)",
+    "url": "https://en.wikipedia.org/wiki/Canon_Digital_IXUS"
+   },
+   {
+    "label": "DPReview",
+    "url": "https://www.dpreview.com/?p=319141"
+   }
+  ]
+ },
+ "Samsung GT-C3332": {
+  "name": "Samsung Champ 2 Duos (GT-C3332)",
+  "about": "2012 phone with two SIMs from Samsung",
+  "specs": [
+   {
+    "label": "Released",
+    "value": "2012"
+   },
+   {
+    "label": "Screen",
+    "value": "2.4 inches, 240 × 320, touch"
+   },
+   {
+    "label": "Back camera",
+    "value": "2 MP (1600 × 1200), no flash"
+   },
+   {
+    "label": "Storage",
+    "value": "20 MB, microSD card"
+   },
+   {
+    "label": "Battery",
+    "value": "1000 mAh"
+   },
+   {
+    "label": "Networks",
+    "value": "GSM, two SIMs, no Wi-Fi"
+   }
+  ],
+  "sources": [
+   {
+    "label": "91mobiles",
+    "url": "https://www.91mobiles.com/samsung-c3332-champ-2-price-in-india"
+   },
+   {
+    "label": "GSMArena (C3330, its one-SIM sibling)",
+    "url": "https://www.gsmarena.com/samsung_c3330_champ_2-4217.php"
+   }
+  ]
+ },
+ "Samsung WB600 / VLUU WB600 / SAMSUNG WB610": {
+  "name": "Samsung WB600 (also VLUU WB600, WB610, HZ30W)",
+  "about": "2010 compact zoom camera from Samsung",
+  "specs": [
+   {
+    "label": "Released",
+    "value": "2010"
+   },
+   {
+    "label": "Sensor",
+    "value": "1/2.3-inch, 12.2 MP"
+   },
+   {
+    "label": "Lens",
+    "value": "Schneider Kreuznach 15× zoom, 24–360 mm equivalent, f/3.2–5.8"
+   },
+   {
+    "label": "Screen",
+    "value": "3-inch LCD"
+   },
+   {
+    "label": "Video",
+    "value": "720p HD"
+   },
+   {
+    "label": "Other",
+    "value": "Optical (lens shift) and digital stabilisation"
+   }
+  ],
+  "sources": [
+   {
+    "label": "Photography Blog review",
+    "url": "https://www.photographyblog.com/reviews/samsung_wb600_review"
+   },
+   {
+    "label": "TechRadar review",
+    "url": "https://www.techradar.com/reviews/cameras-and-camcorders/cameras/compact-cameras/samsung-wb600-716477/review"
+   }
+  ]
+ },
+ "Nokia 6151": {
+  "name": "Nokia 6151",
+  "about": "2006 phone from Nokia (Series 40)",
+  "specs": [
+   {
+    "label": "Released",
+    "value": "2006-06 (announced)"
+   },
+   {
+    "label": "Screen",
+    "value": "1.8 inches, 128 × 160"
+   },
+   {
+    "label": "Back camera",
+    "value": "1.3 MP, video QCIF"
+   },
+   {
+    "label": "Storage",
+    "value": "30 MB, microSD card"
+   },
+   {
+    "label": "Battery",
+    "value": "1100 mAh"
+   },
+   {
+    "label": "Networks",
+    "value": "GSM 900/1800/1900, 3G (UMTS 2100)"
+   },
+   {
+    "label": "Connectivity",
+    "value": "Bluetooth 2.0"
+   },
+   {
+    "label": "Weight",
+    "value": "98 g"
+   }
+  ],
+  "sources": [
+   {
+    "label": "GSMArena",
+    "url": "https://m.gsmarena.com/nokia_6151-1596.php"
+   },
+   {
+    "label": "PhoneArena",
+    "url": "https://www.phonearena.com/phones/Nokia-6151_id1699"
+   },
+   {
+    "label": "Devicebeast",
+    "url": "https://devicebeast.com/phones/6151"
+   }
+  ]
+ },
+ "Sony Ericsson C902": {
+  "name": "Sony Ericsson C902 (Cyber-shot)",
+  "about": "2008 camera phone from Sony Ericsson",
+  "specs": [
+   {
+    "label": "Released",
+    "value": "2008"
+   },
+   {
+    "label": "Screen",
+    "value": "2 inches, 240 × 320"
+   },
+   {
+    "label": "Back camera",
+    "value": "5 MP, autofocus, LED flash, smile detection, stabiliser"
+   },
+   {
+    "label": "Storage",
+    "value": "160 MB, Memory Stick Micro (M2) up to 8 GB"
+   },
+   {
+    "label": "Networks",
+    "value": "GSM quad band, 3G HSDPA 3.6 Mb/s"
+   },
+   {
+    "label": "Size",
+    "value": "10.5 mm thick"
+   }
+  ],
+  "sources": [
+   {
+    "label": "GSMArena review",
+    "url": "https://www.gsmarena.com/sony_ericsson_c902-review-290.php"
+   },
+   {
+    "label": "PhoneArena",
+    "url": "https://www.phonearena.com/news/Sony-Ericsson-announced-5-mega-pixel-C902-and-dust-proof-C702_id2432"
+   }
+  ]
+ },
+ "Samsung GT-E2330B": {
+  "name": "Samsung E2330 (GT-E2330B)",
+  "about": "2011 slider phone from Samsung",
+  "specs": [
+   {
+    "label": "Released",
+    "value": "2011-03"
+   },
+   {
+    "label": "Screen",
+    "value": "2 inches, 128 × 160"
+   },
+   {
+    "label": "Back camera",
+    "value": "VGA (0.3 MP), video"
+   },
+   {
+    "label": "Storage",
+    "value": "4 MB, microSD card"
+   },
+   {
+    "label": "Battery",
+    "value": "800 mAh"
+   },
+   {
+    "label": "Connectivity",
+    "value": "Bluetooth 2.1 (the B model)"
+   },
+   {
+    "label": "Weight",
+    "value": "88 g"
+   }
+  ],
+  "sources": [
+   {
+    "label": "GSMArena",
+    "url": "https://www.gsmarena.com/samsung_e2330-3836.php"
+   },
+   {
+    "label": "91mobiles",
+    "url": "https://www.91mobiles.com/samsung-e2330-price-in-india?ty=specs"
+   }
+  ]
+ },
+ "Samsung SMX-F70": {
+  "name": "Samsung SMX-F70",
+  "about": "2011 camcorder from Samsung (standard definition, on SD cards)",
+  "specs": [
+   {
+    "label": "Released",
+    "value": "2011"
+   },
+   {
+    "label": "Sensor",
+    "value": "CMOS"
+   },
+   {
+    "label": "Lens",
+    "value": "52× optical zoom (65× Intelli-Zoom)"
+   },
+   {
+    "label": "Screen",
+    "value": "2.7-inch LCD"
+   },
+   {
+    "label": "Picture size",
+    "value": "Photos of 1.9 MP"
+   }
+  ],
+  "sources": [
+   {
+    "label": "Imaging Resource (Samsung's announcement)",
+    "url": "https://www.imaging-resource.com/NEWS/1263356478.html"
+   },
+   {
+    "label": "iXBT review",
+    "url": "https://www.ixbt.com/divideo/samsung-smx-f70.shtml"
+   }
+  ]
+ },
+ "Samsung SGH-I827": {
+  "name": "Samsung Galaxy Appeal (SGH-I827)",
+  "about": "2012 smartphone with a keyboard from Samsung (AT&T)",
+  "specs": [
+   {
+    "label": "Released",
+    "value": "2012"
+   },
+   {
+    "label": "Software",
+    "value": "Android 2.3 Gingerbread"
+   },
+   {
+    "label": "Chip",
+    "value": "Qualcomm MSM7225A Snapdragon S1, 800 MHz"
+   },
+   {
+    "label": "Memory",
+    "value": "512 MB"
+   },
+   {
+    "label": "Storage",
+    "value": "4 GB, microSD card"
+   },
+   {
+    "label": "Screen",
+    "value": "3.2 inches, 320 × 480"
+   },
+   {
+    "label": "Back camera",
+    "value": "3 MP"
+   },
+   {
+    "label": "Battery",
+    "value": "1300 mAh"
+   },
+   {
+    "label": "Weight",
+    "value": "114 g"
+   },
+   {
+    "label": "Size",
+    "value": "112 × 57.7 × 14.2 mm"
+   }
+  ],
+  "sources": [
+   {
+    "label": "GSMArena",
+    "url": "https://www.gsmarena.com/samsung_galaxy_appeal_i827-4771.php"
+   },
+   {
+    "label": "Samsung US",
+    "url": "https://www.samsung.com/us/mobile/phones/all-other-phones/samsung-galaxy-appeal-sgh-i827zsaatt"
+   }
+  ]
+ },
+ "Samsung Electronics U70B": {
+  "name": "Samsung U70B",
+  "about": "Not found in any list: what its photos say",
+  "specs": [
+   {
+    "label": "Photos",
+    "value": "640 × 480 (0.3 MP), from 2013 and 2014"
+   }
+  ],
+  "sources": [
+   {
+    "label": "Its photos here",
+    "url": "#/photos?camera=Samsung%20Electronics%20U70B"
+   }
+  ]
+ },
+ "PANTECH PRESTO": {
+  "name": "Pantech Presto",
+  "about": "Not found in any list: what its photos say",
+  "specs": [
+   {
+    "label": "Photos",
+    "value": "2560 × 1920 (5 MP), from 2013"
+   }
+  ],
+  "sources": [
+   {
+    "label": "Its photos here",
+    "url": "#/photos?camera=PANTECH%20PRESTO"
+   }
+  ]
+ },
+ "MSTAR CINTA": {
+  "name": "MStar Cinta",
+  "about": "A phone on an MStar chip, not found in any list: what its photos say",
+  "specs": [
+   {
+    "label": "Photos",
+    "value": "240 × 320 (0.08 MP), from 2012"
+   }
+  ],
+  "sources": [
+   {
+    "label": "Its photos here",
+    "url": "#/photos?camera=MSTAR%20CINTA"
+   }
+  ]
+ },
+ "SK communications Cymera": {
+  "name": "Cymera (an app)",
+  "about": "Not a device: Cymera is a photo app by SK Communications; the phone it ran on isn't written in these files",
+  "specs": [
+   {
+    "label": "Photos",
+    "value": "384 × 512, from 2013"
+   }
+  ],
+  "sources": [
+   {
+    "label": "Its photos here",
+    "url": "#/photos?camera=SK%20communications%20Cymera"
+   }
+  ]
+ }
+}
