@@ -53,6 +53,8 @@ nav.sections a { color: var(--muted); text-decoration: none; padding: 0 12px; mi
 nav.sections a:hover { color: var(--ink); background: var(--soft); }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); font-weight: 600; font-size: 14px; }
 main { display: flex; flex-direction: column; gap: 16px; padding: 20px 0 56px; }
+/* .wrap (a class) would win over main and take its space under the header away. */
+main.wrap { padding-top: 20px; padding-bottom: 56px; }
 .row { display: flex; flex-wrap: wrap; gap: 16px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 22px 24px; }
 .card h2 { margin: 0; font-size: 18px; line-height: 1.3; }
@@ -1339,7 +1341,10 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
   .photos-side { display: none; }
   .photos-filters-btn { display: inline-flex; }
   .photos-bar .photos-count { order: 5; flex-basis: 100%; }
-  .photos-sort { flex: 1; } .photos-sort select { width: 100%; }
+  /* The sort: room for its words (else Safari squeezes it to its arrows); Labels and the view wrap below. */
+  .photos-sort { flex: 1 1 160px; min-width: 160px; }
+  .photos-sort select { flex: 1; width: 100%; min-width: 0; min-height: 42px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--soft); color: var(--ink); font: inherit; font-size: 16px; }
   .seg-word { display: none; }
   .photos-chosen { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -14px; padding: 0 14px; }
   .photos-chosen > * { flex: none; }
