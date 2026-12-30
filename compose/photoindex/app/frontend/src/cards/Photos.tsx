@@ -1,4 +1,4 @@
-import { Maximize2, ArrowDownUp, Calendar, Camera, CheckSquare, ChevronDown, ChevronRight, Folder, RotateCcw, Square, CircleHelp, Columns3, FolderOpen, SlidersHorizontal, Image as ImageIcon, LayoutGrid, Landmark, List, MapPin, RotateCw, ScanFace, Search, Sparkles, UserRound, Users, X } from "lucide-react";
+import { Check, Play, Maximize2, ArrowDownUp, Calendar, Camera, CheckSquare, ChevronDown, ChevronRight, Folder, RotateCcw, CircleHelp, Columns3, FolderOpen, SlidersHorizontal, Image as ImageIcon, LayoutGrid, Landmark, List, MapPin, RotateCw, ScanFace, Search, Sparkles, UserRound, Users, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { BulkBar, usePicked } from "@/components/Bulk";
@@ -255,25 +255,27 @@ export function PhotosPage({ path }: { path: string }) {
         })()}
         {data && files.length === 0 && <p className="empty">No photo or video is so. Take a filter away above.</p>}
         {data && view === "grid" && (
-          <ul className="photo-grid">
+          <ul className={`photo-grid${picked.size ? " photos-picking" : ""}`}>
             {files.map((f) => (
               <li key={f.id} className={picked.has(f.id) ? "picked" : undefined} onPointerEnter={() => { hover.current = f.id; }} onPointerLeave={() => { if (hover.current === f.id) hover.current = null; }}>
                 <div className="photo-wrap">
                 <button type="button" className="photo-cell" onClick={(e) => (picked.size ? pickOne(f.id, e.shiftKey) : e.shiftKey ? pickOne(f.id, true) : setOpen(f.id))}
                   title={`${f.path}\n${picked.size ? "Click to pick it (Shift: every one between)" : "Click to see it whole, and fix it"}\nR: turn right, Shift+R: left, X: pick`}>
                   <img src={thumb(f)} alt="" loading="lazy" decoding="async" width={180} height={180} />
-                  {f.kind === "video" && <span className="photo-video" aria-label="Video">▶{f.duration ? ` ${Math.floor(f.duration / 60)}:${String(f.duration % 60).padStart(2, "0")}` : ""}</span>}
+                  {f.kind === "video" && <span className="photo-video" aria-label="Video"><Play size={10} fill="currentColor" aria-hidden />{f.duration ? `${Math.floor(f.duration / 60)}:${String(f.duration % 60).padStart(2, "0")}` : "Video"}</span>}
                 </button>
                 <button type="button" className="pick-box" role="checkbox" aria-checked={picked.has(f.id)} onClick={(e) => pickOne(f.id, e.shiftKey)}
-                  aria-label={`Pick ${f.name}`} title="Pick it (Shift: every one between)">{picked.has(f.id) ? <CheckSquare size={18} /> : <Square size={18} />}</button>
-                {picked.size > 0 && <button type="button" className="open-box" onClick={() => setOpen(f.id)} aria-label={`Open ${f.name}`} title="See it whole"><Maximize2 size={15} /></button>}
+                  aria-label={`Pick ${f.name}`} title="Pick it (Shift: every one between)"><span className="pick-dot">{picked.has(f.id) && <Check size={14} strokeWidth={3} aria-hidden />}</span></button>
+                {picked.size > 0 && <button type="button" className="open-box" onClick={() => setOpen(f.id)} aria-label={`Open ${f.name}`} title="See it whole"><Maximize2 size={14} /></button>}
                 {f.kind === "photo" && <span className="turn-box">
                   <button type="button" onClick={() => turnFiles([f.id], 3)} aria-label={`Turn ${f.name} left`} title="Turn left (Shift+R)"><RotateCcw size={14} /></button>
                   <button type="button" onClick={() => turnFiles([f.id], 1)} aria-label={`Turn ${f.name} right`} title="Turn right (R)"><RotateCw size={14} /></button>
                 </span>}
                 </div>
-                <span className="photo-name" title={f.path}>{f.name}</span>
-                <Marks f={f} labels={labels} />
+                <div className="photo-info">
+                  <span className="photo-name" title={f.path}>{f.name}</span>
+                  <Marks f={f} labels={labels} />
+                </div>
               </li>
             ))}
           </ul>

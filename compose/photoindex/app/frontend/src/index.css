@@ -1072,14 +1072,54 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
 .facet-chip:hover { border-color: var(--acc); }
 .facet-chip.on { background: color-mix(in srgb, var(--acc) 22%, var(--card)); border-color: var(--acc); font-weight: 600; }
 .facet-n { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
-.photo-grid { list-style: none; margin: 10px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 10px; }
-.photo-grid li { display: grid; gap: 3px; align-content: start; min-width: 0; }
-.photo-cell { position: relative; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--soft); cursor: zoom-in; aspect-ratio: 1; }
-.photo-cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.photo-cell:hover { border-color: var(--acc); }
-.photo-video { position: absolute; left: 6px; bottom: 6px; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: rgb(0 0 0 / .65); color: #fff; }
-.photo-name { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.photo-marks { display: flex; flex-wrap: wrap; gap: 3px 8px; }
+/* The grid of photos: the picture edge to edge, a round tick to pick it, the name and what is known under it,
+ * quiet. Buttons on the picture are small and blurred; turning shows on hover (on a phone: from the pick bar,
+ * the photo itself, or R). */
+.photo-grid { list-style: none; margin: 6px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 18px 12px; }
+@media (max-width: 640px) { .photo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; } }
+.photo-grid li { position: relative; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.photo-wrap { position: relative; border-radius: 14px; overflow: hidden; background: var(--soft); isolation: isolate; }
+.photo-cell { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: 0; background: none; cursor: zoom-in; aspect-ratio: 1; min-height: 0; }
+.photo-cell img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .25s ease, border-radius .15s; }
+@media (hover: hover) { .photo-grid li:hover .photo-cell img { transform: scale(1.03); } }
+.photo-cell::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent); pointer-events: none; }
+.photo-cell:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.photo-wrap::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 44px; z-index: 1; pointer-events: none;
+  background: linear-gradient(rgb(0 0 0 / .32), transparent); opacity: 0; transition: opacity .15s; }
+.photo-grid li:hover .photo-wrap::before, .photos-picking .photo-wrap::before { opacity: 1; }
+/* Picked: the picture drawn in from the edge, an accent ring and a filled tick. */
+.photo-grid li.picked .photo-wrap { box-shadow: 0 0 0 2.5px var(--acc); }
+.photo-grid li.picked .photo-cell img { transform: scale(.9); border-radius: 10px; }
+.pick-box, .open-box, .turn-box button, .row-turn button { min-height: 0; border: 0; padding: 0; display: grid; place-items: center; cursor: pointer; color: #fff; }
+.pick-box { position: absolute; z-index: 2; left: 0; top: 0; width: 44px; height: 44px; background: none; opacity: 0; transition: opacity .12s; }
+.pick-dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; border: 2px solid #fff; background: rgb(0 0 0 / .18);
+  box-shadow: 0 1px 4px rgb(0 0 0 / .35); transition: background .12s, border-color .12s, transform .12s; }
+.pick-box:hover .pick-dot { transform: scale(1.08); }
+.photo-grid li:hover .pick-box, .pick-box:focus-visible, .photo-grid li.picked .pick-box { opacity: 1; }
+.photo-grid li.picked .pick-dot { background: var(--acc); border-color: var(--acc); }
+.open-box, .turn-box button { width: 30px; height: 30px; border-radius: 999px; background: rgb(20 20 24 / .5); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.open-box { position: absolute; z-index: 2; right: 8px; top: 8px; }
+.turn-box { position: absolute; z-index: 2; right: 8px; bottom: 8px; display: flex; gap: 2px; padding: 2px; border-radius: 999px;
+  background: rgb(20 20 24 / .5); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); opacity: 0; transition: opacity .12s; }
+.turn-box button { width: 28px; height: 28px; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.photo-grid li:hover .turn-box, .turn-box:focus-within { opacity: 1; }
+.row-turn button { width: 28px; height: 28px; border-radius: 8px; background: #000b; }
+.turn-box button:hover, .row-turn button:hover, .open-box:hover { background: var(--acc); }
+.photo-video { position: absolute; z-index: 2; left: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600;
+  padding: 3px 8px; border-radius: 999px; background: rgb(20 20 24 / .55); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); color: #fff; }
+/* A phone: the tick always there (lightly), no turning on the picture. */
+@media (hover: none) {
+  .pick-box { opacity: 1; }
+  .photo-grid li:not(.picked) .pick-dot { background: rgb(0 0 0 / .12); border-color: rgb(255 255 255 / .85); }
+  .turn-box { display: none; }
+  .photo-cell img { transition: none; }
+}
+.photo-info { display: grid; gap: 4px; min-width: 0; padding: 0 2px; }
+.photo-name { font-size: 12.5px; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.photo-marks { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.photo-marks .mark { font-size: 11.5px; color: var(--muted); gap: 4px; }
+.photo-marks .mark svg { opacity: .85; }
+.photo-marks .mark.warn { color: var(--warn, #e0a030); }
 .mark { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--ink); white-space: nowrap; text-decoration: none; }
 .mark.warn { color: var(--warn, #e0a030); }
 .mark.good svg { color: #3ecf6e; }
@@ -1412,24 +1452,6 @@ dialog.ask p { margin: 0 0 18px; line-height: 1.5; }
 .saved-new input { min-width: 180px; }
 
 /* ---- the Photos page: picking, turning, folders ---- */
-.photo-grid li { position: relative; }
-.photo-grid li.picked .photo-cell { outline: 3px solid var(--acc); outline-offset: -3px; }
-.photo-grid li.picked .photo-cell img { transform: scale(.92); border-radius: 6px; transition: transform .12s; }
-.photo-wrap { position: relative; }
-.pick-box, .open-box, .turn-box button, .row-turn button { min-height: 0; border: 0; padding: 0; display: grid; place-items: center; cursor: pointer;
-  background: #000b; color: #fff; border-radius: 8px; }
-.pick-box, .open-box { position: absolute; top: 6px; width: 32px; height: 32px; }
-.pick-box { left: 6px; opacity: 0; transition: opacity .1s; }
-.open-box { right: 6px; }
-.photo-grid li:hover .pick-box, .pick-box:focus-visible, .photo-grid li.picked .pick-box { opacity: 1; }
-.photo-grid li.picked .pick-box { background: var(--acc); }
-.turn-box { position: absolute; right: 6px; bottom: 6px; display: none; gap: 6px; }
-.photo-grid li:hover .turn-box, .turn-box:focus-within { display: flex; }
-.turn-box button { width: 32px; height: 32px; }
-.row-turn button { width: 28px; height: 28px; }
-.turn-box button:hover, .row-turn button:hover, .open-box:hover { background: var(--acc); }
-.photo-wrap .photo-video { z-index: 1; }
-@media (hover: none) { .pick-box { opacity: .9; } .turn-box { display: flex; } }
 .photo-row.picked { background: var(--accsoft); }
 .photo-row-pic { position: relative; white-space: nowrap; }
 .row-turn { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: middle; opacity: 0; }
