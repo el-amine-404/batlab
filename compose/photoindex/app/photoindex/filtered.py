@@ -112,13 +112,17 @@ def ids(connection):
 def pair(connection):
     """Each filtered photo with the normal photos taken in the same second, as copies under Duplicates (made
     again each time: a word by hand changes them). Returns how many pairs."""
+    # From the few filtered photos to the others (MATERIALIZED, CROSS JOIN: in this order). Left to choose, SQLite
+    # went through every file for every file (25,000 x 25,000): minutes at 400 % CPU, and the site stopped answering.
     rows = connection.execute(f"""
-        SELECT pf.file_id AS filtered, m2.file_id AS normal FROM photo_filter pf
-        JOIN meta m ON m.file_id = pf.file_id JOIN files f ON f.id = pf.file_id AND f.present = 1
-        JOIN meta m2 ON m2.date_taken = m.date_taken AND m2.file_id != pf.file_id
-        JOIN files f2 ON f2.id = m2.file_id AND f2.present = 1 AND f2.kind = 'photo'
-        WHERE {FILTERED} AND length(m.date_taken) >= 19 AND substr(m.date_taken, 12, 8) != '00:00:00'
-          AND NOT EXISTS (SELECT 1 FROM photo_filter p2 WHERE p2.file_id = m2.file_id
+        WITH flt AS MATERIALIZED (
+            SELECT pf.file_id, m.date_taken FROM photo_filter pf
+            JOIN meta m ON m.file_id = pf.file_id JOIN files f ON f.id = pf.file_id AND f.present = 1
+            WHERE {FILTERED} AND length(m.date_taken) >= 19 AND substr(m.date_taken, 12, 8) != '00:00:00')
+        SELECT flt.file_id AS filtered, m2.file_id AS normal FROM flt
+        CROSS JOIN meta m2 ON m2.date_taken = flt.date_taken AND m2.file_id != flt.file_id
+        CROSS JOIN files f2 ON f2.id = m2.file_id AND f2.present = 1 AND f2.kind = 'photo'
+        WHERE NOT EXISTS (SELECT 1 FROM photo_filter p2 WHERE p2.file_id = m2.file_id
                           AND COALESCE(p2.by_hand, p2.found) = 1)""").fetchall()
     at = db.now()
     with db.transaction(connection):
