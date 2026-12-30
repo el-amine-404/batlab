@@ -407,9 +407,17 @@ class Tree:
         year = _year(p["birth"])
         if year:
             bits.append(f"born {year}")
-        parents = self.parents(p)
+        child = word("son", "daughter", "child")
+        parents = self.parents(p, birth=True)
         if parents:
-            bits.append(f"{word('son', 'daughter', 'child')} of {' and '.join(short(h) for h in parents)}")
+            bits.append(f"{child} of {' and '.join(short(h) for h in parents)}")
+        for f in p["parent_families"]:  # raised, adopted or a stepchild: said so, not "son of"
+            family = self.families.get(f)
+            kind = family["kinds"].get(p["handle"], "Birth") if family else "Birth"
+            who = [short(h) for h in ((family["father"], family["mother"]) if family else ()) if h in self.people]
+            if who and kind not in BIRTH_KINDS:
+                lead = {"Adopted": f"adopted {child} of", "Stepchild": f"step{child} of"}.get(kind, "raised by")
+                bits.append(f"{lead} {' and '.join(who)}")
         partners = self.spouses(p)
         if partners:
             bits.append(f"{word('husband', 'wife', 'partner')} of {', '.join(short(h) for h in partners)}")

@@ -101,6 +101,7 @@ class TreeTest(unittest.TestCase):
         self.assertEqual(self.tree.about(self.tree.get("I0001")), "born 1950 · husband of Fatima · father of Karim, Salma*")
         self.assertEqual(self.tree.about(self.tree.get("I0001"), most=1), "born 1950 · husband of Fatima · father of Karim +1")
         self.assertEqual(self.tree.about(self.tree.get("I0006")), "born 2001")
+        self.assertEqual(self.tree.about(self.tree.get("I0005")), "born 1994 · adopted son of Karim")
 
     def test_someone_known_only_by_who_they_are_keeps_it_said(self):
         name = tree.proper("karim's wife (NAME not known)")
