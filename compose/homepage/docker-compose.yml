@@ -20,6 +20,7 @@ services:
       - ${CONFIGS_ROOT}/scanloom/app/frontend/public/icon.svg:/app/public/icons/tools/scanloom.svg:ro
       - ${CONFIGS_ROOT}/pdf-gateway/app/web/public/icon.svg:/app/public/icons/tools/pdf-gateway.svg:ro
       - ${CONFIGS_ROOT}/tv-remote/app/web/icon.svg:/app/public/icons/tools/tv-remote.svg:ro
+      - ${CONFIGS_ROOT}/photoindex/app/frontend/public/favicon.svg:/app/public/icons/tools/photoindex.svg:ro
       - ${VOLUMES_ROOT}/homepage/images:/app/public/images
       - ${VOLUMES_ROOT}/homepage/logs:/app/config/logs
       - /etc/localtime:/etc/localtime:ro

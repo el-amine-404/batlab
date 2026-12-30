@@ -198,6 +198,11 @@
           key: "{{HOMEPAGE_VAR_IMMICH_KEY}}"
           version: 2
           fields: ["users", "photos", "videos", "storage"]
+    - Photo index:
+        icon: /icons/tools/photoindex.svg
+        href: http://photos.homelab.lan
+        description: Find, fix and name the library's photos, people and places
+        siteMonitor: http://photoindex:8080/api/v1/health
     - PDF Gateway:
         icon: /icons/tools/pdf-gateway.svg
         href: https://pdf.homelab.lan
