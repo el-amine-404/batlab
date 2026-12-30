@@ -1,4 +1,4 @@
-import { Calendar, Camera, Check, RotateCw, UserRound, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Search, Sparkles, UserMinus, UserX, X } from "lucide-react";
+import { Calendar, Camera, Folder, Check, RotateCw, UserRound, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Search, Sparkles, UserMinus, UserX, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -350,9 +350,9 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
         <div className="lb-info">
           <div className="lb-name">
             {!data ? <span className="text-wait" style={{ width: 280 }} aria-hidden /> : <>
-              <b className="mono" title={root ? `${root}/${data.path}` : data.path}>{name}</b>
-              <a className="sub mono lb-folder" href={`#/photos?folder=${encodeURIComponent(folder).replace(/%2F/g, "/")}`} onClick={() => onClose()}
-                title="See every photo and video of this folder">{folder || "the library's top"}</a>
+              <b className="lb-title" title={root ? `${root}/${data.path}` : data.path}>{name}</b>
+              <a className="sub lb-folder" href={`#/photos?folder=${encodeURIComponent(folder).replace(/%2F/g, "/")}`} onClick={() => onClose()}
+                title={`See every photo and video of this folder: ${folder || "the library's top"}`}><Folder size={13} aria-hidden /><span>{folder ? folder.split("/").join(" › ") : "the library's top"}</span></a>
               <CopyPath path={data.path} root={root} />
             </>}
           </div>

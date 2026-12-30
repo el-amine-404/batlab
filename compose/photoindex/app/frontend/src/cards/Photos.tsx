@@ -288,13 +288,13 @@ export function PhotosPage({ path }: { path: string }) {
                 {files.map((f) => (
                   <tr key={f.id} onClick={(e) => (picked.size || e.shiftKey ? pickOne(f.id, e.shiftKey) : setOpen(f.id))} className={`photo-row${picked.has(f.id) ? " picked" : ""}`} tabIndex={0}
                     onKeyDown={(e) => { if (e.key === "Enter") setOpen(f.id); }} onPointerEnter={() => { hover.current = f.id; }} onPointerLeave={() => { if (hover.current === f.id) hover.current = null; }}>
-                    <td onClick={(e) => { e.stopPropagation(); pickOne(f.id, e.shiftKey); }}><input type="checkbox" checked={picked.has(f.id)} readOnly aria-label={`Pick ${f.name}`} /></td>
+                    <td className="photo-row-pick" onClick={(e) => { e.stopPropagation(); pickOne(f.id, e.shiftKey); }}><input type="checkbox" className="round-check" checked={picked.has(f.id)} readOnly aria-label={`Pick ${f.name}`} /></td>
                     <td className="photo-row-pic"><img src={thumb(f)} alt="" loading="lazy" decoding="async" width={44} height={44} />
                       {f.kind === "photo" && <span className="row-turn" onClick={(e) => e.stopPropagation()}>
                         <button type="button" onClick={() => turnFiles([f.id], 3)} aria-label="Turn left" title="Turn left (Shift+R)"><RotateCcw size={13} /></button>
                         <button type="button" onClick={() => turnFiles([f.id], 1)} aria-label="Turn right" title="Turn right (R)"><RotateCw size={13} /></button></span>}</td>
-                    <td className="photo-name" title={f.path}>{f.name}</td>
-                    {LABELS.filter(([k]) => labels.has(k)).map(([k]) => <td key={k}><Mark f={f} k={k} /></td>)}
+                    <td className="photo-name" title={f.path}><span className="photo-row-name">{f.name}</span><span className="photo-row-marks"><Marks f={f} labels={labels} /></span></td>
+                    {LABELS.filter(([k]) => labels.has(k)).map(([k]) => <td key={k} className="photo-row-label"><Mark f={f} k={k} /></td>)}
                   </tr>
                 ))}
               </tbody>
