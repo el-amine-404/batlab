@@ -98,8 +98,17 @@ class TreeTest(unittest.TestCase):
 
     def test_someone_known_only_by_who_they_are_keeps_it_said(self):
         name = tree.proper("karim's wife (NAME not known)")
-        self.assertEqual(name, "Karim's Wife (name not known)")
+        self.assertEqual(name, "Karim's wife (name not known)")
+        self.assertEqual(tree.proper("lina rose's Husband (name not known)"), "Lina Rose's husband (name not known)")
         self.assertEqual(tree.name_state(name), "temporary")
+        self.assertEqual(tree.letters_only("Karim's wife (name not known)", "First name"), "Karim's wife (name not known)")
+        planned = tree.plan(self.tree, {"given": "Karim's wife (name not known)", "surname": "", "sex": "F",
+                                        "links": [{"relation": "spouse", "of": "I0003", "type": "Unknown"}], "answers": {"0": "f2"}})
+        self.assertIsNone(planned["question"])
+        self.assertIn("Karim's wife (name not known)", " ".join(planned["steps"]))
+        for bad in ("(name not known)", "Karim (wife) (name not known)"):
+            with self.assertRaises(tree.Refused):
+                tree.letters_only(bad, "First name")
 
     def test_checks_a_family_name_from_the_father_and_years_that_cannot_be(self):
         self.c.execute("UPDATE tree_people SET surname = '' WHERE gramps_id IN ('I0004', 'I0005', 'I0008')")

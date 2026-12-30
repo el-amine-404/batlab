@@ -133,7 +133,11 @@ def proper(name):
     digit (3amti) and the * stay as written; so does the ending (name not known): Karim's wife (name not known)."""
     at = " ".join(name.split()).lower().find(NOT_KNOWN)
     if at >= 0:
-        return " ".join(x for x in (proper(" ".join(name.split())[:at]), NOT_KNOWN) if x)
+        # The names (up to the one with 's) as names, the words saying who they are small: Lina Rose's husband.
+        words = " ".join(name.split())[:at].split()
+        cut = next((i + 1 for i, w in enumerate(words) if w.lower().endswith(("'s", "’s"))), len(words))
+        said = [proper(w) for w in words[:cut]] + [w.lower() for w in words[cut:]]
+        return " ".join(said + [NOT_KNOWN])
     return " ".join("-".join(_proper_part(p) for p in word.split("-")) for word in " ".join(name.split()).split(" "))
 
 
@@ -518,7 +522,9 @@ def _clean(text, most, what):
 
 def letters_only(text, what, digits=False):
     """A name: letters (any script, with their accents), and between words a space, - or '. digits=True for a
-    nickname (3amti)."""
+    nickname (3amti). It may end with (name not known): Karim's wife (name not known)."""
+    if text.lower().endswith(" " + NOT_KNOWN) and len(text) > len(NOT_KNOWN) + 1:
+        return letters_only(text[:-len(NOT_KNOWN) - 1], what, digits) + " " + NOT_KNOWN
     for ch in text:
         if not (ch.isalpha() or unicodedata.category(ch).startswith("M") or ch in NAME_MARKS
                 or (digits and ch.isdigit())):
