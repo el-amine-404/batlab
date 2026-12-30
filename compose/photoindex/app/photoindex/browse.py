@@ -44,6 +44,9 @@ SIDEWAYS = 65  # degrees: a face turned more than this is lying, sideways or ups
 GOOD_FACE = 0.6
 
 
+_rolls = {}  # (face id, (width, height)) -> how far it lies, in degrees
+
+
 class Extras:
     """What the files' rows don't hold, per file: the faces, who they are, a filter, a place shown, the turn."""
 
@@ -54,8 +57,9 @@ class Extras:
         self.to_name = collections.Counter()
         self.people = collections.defaultdict(list)
         turned, upright = collections.Counter(), collections.Counter()
-        for fid, file_id, person, size, score, t, landmarks in connection.execute(
-                "SELECT id, file_id, person_id, size_px, score, t, landmarks FROM faces"):
+        lying = []
+        for fid, file_id, person, size, score, sure in connection.execute(
+                "SELECT id, file_id, person_id, size_px, score, t = -1 AND landmarks IS NOT NULL AND landmarks != '' FROM faces"):
             if fid in marks and person is None:
                 continue
             self.faces[file_id] += 1
@@ -64,9 +68,20 @@ class Extras:
                     self.people[file_id].append(person)
             elif (size or 0) >= 40 and (score or 0) >= GOOD_FACE:
                 self.to_name[file_id] += 1
-            if t == -1 and landmarks and (score or 0) >= GOOD_FACE:
-                width, height = pixels.get(file_id) or (1, 1)
-                (turned if abs(roll(landmarks, width, height)) > SIDEWAYS else upright)[file_id] += 1
+            if sure and (score or 0) >= GOOD_FACE:
+                lying.append((fid, file_id, pixels.get(file_id) or (1, 1)))
+        # A face's roll is worked out from its landmarks once (they never change: a face found again is a new one).
+        where = connection.execute("PRAGMA database_list").fetchone()[2]
+        lying = [(fid, file_id, (where, size)) for fid, file_id, size in lying]
+        missing, found = [fid for fid, _, size in lying if (fid, size) not in _rolls], {}
+        for k in range(0, len(missing), 900):
+            part = missing[k:k + 900]
+            for fid, landmarks in connection.execute(f"SELECT id, landmarks FROM faces WHERE id IN ({','.join('?' * len(part))})", part):
+                found[fid] = landmarks
+        for fid, file_id, size in lying:
+            if (fid, size) not in _rolls and fid in found:
+                _rolls[(fid, size)] = abs(roll(found.pop(fid), *size[1]))
+            (turned if _rolls.get((fid, size), 0) > SIDEWAYS else upright)[file_id] += 1
         self.names = names
         self.turned = {f for f, n in turned.items() if n > upright[f]}
         self.filtered = {r[0] for r in connection.execute(
@@ -86,7 +101,9 @@ _extras = {"key": None, "value": None}
 STAMP = """SELECT (SELECT COUNT(*) FROM faces), (SELECT COALESCE(MAX(id), 0) FROM faces),
                   (SELECT COALESCE(MAX(id), 0) FROM people_changes), (SELECT COUNT(*) FROM face_marks),
                   (SELECT COUNT(*) FROM photo_filter), (SELECT COUNT(*) FROM photo_places),
-                  (SELECT COUNT(*) FROM photo_people), (SELECT COALESCE(MAX(rowid), 0) FROM photo_people)"""
+                  (SELECT COUNT(*) FROM photo_people), (SELECT COALESCE(MAX(rowid), 0) FROM photo_people),
+                  (SELECT COALESCE(MAX(rowid), 0) FROM face_marks), (SELECT COALESCE(MAX(rowid), 0) FROM photo_filter),
+                  (SELECT COALESCE(MAX(rowid), 0) FROM photo_places)"""
 
 
 def extras(connection, snap):
@@ -96,12 +113,74 @@ def extras(connection, snap):
     fixes.ensure(connection)
     filtered.ensure(connection)
     shown.ensure(connection)
-    key = (id(snap), tuple(connection.execute(STAMP).fetchone()))
+    # Not made again for a new snapshot: the faces' rows say all it holds (a new photo's faces change the stamp).
+    key = (connection.execute("PRAGMA database_list").fetchone()[2], *connection.execute(STAMP).fetchone())
     with _lock:
         if _extras["key"] != key:
             pixels = {i.id: i.pixels for i in snap.items if i.pixels}
             _extras["value"], _extras["key"] = Extras(connection, pixels), key
         return _extras["value"]
+
+
+class _Table:
+    """Each file's facet values and the files in each order, worked out once for a snapshot and its extras; and
+    the last questions' answers (paging, Load more, back: no work)."""
+
+    def __init__(self, snap, x, old=None):
+        self.snap, self.x = snap, x
+        self.orders, self.answers = {}, collections.OrderedDict()
+        if old is None:
+            self.rows = [(item, _values(item, x)) for item in snap.items]
+            return
+        # A few files edited by hand: only theirs worked out again, the orders kept and sorted again (nearly sorted
+        # already: a few ms).
+        changed = {i.id: (i, _values(i, x)) for i in snap.items if i.id in snap.patched_ids}
+        def swap(rows):
+            return [changed.get(r[0].id, r) for r in rows if r[0].id not in snap.patched_ids or r[0].id in changed]
+        self.rows = swap(old.rows)
+        for sort, rows in old.orders.items():
+            self.orders[sort] = self._sorted(swap(rows), sort)
+
+    def order(self, sort):
+        if sort not in self.orders:
+            self.orders[sort] = self._sorted(list(self.rows), sort)
+        return self.orders[sort]
+
+    def _sorted(self, rows, sort):
+        x = self.x
+        if sort == "name":
+            rows.sort(key=lambda r: r[0].path)
+        elif sort == "faces":
+            rows.sort(key=lambda r: (-x.faces[r[0].id], r[0].path))
+        elif sort == "size":
+            rows.sort(key=lambda r: (-r[0].size, r[0].path))
+        else:
+            # Undated last either way: they are found with the Date filter.
+            rows.sort(key=lambda r: (r[0].date or (0, 0, 0), r[0].path), reverse=sort == "date_desc")
+            rows.sort(key=lambda r: r[0].date is None)
+        return rows
+
+
+_tables = []  # the last two (the one answering, and a new one made aside)
+ANSWERS_KEPT = 48
+
+
+def _table_for(snap, x):
+    with _lock:
+        for table in _tables:
+            if table.snap is snap and table.x is x:
+                return table
+        before = getattr(snap, "patched_from", None)
+        old = next((t for t in _tables if t.x is x and before is not None and t.snap is before), None)
+        table = _Table(snap, x, old)
+        _tables.insert(0, table)
+        del _tables[2:]
+        return table
+
+
+def warm(connection, snap):
+    """The photo list's work for a new snapshot, done aside (the first page then answers in a few ms)."""
+    _table_for(snap, extras(connection, snap)).order("date")
 
 
 def _values(item, x):
@@ -133,10 +212,34 @@ def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=N
     camera = " ".join(str(camera or "").split()).lower()
     words = [w for w in words.lower().split() if w]
     people = [int(p[1:]) for p in people if p[1:].isdigit()]
+    table = _table_for(snap, x)
+    key = (tuple(sorted((k, frozenset(v)) for k, v in wanted.items())), folder, deep, tuple(words), tuple(people), year, sort,
+           camera, frozenset(ids) if ids is not None else None)
+    with _lock:
+        answer = table.answers.get(key)
+        if answer is not None:
+            table.answers.move_to_end(key)
+    if answer is None:
+        answer = _find(table, x, wanted, folder, deep, words, people, year, sort, camera, ids)
+        with _lock:
+            table.answers[key] = answer
+            while len(table.answers) > ANSWERS_KEPT:
+                table.answers.popitem(last=False)
+    kept, counts = answer
+    if limit == 0:  # only which ones: to pick them all
+        return {"total": len(kept), "ids": [item.id for item, _ in kept]}
+    return {"total": len(kept), "offset": offset,
+            "facets": [{"key": k, "values": [{"id": v, "label": label, "hint": hint, "count": counts[k][v]}
+                                             for v, label, hint in FACETS[k]]} for k in FACETS],
+            "files": [_row(item, values, x) for item, values in kept[offset:offset + limit]]}
+
+
+def _find(table, x, wanted, folder, deep, words, people, year, sort, camera, ids):
     counts = {k: collections.Counter() for k in FACETS}
     kept = []
-    for item in snap.items:
-        if folder and not (item.folder == folder or (deep and item.folder.startswith(folder + "/"))):
+    inside = folder + "/"
+    for item, values in table.order(sort):
+        if folder and not (item.folder == folder or (deep and item.folder.startswith(inside))):
             continue
         if words and not all(w in item.path.lower() for w in words):
             continue
@@ -148,30 +251,20 @@ def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=N
             continue
         if ids is not None and item.id not in ids:
             continue
-        values = _values(item, x)
-        missed = [k for k, v in wanted.items() if values[k] not in v]
-        if not missed:
+        missed = None
+        for k, v in wanted.items():
+            if values[k] not in v:
+                if missed is not None:
+                    missed = False
+                    break
+                missed = k
+        if missed is None:
             kept.append((item, values))
             for k in FACETS:
                 counts[k][values[k]] += 1
-        elif len(missed) == 1:
-            counts[missed[0]][values[missed[0]]] += 1
-    if sort == "name":
-        kept.sort(key=lambda r: r[0].path)
-    elif sort == "faces":
-        kept.sort(key=lambda r: (-x.faces[r[0].id], r[0].path))
-    elif sort == "size":
-        kept.sort(key=lambda r: (-r[0].size, r[0].path))
-    else:
-        # Undated last either way: they are found with the Date filter.
-        kept.sort(key=lambda r: (r[0].date or (0, 0, 0), r[0].path), reverse=sort == "date_desc")
-        kept.sort(key=lambda r: r[0].date is None)
-    if limit == 0:  # only which ones: to pick them all
-        return {"total": len(kept), "ids": [item.id for item, _ in kept]}
-    return {"total": len(kept), "offset": offset,
-            "facets": [{"key": k, "values": [{"id": v, "label": label, "hint": hint, "count": counts[k][v]}
-                                             for v, label, hint in FACETS[k]]} for k in FACETS],
-            "files": [_row(item, values, x) for item, values in kept[offset:offset + limit]]}
+        elif missed:
+            counts[missed][values[missed]] += 1
+    return kept, counts
 
 
 def folders(snap, under=""):

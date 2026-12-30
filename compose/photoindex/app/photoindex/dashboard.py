@@ -2,7 +2,8 @@
 library, except face crops (faces.py).
 
 One pass loads what is known of every present photo and video (about 25,000
-rows) and works everything out in Python; the result is kept for a minute.
+rows) and works everything out in Python; the result is kept until the index
+changes (Cache: an edit by hand is put in at once, the rest made again aside).
 A photo's place and date are its sidecar's when it has one (as Immich and
 the photo tools read them). A place's precision is GPSHPositioningError (or
 Apple's LocationAccuracyHorizontal), as the photo tools write it: from 1 km
@@ -222,6 +223,28 @@ class Snapshot:
             "SELECT upper(COALESCE(NULLIF(ext, ''), '?')) AS format, kind, COUNT(*) AS files, SUM(size) AS bytes "
             "FROM files WHERE present = 1 AND kind NOT IN ('photo', 'video') GROUP BY 1, 2")]
         self.similar = dict(connection.execute("SELECT kind, COUNT(*) FROM similar GROUP BY kind").fetchall())
+
+    def patched(self, database, ids):
+        """A copy with these files read again (a place, a date, a turn set by hand), the rest kept."""
+        import copy
+        ids = sorted({int(i) for i in ids})
+        fresh = {}
+        connection = db.connect(database)
+        try:
+            for k in range(0, len(ids), 500):
+                part = ids[k:k + 500]
+                for row in connection.execute(ROWS + f" AND f.id IN ({','.join('?' * len(part))})", part):
+                    fresh[row["id"]] = Item(row)
+        finally:
+            connection.close()
+        wanted = set(ids)
+        new = copy.copy(self)
+        new.items = [fresh.get(i.id, i) for i in self.items if i.id not in wanted or i.id in fresh]
+        new.__dict__.pop("_spots", None)
+        # What changed, for the photo list to redo only those (browse._table_for); one step back at most.
+        self.__dict__.pop("patched_from", None)
+        new.patched_from, new.patched_ids = self, wanted
+        return new
 
     def _ago(self, days):
         moment = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
@@ -527,30 +550,96 @@ class Snapshot:
 _caches = []
 
 
-def forget():
-    """Made again at the next look: something it counts was changed by hand (a place set)."""
+def forget(ids=None):
+    """Something it counts was changed by hand: those files (their place, date or turn) are read again at the
+    next look, in milliseconds; without ids, all of it is made again then."""
     for cache in _caches:
-        cache.made = -1e9
+        cache.forget(ids)
+
+
+PATCH_AT_MOST = 3000  # files read again at once; more: all of it made again
 
 
 class Cache:
-    """One Snapshot a minute at most, made by one thread at a time."""
+    """The Snapshot, made once and kept until the index changes; never made again inside a question once there
+    is one. An edit by hand (forget with the files) is read into it at once (a few ms); any other change (the
+    nightly run, a sidecar written by Dolphin) is seen by the index's files changing and a new one is made aside, at
+    most every `seconds`, the old one answering meanwhile."""
 
     def __init__(self, database, seconds=60):
         self.database, self.seconds = database, seconds
         self.lock = threading.Lock()
         self.made, self.value = 0.0, None
+        self.version, self.building, self.all_again = None, False, False
+        self.again, self.since = set(), set()  # files to read again; files read again while one is being made
+        self.after = None  # called with a new one, aside, before questions use it (the photo list's work)
         _caches.append(self)
+
+    def _version(self):
+        """Changes when anything was written to the index since (a commit grows the WAL file, a checkpoint
+        writes the database file): no connection held to see it."""
+        out = []
+        for path in (self.database, self.database + "-wal"):
+            try:
+                st = os.stat(path)
+                out.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                out.append(None)
+        return tuple(out)
+
+    def forget(self, ids=None):
+        with self.lock:
+            if ids is None or len(ids) > PATCH_AT_MOST:
+                self.all_again = True
+            else:
+                self.again.update(int(i) for i in ids)
+
+    def stale(self):
+        """Made again aside now (a sidecar changed): the next look still gets this one."""
+        with self.lock:
+            self.made = -1e9
+
+    def _make(self):
+        connection = db.connect(self.database)
+        try:
+            return Snapshot(connection)
+        finally:
+            connection.close()
+
+    def _aside(self, version):
+        try:
+            value = self._make()
+            if self.after:
+                self.after(value)
+        except Exception:  # noqa: BLE001 - kept as it was; tried again at the next look
+            with self.lock:
+                self.building = False
+            raise
+        with self.lock:
+            if self.since:  # edits by hand while it was being made: read again into the new one
+                value = value.patched(self.database, self.since)
+            self.value, self.version, self.made, self.building = value, version, time.monotonic(), False
+            self.since = set()
 
     def get(self):
         with self.lock:
-            if self.value is None or time.monotonic() - self.made > self.seconds:
-                connection = db.connect(self.database)
-                try:
-                    self.value = Snapshot(connection)
-                finally:
-                    connection.close()
-                self.made = time.monotonic()
+            if self.value is None or self.all_again:
+                version = self._version()
+                self.value, self.version, self.made = self._make(), version, time.monotonic()
+                self.all_again, self.again, self.since = False, set(), set()
+                return self.value
+            if self.again:
+                self.value = self.value.patched(self.database, self.again)
+                if self.building:
+                    self.since |= self.again
+                self.again = set()
+            if not self.building and time.monotonic() - self.made > self.seconds:
+                version = self._version()
+                if version != self.version or self.made < 0:
+                    self.building = True
+                    threading.Thread(target=self._aside, args=(version,), name="snapshot", daemon=True).start()
+                else:
+                    self.made = time.monotonic()
             return self.value
 
 

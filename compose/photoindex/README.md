@@ -320,8 +320,32 @@ picture once zoomed). All of it in the history.
   pictures come from lab2's own map.
 - **Your places** (`#/my-places`): rename, add a note, move on the map (in Satellite too), take a name from
   lab2's map (what it names within 150 m, with the town), forget. Export as photo-tools' `places.tsv` (name,
-  latitude, longitude, metres, note; tab-separated) or JSON; import either: a preview first, a place of the
-  same name gets the file's point and note.
+  latitude, longitude, metres, note, private or public; tab-separated; photo-tools reads the first four) or
+  JSON; import either: a preview first, a place of the same name gets the file's point, note and flag.
+- **Better names online** (on a place, when asked): OpenStreetMap's address and the named thing there
+  (Nominatim reverse) and Wikipedia's articles within 300 m with their French, Arabic and English names
+  (Wikidata labels), `lookup.around`: only the point is sent. "See it on Google Maps" opens Google in the
+  browser to look by eye; nothing of Google's is kept (its terms forbid keeping its names).
+- **Public or private**: a place of one's own is public (a square, a beach) or private (a home; the default
+  when its name says so: house, maison, dar, villa, بيت…). Step 7 writes IPTC LocationCreated with City and
+  CountryName from the point, and Sublocation, the place's name, only when it is public (`taken.to_write`,
+  in `GET /fixes-to-write` as `places`). A photo set from a place remembers which (`gps_set.saved_id`), so a
+  rename or a flag changed later is what gets written; a place forgotten since, or an older choice whose name
+  says it is a home, gives no name. The point itself (EXIF GPS) is written either way.
+
+### Speed
+
+The Photos page answers from memory: the index's rows (`dashboard.Snapshot`, about 1 s for 25,000 files) are
+read once and kept until the index changes (`dashboard.Cache`: the database and WAL files' size and time). An
+edit by hand (a place, a date, a turn, people, an undo) is read into it at once, only those files' rows (a few
+ms); any other change (the nightly run, a sidecar written by Dolphin) makes a new one aside, at most once a
+minute, while the old one answers. The list's work (each file's filter values, each order) is done once per
+snapshot (`browse._Table`, made aside too; after an edit only the edited files are worked out again) and the
+last 48 questions' answers are kept, so paging, Load more and back cost nothing. The faces' turn (from their
+landmarks) is worked out once per face. Measured on lab2: a page of the list 10 ms (was 200 ms, and 2.7 s
+once a minute), the names for the Photos page 10 ms (`/people/names`; the whole `/people` was 0.5 s). In the
+page, a pick redraws only the card picked (memoized cards), and cards off the screen are not laid out
+(`content-visibility`).
 
 ### How the camera saw it, in 3D
 

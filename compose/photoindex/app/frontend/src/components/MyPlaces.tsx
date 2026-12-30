@@ -1,4 +1,4 @@
-import { Bookmark, Check, Download, MapPin, Pencil, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { Bookmark, Check, Download, ExternalLink, Globe, Lock, MapPin, Pencil, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 
 import { Crumbs } from "@/components/Crumbs";
@@ -8,8 +8,9 @@ import { fmt, type Palette } from "@/lib/hooks";
 
 const PinMap = lazy(() => import("@/components/PinMap"));
 
-type Place = { id: number; name: string; lat: number; lon: number; error_m: number; used: number; note: string };
-type Names = { town: string | null; map: { name: string; about: string; metres: number }[] };
+type Place = { id: number; name: string; lat: number; lon: number; error_m: number; used: number; note: string; private: boolean };
+type Named = { name: string; about: string; metres: number; url?: string };
+type Names = { town: string | null; map: Named[]; online?: { address: string; town: string; osm: Named[]; wikidata: Named[]; problems: string[] } };
 type Imported = { added: number; changed: number; same: number; problems: string[]; places: (Place & { what: "new" | "changed" | "same" })[] };
 
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
@@ -53,7 +54,8 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
         <div className="my-places-head">
           <div>
             <h1 id="my-places-h"><Bookmark size={20} aria-hidden /> Your places</h1>
-            <p className="sub">Houses, a park, a beach: typed by name when saying where a photo was taken. Kept on lab2 only; nothing is sent elsewhere.</p>
+            <p className="sub">Houses, a park, a beach: typed by name when saying where a photo was taken. Kept on lab2. A public place&apos;s name
+              goes into its photos (step 7); a private one (<Lock size={12} aria-label="the lock" />, a home) gives them only its town and country.</p>
           </div>
           <div className="my-places-tools">
             <a className="btn small" href="/api/v1/saved-places/export?kind=tsv" download="my-places.tsv" title="As photo-tools reads them (places.tsv, with the notes)"><Download size={15} aria-hidden />Export</a>
@@ -69,7 +71,8 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
             <p><b>From the file: {importing.preview.added} new, {importing.preview.changed} changed, {importing.preview.same} already the same.</b>
               <span className="sub"> A place of the same name gets the file&apos;s point and note.</span></p>
             <ul className="my-import-list">
-              {importing.preview.places.filter((x) => x.what !== "same").map((x) => <li key={x.name}><span className={`tag ${x.what}`}>{x.what === "new" ? "new" : "changed"}</span> {x.name} <span className="sub">{x.lat.toFixed(5)}, {x.lon.toFixed(5)}</span></li>)}
+              {importing.preview.places.filter((x) => x.what !== "same").map((x) => <li key={x.name}><span className={`tag ${x.what}`}>{x.what === "new" ? "new" : "changed"}</span> {x.name}
+                {x.private && <Lock size={12} aria-label="private" />} <span className="sub">{x.lat.toFixed(5)}, {x.lon.toFixed(5)}</span></li>)}
               {importing.preview.problems.map((x) => <li key={x} className="warn">{x}</li>)}
             </ul>
             <div className="add-face-do">
@@ -87,11 +90,11 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
               ? <PlaceEdit key={x.id} place={x} dark={dark} p={p} onDone={(text) => { setOpen(null); if (text) setNote(text); void load(); }} />
               : (
                 <li key={x.id} className="my-place">
-                  <MapPin size={18} aria-hidden className="my-place-pin" />
+                  {x.private ? <Lock size={18} aria-label="Private" className="my-place-pin private" /> : <MapPin size={18} aria-hidden className="my-place-pin" />}
                   <button type="button" className="my-place-main" onClick={() => setOpen(x.id)} aria-label={`Change ${x.name}`}>
                     <span className="my-place-name">{x.name}</span>
                     {x.note && <span className="my-place-note">{x.note}</span>}
-                    <span className="sub n">{x.lat.toFixed(6)}, {x.lon.toFixed(6)}{x.error_m > 15 ? ` · within ${fmt(x.error_m)} m` : ""}{x.used ? ` · used ${fmt(x.used)} ${x.used === 1 ? "time" : "times"}` : ""}</span>
+                    <span className="sub n">{x.private ? "Private · " : "Public · "}{x.lat.toFixed(6)}, {x.lon.toFixed(6)}{x.error_m > 15 ? ` · within ${fmt(x.error_m)} m` : ""}{x.used ? ` · used ${fmt(x.used)} ${x.used === 1 ? "time" : "times"}` : ""}</span>
                   </button>
                   <button type="button" className="icon-btn" onClick={() => setOpen(x.id)} aria-label={`Change ${x.name}`} title="Change it"><Pencil size={15} /></button>
                 </li>
@@ -108,6 +111,8 @@ function PlaceEdit({ place, dark, p, onDone }: { place: Place; dark: boolean; p:
   const [name, setName] = useState(place.name);
   const [note, setNote] = useState(place.note);
   const [pin, setPin] = useState({ lat: place.lat, lon: place.lon, error_m: place.error_m });
+  const [secret, setSecret] = useState(place.private);
+  const [asking, setAsking] = useState(false);
   const [names, setNames] = useState<Names | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -116,7 +121,7 @@ function PlaceEdit({ place, dark, p, onDone }: { place: Place; dark: boolean; p:
   const save = async () => {
     setBusy(true); setProblem(null);
     try {
-      await post(`/saved-places/${place.id}/edit`, { name, note, lat: pin.lat, lon: pin.lon, error_m: pin.error_m });
+      await post(`/saved-places/${place.id}/edit`, { name, note, lat: pin.lat, lon: pin.lon, error_m: pin.error_m, private: secret });
       onDone(`${name} saved.`);
     } catch (e) { setProblem(said(e)); setBusy(false); }
   };
@@ -125,24 +130,51 @@ function PlaceEdit({ place, dark, p, onDone }: { place: Place; dark: boolean; p:
     await post(`/saved-places/${place.id}/delete`, {});
     onDone(`${place.name} forgotten.`);
   };
+  const askOnline = async () => {
+    setAsking(true);
+    try { setNames(await request<Names>(`/saved-places/${place.id}/names?online=1`)); } catch (e) { setProblem(said(e)); } finally { setAsking(false); }
+  };
+  const townOnline = names?.online?.town || town;
+  const withTown = (n: string) => (townOnline && !n.toLowerCase().includes(townOnline.toLowerCase()) ? `${n} – ${townOnline}` : n);
+  const online = names?.online;
   const moved = Math.abs(pin.lat - place.lat) > 1e-7 || Math.abs(pin.lon - place.lon) > 1e-7;
   return (
     <li className="my-place open">
       <div className="my-place-form">
         <label className="field"><span>Name</span>
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoFocus /></label>
-        {names && (names.map.length > 0 || town) && (
-          <div className="my-place-names" aria-label="Names from lab2's map">
-            <span className="sub"><Sparkles size={13} aria-hidden /> From the map here:</span>
-            {names.map.map((m) => {
-              const better = town && !m.name.toLowerCase().includes(town.toLowerCase()) ? `${m.name} – ${town}` : m.name;
-              return <button key={m.name} type="button" className="fchip" onClick={() => setName(better)} title={`${m.about}, ${m.metres} m away`}>{better}</button>;
-            })}
-            {names.map.length === 0 && town && <span className="sub">nothing named within 150 m; the town is {names.town}.</span>}
+        <div className="my-place-names" aria-label="Names from lab2's map">
+          <span className="sub"><Sparkles size={13} aria-hidden /> On lab2&apos;s map here:</span>
+          {!names && <span className="sub">looking…</span>}
+          {names?.map.map((m) => <button key={m.name} type="button" className="fchip" onClick={() => setName(withTown(m.name))} title={`${m.about}, ${m.metres} m away`}>{withTown(m.name)}</button>)}
+          {names && names.map.length === 0 && <span className="sub">nothing named within 150 m{names.town ? `; the town is ${names.town}` : ""}.</span>}
+        </div>
+        {online && (
+          <div className="my-place-names" aria-label="Names from OpenStreetMap and Wikipedia">
+            <span className="sub"><Globe size={13} aria-hidden /> OpenStreetMap and Wikipedia:</span>
+            {[...online.osm, ...online.wikidata].map((m) => <button key={`${m.about}${m.name}`} type="button" className="fchip" onClick={() => setName(withTown(m.name))}
+              title={`${m.about}${m.metres ? `, ${m.metres} m away` : ""}`}>{withTown(m.name)}<span className="sub"> · {m.metres ? `${m.metres} m` : m.about}</span></button>)}
+            {online.osm.length + online.wikidata.length === 0 && <span className="sub">nothing named there.</span>}
+            {online.address && <span className="sub my-place-address">Address: {online.address}</span>}
+            {online.problems.map((x) => <span key={x} className="sub warn">{x}</span>)}
           </div>
         )}
+        <div className="my-place-ask">
+          <button type="button" className="btn small" onClick={askOnline} disabled={asking} title="Sends only this point (no name, no photo) to OpenStreetMap and Wikipedia">
+            <Globe size={14} aria-hidden />{asking ? "Asking…" : online ? "Ask again" : "Better names online"}</button>
+          <a className="btn small ghost" href={`https://www.google.com/maps/search/?api=1&query=${pin.lat.toFixed(6)},${pin.lon.toFixed(6)}`} target="_blank" rel="noreferrer noopener"
+            title="Opens Google Maps in this browser, to look by eye; nothing of Google's is kept"><ExternalLink size={14} aria-hidden />See it on Google Maps</a>
+          <span className="sub">Only the point is sent{secret ? " (this is a home: send it only if you are fine with that)" : ""}.</span>
+        </div>
         <label className="field"><span>Note <span className="sub">(optional: who lived there, which floor…)</span></span>
           <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} /></label>
+        <fieldset className="field my-place-privacy">
+          <legend>In the photos</legend>
+          <label><input type="radio" name={`privacy-${place.id}`} checked={!secret} onChange={() => setSecret(false)} /> <Globe size={14} aria-hidden /> <b>Public</b>
+            <span className="sub">a square, a beach, a park: its name goes into the photos</span></label>
+          <label><input type="radio" name={`privacy-${place.id}`} checked={secret} onChange={() => setSecret(true)} /> <Lock size={14} aria-hidden /> <b>Private</b>
+            <span className="sub">a home: only the town and the country go into the photos</span></label>
+        </fieldset>
         <div className="field"><span>Where <span className="sub">(click the map or drag the pin to move it)</span></span>
           <Suspense fallback={<span className="pin-map pic-wait" />}>
             <PinMap pin={pin} dark={dark} p={p} nearZoom={17} onPick={(lat, lon) => setPin({ ...pin, lat, lon })} />

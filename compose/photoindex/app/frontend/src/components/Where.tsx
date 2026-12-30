@@ -1,4 +1,4 @@
-import { Bookmark, Check, Globe, Link2, Map as MapIcon, MapPin, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { Bookmark, Check, Globe, Link2, Lock, MapPin, Map as MapIcon, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 
 import type { Done } from "@/components/History";
@@ -18,7 +18,7 @@ type Gps = { at: At | null; folder: string; sure: string; city: string; country:
   tags: { file: string; tag: string; value: unknown }[]; folder_missing: number; how: Record<string, string> };
 type FolderFile = { id: number; name: string; date: string | null; kind: string; is: Record<string, string>; error_m: number | null };
 type Found = { key: string; name: string; about: string; lat: number; lon: number; source: string; metres?: number };
-type Saved = { id: number; name: string; lat: number; lon: number; error_m: number; used: number };
+type Saved = { id: number; name: string; lat: number; lon: number; error_m: number; used: number; private?: boolean };
 type Searched = { point: { lat: number; lon: number } | null; saved: Saved[]; map: Found[]; online: Found[]; town: string; problem: string; asked: boolean };
 // A link or coordinates pasted: read at once, no button to press.
 const POINTY = /^(https?:\/\/|geo:)|^\s*[-+]?\d{1,3}\.\d+\s*[,; ]\s*[-+]?\d{1,3}\.\d+\s*$|°/;
@@ -178,7 +178,7 @@ function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
     if (!pin) return;
     setBusy(true); setProblem(null);
     try {
-      const out = await request<Done>(`/photos/${fileId}/gps`, { method: "PUT", body: JSON.stringify({ lat: pin.lat, lon: pin.lon, error_m: pin.error_m, how, label, folder, also: [...along] }) });
+      const out = await request<Done>(`/photos/${fileId}/gps`, { method: "PUT", body: JSON.stringify({ lat: pin.lat, lon: pin.lon, error_m: pin.error_m, how, label, folder, also: [...along], saved: savedId }) });
       if (savedId !== null) post(`/saved-places/${savedId}/used`, {}).catch(() => undefined);
       onSaved(`${out.what}. History can undo it.`);
     } catch (e) { setProblem(said(e)); setBusy(false); }
@@ -298,7 +298,7 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem }: {
       {typedSaved.length > 0 && !found && (
         <div className="saved-places" aria-label="Your places">
           <a className="sub saved-manage" href="#/my-places" target="_blank" rel="noopener" title="Rename, note, move, export or import your places (a new tab)"><Bookmark size={13} aria-hidden /> Your places:</a>
-          {typedSaved.map((x) => <span key={x.id} className="saved-chip"><button type="button" className="chip-btn" onClick={() => pick(x, x.id)} title={`${x.lat.toFixed(5)}, ${x.lon.toFixed(5)}${x.used ? ` · used ${x.used} times` : ""}`}>{x.name}</button>
+          {typedSaved.map((x) => <span key={x.id} className="saved-chip"><button type="button" className="chip-btn" onClick={() => pick(x, x.id)} title={`${x.lat.toFixed(5)}, ${x.lon.toFixed(5)}${x.used ? ` · used ${x.used} times` : ""}${x.private ? " · private: only its town goes into the photos" : ""}`}>{x.private && <Lock size={11} aria-label="private" />}{x.name}</button>
             <button type="button" className="icon-btn" aria-label={`Forget ${x.name}`} title="Forget this place" onClick={() => forget(x)}><Trash2 size={12} /></button></span>)}
         </div>
       )}

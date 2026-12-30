@@ -54,6 +54,15 @@ def create_app(settings, schedule=True) -> FastAPI:
     outlines = borders.Borders(os.path.join(settings.maps, "borders.sqlite"))
     dashboard.use_borders(outlines)
     cache = dashboard.Cache(settings.database)
+
+    def warm(snapshot):
+        c = db.connect(settings.database)
+        try:
+            browse.warm(c, snapshot)
+        finally:
+            c.close()
+
+    cache.after = warm
     sensor = settings.temperature_file or thermal.find_sensor()
     stop = threading.Event()
     heat = dashboard.Heat(settings.database, sensor)
@@ -69,7 +78,7 @@ def create_app(settings, schedule=True) -> FastAPI:
             worker.start()
 
             def fresh():
-                cache.made = 0.0  # the next page shows the edits
+                cache.stale()  # a sidecar changed: made again aside
 
             changes.start(settings, stop, fresh)
             if family:
@@ -77,7 +86,7 @@ def create_app(settings, schedule=True) -> FastAPI:
             # Morocco's official school lists: fetched an hour after a start if a month old.
             threading.Thread(target=schools.keep_fresh, args=(settings.database, stop), name="schools", daemon=True).start()
             # Names every place once by its commune (about 10 s on lab2), so the first page doesn't wait for it.
-            threading.Thread(target=lambda: cache.get().places(), name="names", daemon=True).start()
+            threading.Thread(target=lambda: (warm(cache.get()), cache.get().places()), name="names", daemon=True).start()
         yield
         stop.set()
         if worker:
@@ -286,7 +295,7 @@ def create_app(settings, schedule=True) -> FastAPI:
         how = str(body.get("how") or "map")
         return done(people_call(lambda c: taken.set_place(c, files, body.get("lat"), body.get("lon"),
                                                           body.get("error_m", taken.EXACT_M), how if how in taken.HOW else "map",
-                                                          str(body.get("label") or ""), who.name)))
+                                                          str(body.get("label") or ""), who.name, body.get("saved"))))
 
     @api.post("/files/date", tags=["Library"])
     def files_date(body: dict, who=Depends(gate.principal)):
@@ -315,8 +324,9 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @api.get("/fixes-to-write", tags=["Library"])
     def fixes_to_write():
-        """The dates and turns set here not yet in their files: for the photo tools (step 7)."""
-        return people_call(fixes.pending)
+        """The dates, turns and places set here not yet in their files: for the photo tools (step 7). A place's
+        name only when it is public (taken.to_write)."""
+        return people_call(lambda c: {**fixes.pending(c), "places": taken.to_write(c)})
 
     @api.get("/settings", tags=["Library"])
     def page_settings():
@@ -592,6 +602,24 @@ def create_app(settings, schedule=True) -> FastAPI:
             elif card.get("gramps_id"):
                 card["tree"] = None  # linked to someone the tree no longer has
         return cards
+
+    names_kept = {"key": None, "value": None}
+
+    @api.get("/people/names", tags=["People"])
+    def people_names():
+        """Only the named people, each with one face picture: what the Photos page needs (to filter by someone,
+        to say who is in the picked ones), kept until a name or a face changes."""
+        def work(c):
+            stamp = c.execute("SELECT (SELECT COALESCE(MAX(id), 0) FROM people_changes), (SELECT COUNT(*) FROM people), "
+                              "(SELECT COALESCE(MAX(id), 0) FROM faces)").fetchone()
+            if names_kept["key"] != tuple(stamp):
+                rows = c.execute("""SELECT p.id, p.name, (SELECT f.id FROM faces f WHERE f.person_id = p.id
+                                        ORDER BY f.score * MIN(f.size_px, 256) DESC LIMIT 1) AS face,
+                                    (SELECT COUNT(*) FROM faces f WHERE f.person_id = p.id) AS n
+                                    FROM people p WHERE p.name != '' ORDER BY n DESC, p.name""").fetchall()
+                names_kept.update(key=tuple(stamp), value={"people": [{"key": f"p{r['id']}", "name": r["name"], "faces": [r["face"]] if r["face"] else []} for r in rows]})
+            return names_kept["value"]
+        return people_call(work)
 
     @api.get("/people", tags=["People"])
     def people_overview():
@@ -1089,18 +1117,23 @@ def create_app(settings, schedule=True) -> FastAPI:
     @api.post("/saved-places", tags=["Where taken"])
     def saved_place_add(body: dict, who=Depends(gate.principal)):
         """{name, lat, lon, error_m}: a place of one's own, to find by its name next time."""
-        return people_call(lambda c: myplaces.save(c, body.get("name"), body.get("lat"), body.get("lon"), body.get("error_m", 10), who.name))
+        private = body.get("private")
+        return people_call(lambda c: myplaces.save(c, body.get("name"), body.get("lat"), body.get("lon"), body.get("error_m", 10), who.name,
+                                                   None if private is None else bool(private)))
 
     @api.post("/saved-places/{place_id}/edit", tags=["Where taken"])
     def saved_place_edit(place_id: int, body: dict, who=Depends(gate.principal)):
-        """{name?, note?, lat?, lon?, error_m?}: changes a place of one's own."""
+        """{name?, note?, lat?, lon?, error_m?, private?}: changes a place of one's own (private: only its town goes
+        into the photos)."""
+        private = body.get("private")
         return people_call(lambda c: myplaces.update(c, place_id, body.get("name"), body.get("note"), body.get("lat"), body.get("lon"),
-                                                     body.get("error_m"), who.name))
+                                                     body.get("error_m"), who.name, None if private is None else bool(private)))
 
     @api.get("/saved-places/{place_id}/names", tags=["Where taken"])
-    def saved_place_names(place_id: int):
+    def saved_place_names(place_id: int, online: bool = False):
         """Better names for a place of one's own, from lab2's own map (nothing asked elsewhere): what the map
-        names within 150 m that shares a word with its name (else the nearest named things), and the town."""
+        names within 150 m that shares a word with its name (else the nearest named things), and the town.
+        online: also asks OpenStreetMap and Wikidata, sending only the point (lookup.around)."""
         mine = [p for p in people_call(lambda c: myplaces.search(c, "", 100000)) if p["id"] == place_id]
         if not mine:
             raise HTTPException(404, "No such place.")
@@ -1118,7 +1151,10 @@ def create_app(settings, schedule=True) -> FastAPI:
             if hit["name"] not in seen:
                 seen.add(hit["name"])
                 out.append({"name": hit["name"], "about": hit.get("about", ""), "metres": round(hit["metres"])})
-        return {"town": f"{town[0]}, {town[1]}" if town else None, "map": out[:6]}
+        result = {"town": f"{town[0]}, {town[1]}" if town else None, "map": out[:6]}
+        if online:
+            result["online"] = lookup.around(place["lat"], place["lon"])
+        return result
 
     @api.get("/saved-places/export", tags=["Where taken"])
     def saved_place_export(kind: str = "tsv"):
@@ -1248,7 +1284,7 @@ def create_app(settings, schedule=True) -> FastAPI:
             how = str(body.get("how") or "map")
             return taken.set_place(c, files, body.get("lat"), body.get("lon"), body.get("error_m", taken.EXACT_M),
                                    "folder" if body.get("folder") and len(files) > 1 and how != "place" else how,
-                                   str(body.get("label") or ""), who.name)
+                                   str(body.get("label") or ""), who.name, body.get("saved"))
         return done(people_call(work))
 
     @api.post("/photos/{file_id}/gps/clear", tags=["Where taken"])

@@ -2,6 +2,9 @@
 
   - Saved places: a name and a point, kept here (saved_places), found by typing their name the next time a
     photo's place is set, so "House …" is one click.
+  - Public or private: a public place (a square, a beach, a park) has its name written into the photos (step 7,
+    IPTC LocationCreated: Sublocation); a private one (a home) only its town and country. A new place is private
+    when its name says it is a home (House, home, maison, dar, villa, apartment, بيت…); it can be changed.
   - A point pasted: the coordinates in what was pasted are read. Plain numbers (48.858370, 2.294481, or in
     degrees, minutes and seconds), and the links of map sites: Google Maps (…/@48.85,2.29,17z, …!3d48.85!4d2.29,
     ?q=48.85,2.29), OpenStreetMap (?mlat=…&mlon=…, #map=17/48.85/2.29), Apple Maps (?ll= or ?q=), geo: links.
@@ -34,6 +37,13 @@ NUMBER = r"[-+]?\d{1,3}(?:\.\d+)?"
 PAIR = re.compile(rf"(?<![\d.])({NUMBER})\s*[,; ]\s*({NUMBER})(?![\d.])")
 DMS = re.compile(r"(\d{1,3})\s*°\s*(\d{1,2})\s*['′]\s*(\d{1,2}(?:\.\d+)?)\s*(?:\"|″|'')?\s*([NSEW])", re.I)
 TIMEOUT = 8
+HOME_WORDS = re.compile(r"\b(house|home|maison|dar|chez|villa|appart\w*|apartment|flat|farm|ferme|family|famille|grand\w*)\b"
+                        r"|بيت|دار|منزل|شقة", re.I)
+
+
+def looks_private(name):
+    """A home, by its name: the default, which can be changed."""
+    return bool(HOME_WORDS.search(str(name or "")))
 
 
 class Problem(Exception):
@@ -43,8 +53,13 @@ class Problem(Exception):
 def ensure(connection):
     if not connection.in_transaction:
         connection.executescript(SCHEMA)
-        if "note" not in {r[1] for r in connection.execute("PRAGMA table_info(saved_places)")}:
+        columns = {r[1] for r in connection.execute("PRAGMA table_info(saved_places)")}
+        if "note" not in columns:
             connection.execute("ALTER TABLE saved_places ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+        if "private" not in columns:
+            connection.execute("ALTER TABLE saved_places ADD COLUMN private INTEGER NOT NULL DEFAULT 0")
+            homes = [(r[0],) for r in connection.execute("SELECT id, name FROM saved_places") if looks_private(r[1])]
+            connection.executemany("UPDATE saved_places SET private = 1 WHERE id = ?", homes)
 
 
 def _ok(lat, lon):
@@ -151,14 +166,14 @@ def search(connection, text="", limit=8):
     """Saved places whose name has every word typed (all when nothing typed), the most used first."""
     ensure(connection)
     words = _plain(text).split()
-    rows = connection.execute("SELECT id, name, lat, lon, error_m, used, note FROM saved_places ORDER BY used DESC, name").fetchall()
-    out = [{"id": r[0], "name": r[1], "lat": r[2], "lon": r[3], "error_m": r[4], "used": r[5], "note": r[6]} for r in rows
+    rows = connection.execute("SELECT id, name, lat, lon, error_m, used, note, private FROM saved_places ORDER BY used DESC, name").fetchall()
+    out = [{"id": r[0], "name": r[1], "lat": r[2], "lon": r[3], "error_m": r[4], "used": r[5], "note": r[6], "private": bool(r[7])} for r in rows
            if all(w in _plain(r[1] + " " + r[6]) for w in words)]
     return out[:limit]
 
 
-def save(connection, name, lat, lon, error_m, by):
-    """A place of one's own, or a new point for one of that name."""
+def save(connection, name, lat, lon, error_m, by, private=None):
+    """A place of one's own, or a new point for one of that name. private: None for what its name says."""
     from .people import Refused
     ensure(connection)
     name = " ".join(str(name or "").split())[:80]
@@ -177,8 +192,8 @@ def save(connection, name, lat, lon, error_m, by):
             connection.execute("UPDATE saved_places SET lat = ?, lon = ?, error_m = ?, at = ?, by_whom = ? WHERE id = ?",
                                (*point, error_m, db.now(), by, row[0]))
             return {"id": row[0], "name": name, "updated": True}
-        new = connection.execute("INSERT INTO saved_places (name, lat, lon, error_m, at, by_whom) VALUES (?, ?, ?, ?, ?, ?)",
-                                 (name, *point, error_m, db.now(), by)).lastrowid
+        new = connection.execute("INSERT INTO saved_places (name, lat, lon, error_m, at, by_whom, private) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                 (name, *point, error_m, db.now(), by, int(looks_private(name) if private is None else bool(private)))).lastrowid
     return {"id": new, "name": name, "updated": False}
 
 
@@ -194,11 +209,11 @@ def delete(connection, place_id):
         connection.execute("DELETE FROM saved_places WHERE id = ?", (int(place_id),))
 
 
-def update(connection, place_id, name=None, note=None, lat=None, lon=None, error_m=None, by=""):
-    """Changes a place of one's own: its name, its note, its point, how sure."""
+def update(connection, place_id, name=None, note=None, lat=None, lon=None, error_m=None, by="", private=None):
+    """Changes a place of one's own: its name, its note, its point, how sure, public or private."""
     from .people import Refused
     ensure(connection)
-    row = connection.execute("SELECT name, lat, lon, error_m, note FROM saved_places WHERE id = ?", (int(place_id),)).fetchone()
+    row = connection.execute("SELECT name, lat, lon, error_m, note, private FROM saved_places WHERE id = ?", (int(place_id),)).fetchone()
     if not row:
         raise Refused("No such place.")
     new_name = " ".join(str(row[0] if name is None else name).split())[:80]
@@ -218,21 +233,24 @@ def update(connection, place_id, name=None, note=None, lat=None, lon=None, error
     error_m = row[3] if error_m is None else min(max(float(error_m), 1.0), 50000.0)
     note = " ".join(str(row[4] if note is None else note).split())[:300]
     with db.transaction(connection):
-        connection.execute("UPDATE saved_places SET name = ?, note = ?, lat = ?, lon = ?, error_m = ?, at = ?, by_whom = ? WHERE id = ?",
-                           (new_name, note, *point, error_m, db.now(), by, int(place_id)))
+        connection.execute("UPDATE saved_places SET name = ?, note = ?, lat = ?, lon = ?, error_m = ?, private = ?, at = ?, by_whom = ? "
+                           "WHERE id = ?", (new_name, note, *point, error_m, int(row[5] if private is None else bool(private)), db.now(), by,
+                                            int(place_id)))
     return {"id": int(place_id), "name": new_name}
 
 
 def export(connection, kind="tsv"):
     """Every place of one's own, to keep or to take elsewhere: as photo-tools reads them (tab-separated:
-    name, latitude, longitude, how sure in metres, the note) or as JSON."""
+    name, latitude, longitude, how sure in metres, the note, private or public) or as JSON."""
     rows = search(connection, "", 100000)
     rows.sort(key=lambda r: r["name"].lower())
     if kind == "json":
-        return json.dumps([{k: r[k] for k in ("name", "lat", "lon", "error_m", "note")} for r in rows], ensure_ascii=False, indent=1)
-    lines = ["# name<TAB>latitude<TAB>longitude<TAB>approximate to N metres<TAB>note (photoindex saved places; edit freely)"]
+        return json.dumps([{k: r[k] for k in ("name", "lat", "lon", "error_m", "note", "private")} for r in rows], ensure_ascii=False, indent=1)
+    lines = ["# name<TAB>latitude<TAB>longitude<TAB>approximate to N metres<TAB>note<TAB>private or public "
+             "(photoindex saved places; edit freely; private: only the town goes into the photos)"]
     for r in rows:
-        lines.append("\t".join([r["name"].replace("\t", " "), f"{r['lat']:.6f}", f"{r['lon']:.6f}", f"{r['error_m']:.0f}", r["note"].replace("\t", " ")]))
+        lines.append("\t".join([r["name"].replace("\t", " "), f"{r['lat']:.6f}", f"{r['lon']:.6f}", f"{r['error_m']:.0f}", r["note"].replace("\t", " "),
+                                "private" if r["private"] else "public"]))
     return "\n".join(lines) + "\n"
 
 
@@ -258,7 +276,7 @@ def parse(text):
                 out.append({"name": parts[0], "lat": None, "lon": None})
                 continue
             out.append({"name": parts[0], "lat": parts[1], "lon": parts[2], "error_m": parts[3] if len(parts) > 3 and parts[3].strip() else None,
-                        "note": parts[4] if len(parts) > 4 else ""})
+                        "note": parts[4] if len(parts) > 4 else "", "private": parts[5] if len(parts) > 5 else None})
     checked = []
     for item in out:
         name = " ".join(str(item.get("name") or "").split())[:80]
@@ -273,7 +291,11 @@ def parse(text):
             error_m = float(item["error_m"]) if item.get("error_m") not in (None, "") else 10.0
         except (TypeError, ValueError):
             error_m = 10.0
-        checked.append(({"name": name, "lat": point[0], "lon": point[1], "error_m": error_m, "note": str(item.get("note") or "")[:300]}, None))
+        flag = item.get("private")
+        if isinstance(flag, str):
+            flag = {"private": True, "yes": True, "1": True, "true": True, "public": False, "no": False, "0": False, "false": False}.get(flag.strip().lower())
+        checked.append(({"name": name, "lat": point[0], "lon": point[1], "error_m": error_m, "note": str(item.get("note") or "")[:300],
+                         "private": None if flag is None else bool(flag)}, None))
     return checked
 
 
@@ -289,8 +311,11 @@ def import_(connection, text, by, dry=False):
             problems.append(problem)
             continue
         old = have.get(row["name"].lower())
-        what = "new" if not old else "same" if (abs(old["lat"] - row["lat"]) < 1e-6 and abs(old["lon"] - row["lon"]) < 1e-6 and (old["note"] == row["note"] or not row["note"])) else "changed"
-        places.append({**row, "what": what})
+        what = "new" if not old else "same" if (abs(old["lat"] - row["lat"]) < 1e-6 and abs(old["lon"] - row["lon"]) < 1e-6
+                                                and (old["note"] == row["note"] or not row["note"])
+                                                and (row["private"] is None or row["private"] == old["private"])) else "changed"
+        shown = row if row["private"] is not None else {**row, "private": old["private"] if old else looks_private(row["name"])}
+        places.append({**shown, "what": what})
         if what == "same":
             same += 1
             continue
@@ -299,7 +324,7 @@ def import_(connection, text, by, dry=False):
         else:
             changed += 1
         if not dry:
-            done = save(connection, row["name"], row["lat"], row["lon"], row["error_m"], by)
-            if row["note"]:
-                update(connection, done["id"], note=row["note"], by=by)
+            done = save(connection, row["name"], row["lat"], row["lon"], row["error_m"], by, row["private"])
+            if row["note"] or row["private"] is not None:
+                update(connection, done["id"], note=row["note"] or None, by=by, private=row["private"])
     return {"added": added, "changed": changed, "same": same, "problems": problems, "places": places}

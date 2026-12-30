@@ -670,6 +670,9 @@ def undo(connection, change_id, by):
         if row["undoes"]:  # undoing an undo: the change it undid is back
             connection.execute("UPDATE people_changes SET undone_at = NULL, undone_by = NULL WHERE id = ?", (row["undoes"],))
         done = _record(connection, f"Undid: {row['what']}", by, people, faces, now, undoes=row["id"], files=files, places=places)
+    if files:
+        from . import dashboard
+        dashboard.forget(files)  # their place, date or turn as it was
     return {"undone": row["id"], "change": done.change if done is not None else None, "what": row["what"]}
 
 

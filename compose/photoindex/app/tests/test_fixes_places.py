@@ -186,6 +186,108 @@ class MyPlacesFileTest(unittest.TestCase):
             myplaces.update(self.c, park["id"], name="house testville")  # the name of another
 
 
+class CacheTest(unittest.TestCase):
+    """The snapshot is never made again inside a question once there is one: an edit is read in at once,
+    another change made aside."""
+
+    def test_edit_at_once_run_aside(self):
+        import time
+        from photoindex import taken
+        tmp = tempfile.mkdtemp()
+        try:
+            path = os.path.join(tmp, "index.db")
+            c = db.connect(path)
+            people.ensure(c)
+            a = add(c, "01 Family/a/1.jpg", taken="2020:01:02 10:00:00")
+            cache = dashboard.Cache(path, seconds=0)
+            first = cache.get()
+            self.assertIs(cache.get(), first)  # nothing changed: the same one
+            b = add(c, "01 Family/b/0.jpg", taken="2021:01:02 10:00:00")
+            cache.forget([b])
+            first = cache.get()
+            for sort in ("date", "name", "date_desc"):
+                browse.find(first, browse.extras(c, first), sort=sort)
+            taken.set_place(c, [a], 45.5, -7.25, 10, "map", "", "test")
+            edited = cache.get()
+            self.assertEqual(next(i for i in edited.items if i.id == a).lat, 45.5)  # at once, read in
+            # The list redone only for the edited file says what one made from nothing says.
+            x = browse.extras(c, edited)
+            quick = [browse.find(edited, x, {"place": ["exact"]}, sort=k) for k in ("date", "name", "date_desc")]
+            self.assertIs(browse._tables[0].snap, edited)
+            browse._tables.clear()
+            self.assertEqual(quick, [browse.find(edited, x, {"place": ["exact"]}, sort=k) for k in ("date", "name", "date_desc")])
+            self.assertEqual(quick[0]["total"], 1)
+            add(c, "01 Family/a/2.jpg")  # as the nightly run would
+            self.assertEqual(len(cache.get().items), 2)  # the old one answers while a new one is made
+            for _ in range(100):  # made aside: a question or two later
+                if len(cache.get().items) == 3:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(len(cache.get().items), 3)
+            while cache.building:
+                time.sleep(0.05)
+            c.close()
+            dashboard._caches.remove(cache)
+        finally:
+            shutil.rmtree(tmp)
+
+
+class PrivatePlacesTest(unittest.TestCase):
+    """Step 7 writes a place's name only when it is public: a home gives only its town and country."""
+
+    def setUp(self):
+        from photoindex import taken
+        self.taken = taken
+        self.tmp = tempfile.mkdtemp()
+        self.c = db.connect(os.path.join(self.tmp, "index.db"))
+        people.ensure(self.c)
+        self.a = add(self.c, "01 Family/a/1.jpg")
+        self.b = add(self.c, "01 Family/a/2.jpg")
+        self.d = add(self.c, "01 Family/a/3.jpg")
+        self.e = add(self.c, "01 Family/a/4.jpg")
+
+    def tearDown(self):
+        self.c.close()
+        shutil.rmtree(self.tmp)
+
+    def test_only_public_names_go_into_the_files(self):
+        home = myplaces.save(self.c, "House – Testville", 45.5, -7.25, 10, "test")
+        park = myplaces.save(self.c, "Testville Park – Testville", 45.51, -7.26, 10, "test")
+        self.assertTrue(myplaces.search(self.c, "house")[0]["private"])  # its name says it is a home
+        self.assertFalse(myplaces.search(self.c, "park")[0]["private"])
+        self.taken.set_place(self.c, [self.a], 45.5, -7.25, 10, "place", "House – Testville", "test", home["id"])
+        self.taken.set_place(self.c, [self.b], 45.51, -7.26, 10, "place", "Testville Park – Testville", "test", park["id"])
+        self.taken.set_place(self.c, [self.d], 45.52, -7.27, 10, "place", "grandma's house", "test")  # an older choice
+        self.taken.set_place(self.c, [self.e], 45.53, -7.28, 10, "map", "", "test")
+        out = {r["path"].rsplit("/", 1)[-1]: r for r in self.taken.to_write(self.c)}
+        self.assertEqual(out["1.jpg"]["location_created"]["Sublocation"], "")
+        self.assertTrue(out["1.jpg"]["private"])
+        self.assertEqual(out["2.jpg"]["location_created"]["Sublocation"], "Testville Park")
+        self.assertEqual(out["3.jpg"]["location_created"]["Sublocation"], "")
+        self.assertEqual(out["4.jpg"]["location_created"]["Sublocation"], "")
+        # Made public later, or forgotten: what is written follows.
+        myplaces.update(self.c, home["id"], private=False)
+        self.assertEqual({r["path"]: r for r in self.taken.to_write(self.c)}["01 Family/a/1.jpg"]["location_created"]["Sublocation"], "House")
+        myplaces.delete(self.c, home["id"])
+        self.assertEqual({r["path"]: r for r in self.taken.to_write(self.c)}["01 Family/a/1.jpg"]["location_created"]["Sublocation"], "")
+
+    def test_the_flag_goes_out_and_comes_back(self):
+        myplaces.import_(self.c, "Beach Testville\t45.5\t-7.25\t10\t\tprivate\nhome Testville\t45.6\t-7.3\n", "test")
+        rows = {r["name"]: r["private"] for r in myplaces.search(self.c, "", 10)}
+        self.assertEqual(rows, {"Beach Testville": True, "home Testville": True})
+        self.assertIn("\tprivate", myplaces.export(self.c))
+        again = myplaces.import_(self.c, "Beach Testville\t45.5\t-7.25\t10\t\tpublic\n", "test")
+        self.assertEqual(again["changed"], 1)
+        self.assertFalse(myplaces.search(self.c, "beach")[0]["private"])
+
+    def test_undo_puts_back_the_place_it_came_from(self):
+        first = myplaces.save(self.c, "Testville Park", 45.51, -7.26, 10, "test")
+        self.taken.set_place(self.c, [self.a], 45.51, -7.26, 10, "place", "Testville Park", "test", first["id"])
+        change = self.taken.set_place(self.c, [self.a], 45.53, -7.28, 10, "map", "", "test")
+        people.undo(self.c, change.change, "test")
+        self.assertEqual(self.c.execute("SELECT saved_id FROM gps_set WHERE file_id = ?", (self.a,)).fetchone()[0], first["id"])
+
+
 class SatelliteTest(unittest.TestCase):
     def test_asked_once_then_kept(self):
         tmp = tempfile.mkdtemp()

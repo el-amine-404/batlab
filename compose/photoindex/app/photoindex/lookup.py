@@ -24,6 +24,7 @@ WIKIPEDIA = "https://en.wikipedia.org/w/api.php"
 WIKIDATA = "https://www.wikidata.org/w/api.php"
 COMMONS = "https://commons.wikimedia.org/w/api.php"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
+NOMINATIM_REVERSE = "https://nominatim.openstreetmap.org/reverse"
 OSM_PAGE = "https://www.openstreetmap.org/{}/{}"
 # Nominatim's rule: at most one question a second, from the whole of photoindex.
 OSM_GAP = 1.1
@@ -66,8 +67,9 @@ def _get(url, params):
         hit = _kept.get(key)
         if hit and hit[0] > time.time():
             return hit[1]
-    source = {NOMINATIM: "OpenStreetMap", WIKIDATA: "Wikidata", COMMONS: "Wikimedia Commons"}.get(url, "Wikipedia")
-    if url == NOMINATIM:  # one at a time, a second apart
+    source = {NOMINATIM: "OpenStreetMap", NOMINATIM_REVERSE: "OpenStreetMap", WIKIDATA: "Wikidata",
+              COMMONS: "Wikimedia Commons"}.get(url, "Wikipedia")
+    if url in (NOMINATIM, NOMINATIM_REVERSE):  # one at a time, a second apart
         with _osm_lock:
             time.sleep(max(0.0, _osm_last[0] + OSM_GAP - time.time()))
             _osm_last[0] = time.time()
@@ -458,3 +460,62 @@ def picture(url, cache):
         file.write(data)
     os.replace(path + ".part", path)
     return data
+
+
+AROUND_M = 300
+
+
+def _named(fr, ar, en):
+    """Its name as the photos' names are written here: French (or English), with the Arabic after it."""
+    main = fr or en or ar
+    return f"{main} ({ar})" if ar and main != ar else main
+
+
+def around(lat, lon, get=_get):
+    """What is at and near a point, asked online with only the point (no name, no photo): OpenStreetMap's address
+    and the named thing there (Nominatim reverse), and Wikipedia's places within 300 m with their French, Arabic
+    and English names (from Wikidata). {address, osm: [{name, about, metres}], wikidata: [...], problems}"""
+    lat, lon = round(float(lat), 6), round(float(lon), 6)
+    out = {"address": "", "town": "", "osm": [], "wikidata": [], "problems": []}
+    try:
+        found = get(NOMINATIM_REVERSE, {"format": "jsonv2", "lat": lat, "lon": lon, "zoom": 18, "addressdetails": 1,
+                                        "namedetails": 1, "accept-language": "fr,en"})
+        a = found.get("address") or {}
+        out["town"] = a.get("city") or a.get("town") or a.get("village") or a.get("municipality") or ""
+        street = " ".join(x for x in (a.get("house_number"), a.get("road")) if x)
+        quarter = a.get("neighbourhood") or a.get("suburb") or a.get("quarter") or ""
+        out["address"] = ", ".join(x for x in (street, quarter, out["town"], a.get("country")) if x)
+        names = found.get("namedetails") or {}
+        name = _named(names.get("name:fr") or (names.get("name") if not re.search(r"[\u0600-\u06ff]", names.get("name", "")) else ""),
+                      names.get("name:ar") or (names.get("name") if re.search(r"[\u0600-\u06ff]", names.get("name", "")) else ""),
+                      names.get("name:en"))
+        if name:
+            out["osm"].append({"name": name, "about": str(found.get("type") or found.get("category") or "").replace("_", " "), "metres": 0})
+        if street:
+            out["osm"].append({"name": street, "about": "the street", "metres": 0})
+        if quarter:
+            out["osm"].append({"name": quarter, "about": "the quarter", "metres": 0})
+    except Unreachable as error:
+        out["problems"].append(str(error))
+    try:
+        # Wikipedia's articles about places within 300 m (each has an article: no data sheet nor award), then
+        # their names in French, Arabic and English from Wikidata.
+        found = get(WIKIPEDIA, {"action": "query", "format": "json", "list": "geosearch", "gscoord": f"{lat}|{lon}",
+                                "gsradius": AROUND_M, "gslimit": 12})
+        pages = found.get("query", {}).get("geosearch", [])
+        if pages:
+            props = get(WIKIPEDIA, {"action": "query", "format": "json", "prop": "pageprops", "ppprop": "wikibase_item",
+                                    "pageids": "|".join(str(p["pageid"]) for p in pages)})
+            qids = {int(k): v.get("pageprops", {}).get("wikibase_item") for k, v in props.get("query", {}).get("pages", {}).items()}
+            ids = [q for q in qids.values() if q]
+            entities = get(WIKIDATA, {"action": "wbgetentities", "format": "json", "ids": "|".join(ids), "props": "labels",
+                                      "languages": "fr|ar|en"}).get("entities", {}) if ids else {}
+            for page in pages:
+                qid = qids.get(page["pageid"])
+                labels = {k: v.get("value") for k, v in (entities.get(qid, {}).get("labels") or {}).items()} if qid else {}
+                name = _named(labels.get("fr"), labels.get("ar"), labels.get("en") or page.get("title"))
+                out["wikidata"].append({"name": name, "about": "Wikipedia", "metres": round(page.get("dist", 0)),
+                                        "url": f"https://www.wikidata.org/wiki/{qid}" if qid else ""})
+    except Unreachable as error:
+        out["problems"].append(str(error))
+    return out

@@ -10,6 +10,7 @@ Precision is the standard's: GPSHPositioningError, in metres (a few metres: exac
 5,000: a town; 50,000: a region), what the Health page counts."""
 
 import math
+import sqlite3
 
 from . import db
 
@@ -36,6 +37,12 @@ SAME = {"gps_set": 6}
 def ensure(connection):
     if not connection.in_transaction:
         connection.executescript(SCHEMA)
+        if "saved_id" not in {r[1] for r in connection.execute("PRAGMA table_info(gps_set)")}:
+            try:  # which of one's own places it was set from: public or private decides what step 7 writes
+                connection.execute("ALTER TABLE gps_set ADD COLUMN saved_id INTEGER")
+            except sqlite3.OperationalError as error:
+                if "duplicate column" not in str(error):
+                    raise
 
 
 def _file_gps(connection, file_id):
@@ -94,7 +101,7 @@ def folder_missing(connection, file_id):
 def snap(connection, files, places):
     from . import people
     ensure(connection)
-    return {"gps_set": sorted(people._rows(connection, "SELECT file_id, lat, lon, error_m, how, label, at, by_whom, written_at "
+    return {"gps_set": sorted(people._rows(connection, "SELECT file_id, lat, lon, error_m, how, label, at, by_whom, written_at, saved_id "
                                                        "FROM gps_set WHERE file_id IN ({})", sorted({int(f) for f in files})))}
 
 
@@ -102,8 +109,9 @@ def put_back(connection, before, files, places):
     if "gps_set" not in before:
         return
     connection.executemany("DELETE FROM gps_set WHERE file_id = ?", [(int(f),) for f in files])
-    connection.executemany("INSERT INTO gps_set (file_id, lat, lon, error_m, how, label, at, by_whom, written_at) "
-                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", before["gps_set"])
+    rows = [list(r) + [None] * (10 - len(r)) for r in before["gps_set"]]  # a change from before saved_id
+    connection.executemany("INSERT INTO gps_set (file_id, lat, lon, error_m, how, label, at, by_whom, written_at, saved_id) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
 
 
 # ---- changes ------------------------------------------------------------------------------------------------------
@@ -122,8 +130,9 @@ def _point(lat, lon, error_m):
     return round(lat, 7), round(lon, 7), min(max(error_m, 1.0), 500000.0)
 
 
-def set_place(connection, file_ids, lat, lon, error_m, how, label, by):
-    """Where these photos were taken: one change in the history (undo puts back what was known before)."""
+def set_place(connection, file_ids, lat, lon, error_m, how, label, by, saved=None):
+    """Where these photos were taken: one change in the history (undo puts back what was known before). saved: the
+    place of one's own it is (its public or private decides what step 7 writes)."""
     from . import dashboard, people
     if how not in HOW:
         raise people.Refused("Unknown way of setting a place.")
@@ -140,15 +149,16 @@ def set_place(connection, file_ids, lat, lon, error_m, how, label, by):
             raise people.Refused("A photo is gone: reload the page.")
         before = people._snap(connection, [], [], file_ids, [])
         now = db.now()
-        connection.executemany("INSERT OR REPLACE INTO gps_set (file_id, lat, lon, error_m, how, label, at, by_whom) "
-                               "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                               [(f, lat, lon, error_m, how, label, now, by) for f in file_ids])
+        saved = int(saved) if isinstance(saved, int) or (isinstance(saved, str) and saved.isdigit()) else None
+        connection.executemany("INSERT OR REPLACE INTO gps_set (file_id, lat, lon, error_m, how, label, at, by_whom, saved_id) "
+                               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                               [(f, lat, lon, error_m, how, label, now, by, saved) for f in file_ids])
         first = known[file_ids[0]].rsplit("/", 1)[-1]
         where = label or f"{lat:.5f}, {lon:.5f}"
         what = (f"Set where {first} was taken: {where}" if len(file_ids) == 1
                 else f"Set where {len(file_ids):,} photos were taken ({first} and others): {where}")
         key = people._record(connection, what, by, [], [], before, key="", files=file_ids, places=[])
-    dashboard.forget()
+    dashboard.forget(file_ids)
     return key
 
 
@@ -165,7 +175,7 @@ def clear(connection, file_id, by):
         connection.execute("DELETE FROM gps_set WHERE file_id = ?", (int(file_id),))
         key = people._record(connection, f"Took back the place set for {row['path'].rsplit('/', 1)[-1]}", by, [], [],
                              before, key="", files=[int(file_id)], places=[])
-    dashboard.forget()
+    dashboard.forget([int(file_id)])
     return key
 
 
@@ -214,3 +224,33 @@ def describe(error_m):
     if error_m < 1000:
         return f"Within about {error_m:.0f} m"
     return f"Within about {error_m / 1000:.0f} km"
+
+
+def to_write(connection):
+    """Where each photo set here was taken, as step 7 writes it: the point (EXIF GPS, GPSHPositioningError) and
+    IPTC LocationCreated: City and CountryName from the point, and Sublocation, the place's own name, only when
+    it is public. A place of one's own marked private (a home) gives no name; so does one forgotten since, or
+    an older choice whose name says it is a home. A point put on the map has no name."""
+    from . import dashboard, myplaces
+    ensure(connection)
+    myplaces.ensure(connection)
+    mine = {r[0].lower(): bool(r[1]) for r in connection.execute("SELECT name, private FROM saved_places")}
+    out = []
+    for r in connection.execute("""
+            SELECT f.path, g.lat, g.lon, g.error_m, g.how, g.label, g.saved_id, s.name AS saved_name, s.private
+            FROM gps_set g JOIN files f ON f.id = g.file_id AND f.present = 1
+            LEFT JOIN saved_places s ON s.id = g.saved_id
+            WHERE g.written_at IS NULL ORDER BY f.path"""):
+        town = dashboard.town_name(r["lat"], r["lon"]) or ""
+        city, country = (town.rsplit(", ", 1) + [""])[:2] if town else ("", "")
+        if r["saved_id"] is not None:
+            label, private = (r["saved_name"] or "", True if r["private"] is None else bool(r["private"]))
+        else:
+            label = r["label"] if r["how"] != "map" else ""
+            private = mine.get(label.lower(), myplaces.looks_private(label)) if label else False
+        name = "" if private else label.split(" – ")[0].strip()
+        if name.lower() in (city.lower(), town.lower()):
+            name = ""
+        out.append({"path": r["path"], "lat": r["lat"], "lon": r["lon"], "error_m": r["error_m"], "private": private,
+                    "location_created": {"Sublocation": name, "City": city, "CountryName": country}})
+    return out

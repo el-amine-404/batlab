@@ -15,6 +15,8 @@ function readPicked(): Set<number> {
 
 /** The photos and videos picked on the Photos page: kept in this browser, so they stay picked across pages,
  * filters, going back and a reload (and in another tab). */
+let saving = 0;
+
 export function usePicked() {
   const [picked, setPickedState] = useState<Set<number>>(readPicked);
   useEffect(() => {
@@ -23,8 +25,11 @@ export function usePicked() {
     return () => window.removeEventListener("storage", changed);
   }, []);
   const setPicked = (next: Set<number>) => {
-    localStorage.setItem(KEY, JSON.stringify([...next]));
-    setPickedState(new Set(next));
+    const kept = new Set(next);
+    setPickedState(kept);
+    // Kept for the next pages and a reload, after the screen is drawn (25,000 picked is 150 KB to write).
+    window.clearTimeout(saving);
+    saving = window.setTimeout(() => localStorage.setItem(KEY, JSON.stringify([...kept])), 150);
   };
   return [picked, setPicked] as const;
 }
@@ -57,7 +62,7 @@ export function BulkBar({ picked, onClear, onDone, onlyPicked, onOnlyPicked, eve
           <div className="bulk-panel-head"><b>{panel === "place" ? "Where they were taken" : panel === "date" ? "When they were taken" : "Who is in them"}</b>
             <span className="sub">{fmt(n)} picked</span>
             <button type="button" className="icon-btn" onClick={() => setPanel(null)} aria-label="Close"><X size={16} /></button></div>
-          {panel === "place" && <BulkPlace busy={busy} onSave={(pin, label, how) => run("/files/place", { lat: pin.lat, lon: pin.lon, error_m: pin.error_m, how, label })} onProblem={setProblem} />}
+          {panel === "place" && <BulkPlace busy={busy} onSave={(pin, label, how, saved) => run("/files/place", { lat: pin.lat, lon: pin.lon, error_m: pin.error_m, how, label, saved })} onProblem={setProblem} />}
           {panel === "date" && <BulkDate busy={busy} onSet={(body) => run("/files/date", body)} />}
           {panel === "people" && <BulkPeople busy={busy} everyone={everyone} onSet={(people, remove) => run("/files/people", { people, remove })} />}
           {problem && <Problem text={problem} />}
@@ -78,17 +83,18 @@ export function BulkBar({ picked, onClear, onDone, onlyPicked, onOnlyPicked, eve
   );
 }
 
-function BulkPlace({ busy, onSave, onProblem }: { busy: boolean; onSave: (pin: PinAt, label: string, how: "map" | "place") => void; onProblem: (t: string | null) => void }) {
+function BulkPlace({ busy, onSave, onProblem }: { busy: boolean; onSave: (pin: PinAt, label: string, how: "map" | "place", saved: number | null) => void; onProblem: (t: string | null) => void }) {
   const dark = useDark();
   const p = palette(dark);
   const [pin, setPin] = useState<PinAt | null>(null);
   const [label, setLabel] = useState("");
   const [how, setHow] = useState<"map" | "place">("map");
+  const [saved, setSaved] = useState<number | null>(null);
   return (
     <div className="bulk-place where-edit">
-      <PlaceChooser pin={pin} label={label} dark={dark} p={p} onPin={(next, l, h) => { setPin(next); setLabel(l); setHow(h); }} onProblem={onProblem} />
+      <PlaceChooser pin={pin} label={label} dark={dark} p={p} onPin={(next, l, h, id) => { setPin(next); setLabel(l); setHow(h); setSaved(id); }} onProblem={onProblem} />
       <p className="note">The place they had is kept in the History. Written into each file in step 7.</p>
-      <button type="button" className="btn primary small" disabled={!pin || busy} onClick={() => pin && onSave(pin, label, how)}><Check size={14} aria-hidden />{busy ? "Saving…" : "Set for all of them"}</button>
+      <button type="button" className="btn primary small" disabled={!pin || busy} onClick={() => pin && onSave(pin, label, how, saved)}><Check size={14} aria-hidden />{busy ? "Saving…" : "Set for all of them"}</button>
     </div>
   );
 }

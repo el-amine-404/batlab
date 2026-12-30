@@ -1,5 +1,5 @@
 import { Check, Play, Maximize2, ArrowDownUp, Calendar, Camera, CheckSquare, ChevronDown, ChevronRight, Folder, RotateCcw, CircleHelp, Columns3, FolderOpen, SlidersHorizontal, Image as ImageIcon, LayoutGrid, Landmark, List, MapPin, RotateCw, ScanFace, Search, Sparkles, UserRound, Users, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { BulkBar, usePicked } from "@/components/Bulk";
 import { Crumbs } from "@/components/Crumbs";
@@ -63,7 +63,7 @@ export function PhotosPage({ path }: { path: string }) {
   const size = Number(sizeText);
   const [view, setView] = usePersisted("photos:view", "grid", ["grid", "list"] as const);
   const [labelsText, setLabelsText] = useState(() => localStorage.getItem("photos:photos:labels") ?? DEFAULT_LABELS.join(","));
-  const labels = new Set(labelsText.split(",").filter(Boolean) as Label[]);
+  const labels = useMemo(() => new Set(labelsText.split(",").filter(Boolean) as Label[]), [labelsText]);
   const setLabels = (next: Set<Label>) => { const t = LABELS.map(([k]) => k).filter((k) => next.has(k)).join(","); localStorage.setItem("photos:photos:labels", t); setLabelsText(t); };
   const [picked, setPicked] = usePicked();
   const onlyPicked = q.get("picked") === "1";
@@ -96,7 +96,7 @@ export function PhotosPage({ path }: { path: string }) {
     window.addEventListener("keydown", key);
     return () => { document.body.classList.remove("no-scroll"); window.removeEventListener("keydown", key); };
   }, [sheet]);
-  const everyone = useData<{ people: Person[] }>("/people", 300_000).data?.people ?? [];
+  const everyone = useData<{ people: Person[] }>("/people/names", 300_000).data?.people ?? [];
   const [open, setOpen] = useState<number | null>(null);
   const [words, setWords] = useState(q.get("q") ?? "");
   // The words searched go into the address a moment after the last key.
@@ -131,7 +131,6 @@ export function PhotosPage({ path }: { path: string }) {
   const [note, setNote] = useState("");
   const [turned, setTurned] = useState<Record<number, number>>({});
   const turnOf = (f: File) => turned[f.id] ?? f.turn ?? 0;
-  const thumb = (f: File) => `/api/v1/files/${f.id}/thumb.jpg${turnOf(f) ? `?turn=${turnOf(f)}` : ""}`;
   const pickOne = (id: number, shift: boolean) => {
     const next = new Set(picked);
     if (shift && last.current !== null) {
@@ -145,6 +144,12 @@ export function PhotosPage({ path }: { path: string }) {
     if (next.has(id)) next.delete(id); else next.add(id);
     setPicked(next); last.current = id;
   };
+  // The cards get these through one object that never changes, so a pick redraws only the cards it changes.
+  const acts = useRef({ pick: pickOne, open: setOpen, turn: (ids: number[], q: number) => { void ids; void q; } });
+  const cardActs = useMemo<CardActs>(() => ({
+    pick: (id, shift) => acts.current.pick(id, shift), open: (id) => acts.current.open(id), turn: (ids, q) => acts.current.turn(ids, q),
+    enter: (id) => { hover.current = id; }, leave: (id) => { if (hover.current === id) hover.current = null; },
+  }), []);
   const [picking, setPicking] = useState(false);
   const pickAll = async () => {
     const all = new URLSearchParams(api); all.set("limit", "0"); all.delete("offset");
@@ -159,6 +164,7 @@ export function PhotosPage({ path }: { path: string }) {
     try { const out = await post<{ what: string }>("/files/turn", { files: ids, quarters, relative: true }); setNote(`${out.what}. History can undo it.`); }
     catch { setTurned({}); setNote("The turn was not saved."); }
   };
+  acts.current = { pick: pickOne, open: setOpen, turn: (ids, q) => { void turnFiles(ids, q); } };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (open !== null || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement)?.closest("input, textarea, select, [contenteditable]")) return;
@@ -256,28 +262,7 @@ export function PhotosPage({ path }: { path: string }) {
         {data && files.length === 0 && <p className="empty">No photo or video is so. Take a filter away above.</p>}
         {data && view === "grid" && (
           <ul className={`photo-grid${picked.size ? " photos-picking" : ""}`}>
-            {files.map((f) => (
-              <li key={f.id} className={picked.has(f.id) ? "picked" : undefined} onPointerEnter={() => { hover.current = f.id; }} onPointerLeave={() => { if (hover.current === f.id) hover.current = null; }}>
-                <div className="photo-wrap">
-                <button type="button" className="photo-cell" onClick={(e) => (picked.size ? pickOne(f.id, e.shiftKey) : e.shiftKey ? pickOne(f.id, true) : setOpen(f.id))}
-                  title={`${f.path}\n${picked.size ? "Click to pick it (Shift: every one between)" : "Click to see it whole, and fix it"}\nR: turn right, Shift+R: left, X: pick`}>
-                  <img src={thumb(f)} alt="" loading="lazy" decoding="async" width={180} height={180} />
-                  {f.kind === "video" && <span className="photo-video" aria-label="Video"><Play size={10} fill="currentColor" aria-hidden />{f.duration ? `${Math.floor(f.duration / 60)}:${String(f.duration % 60).padStart(2, "0")}` : "Video"}</span>}
-                </button>
-                <button type="button" className="pick-box" role="checkbox" aria-checked={picked.has(f.id)} onClick={(e) => pickOne(f.id, e.shiftKey)}
-                  aria-label={`Pick ${f.name}`} title="Pick it (Shift: every one between)"><span className="pick-dot">{picked.has(f.id) && <Check size={14} strokeWidth={3} aria-hidden />}</span></button>
-                {picked.size > 0 && <button type="button" className="open-box" onClick={() => setOpen(f.id)} aria-label={`Open ${f.name}`} title="See it whole"><Maximize2 size={14} /></button>}
-                {f.kind === "photo" && <span className="turn-box">
-                  <button type="button" onClick={() => turnFiles([f.id], 3)} aria-label={`Turn ${f.name} left`} title="Turn left (Shift+R)"><RotateCcw size={14} /></button>
-                  <button type="button" onClick={() => turnFiles([f.id], 1)} aria-label={`Turn ${f.name} right`} title="Turn right (R)"><RotateCw size={14} /></button>
-                </span>}
-                </div>
-                <div className="photo-info">
-                  <span className="photo-name" title={f.path}>{f.name}</span>
-                  <Marks f={f} labels={labels} />
-                </div>
-              </li>
-            ))}
+            {files.map((f) => <GridCard key={f.id} f={f} on={picked.has(f.id)} picking={picked.size > 0} turn={turnOf(f)} labels={labels} acts={cardActs} />)}
           </ul>
         )}
         {data && view === "list" && files.length > 0 && (
@@ -285,18 +270,7 @@ export function PhotosPage({ path }: { path: string }) {
             <table className="photo-table">
               <thead><tr><th aria-label="Pick" /><th aria-label="Picture" /><th>Name</th>{LABELS.filter(([k]) => labels.has(k)).map(([k, label]) => <th key={k}>{label}</th>)}</tr></thead>
               <tbody>
-                {files.map((f) => (
-                  <tr key={f.id} onClick={(e) => (picked.size || e.shiftKey ? pickOne(f.id, e.shiftKey) : setOpen(f.id))} className={`photo-row${picked.has(f.id) ? " picked" : ""}`} tabIndex={0}
-                    onKeyDown={(e) => { if (e.key === "Enter") setOpen(f.id); }} onPointerEnter={() => { hover.current = f.id; }} onPointerLeave={() => { if (hover.current === f.id) hover.current = null; }}>
-                    <td className="photo-row-pick" onClick={(e) => { e.stopPropagation(); pickOne(f.id, e.shiftKey); }}><input type="checkbox" className="round-check" checked={picked.has(f.id)} readOnly aria-label={`Pick ${f.name}`} /></td>
-                    <td className="photo-row-pic"><img src={thumb(f)} alt="" loading="lazy" decoding="async" width={44} height={44} />
-                      {f.kind === "photo" && <span className="row-turn" onClick={(e) => e.stopPropagation()}>
-                        <button type="button" onClick={() => turnFiles([f.id], 3)} aria-label="Turn left" title="Turn left (Shift+R)"><RotateCcw size={13} /></button>
-                        <button type="button" onClick={() => turnFiles([f.id], 1)} aria-label="Turn right" title="Turn right (R)"><RotateCw size={13} /></button></span>}</td>
-                    <td className="photo-name" title={f.path}><span className="photo-row-name">{f.name}</span><span className="photo-row-marks"><Marks f={f} labels={labels} /></span></td>
-                    {LABELS.filter(([k]) => labels.has(k)).map(([k]) => <td key={k} className="photo-row-label"><Mark f={f} k={k} /></td>)}
-                  </tr>
-                ))}
+                {files.map((f) => <ListRow key={f.id} f={f} on={picked.has(f.id)} picking={picked.size > 0} turn={turnOf(f)} labels={labels} acts={cardActs} />)}
               </tbody>
             </table>
           </div>
@@ -378,6 +352,53 @@ function Facets({ facets, q, onToggle }: { facets: Facet[]; q: URLSearchParams; 
 }
 
 /** The marks chosen with Labels, small, under a picture. */
+type CardActs = { pick: (id: number, shift: boolean) => void; open: (id: number) => void; turn: (ids: number[], quarters: number) => void;
+  enter: (id: number) => void; leave: (id: number) => void };
+type CardProps = { f: File; on: boolean; picking: boolean; turn: number; labels: Set<Label>; acts: CardActs };
+const thumbOf = (f: File, turn: number) => `/api/v1/files/${f.id}/thumb.jpg${turn ? `?turn=${turn}` : ""}`;
+
+/** One photo of the grid: drawn again only when it is picked, turned or changed, not for every pick. */
+const GridCard = memo(function GridCard({ f, on, picking, turn, labels, acts }: CardProps) {
+  return (
+    <li className={on ? "picked" : undefined} onPointerEnter={() => acts.enter(f.id)} onPointerLeave={() => acts.leave(f.id)}>
+      <div className="photo-wrap">
+        <button type="button" className="photo-cell" onClick={(e) => (picking ? acts.pick(f.id, e.shiftKey) : e.shiftKey ? acts.pick(f.id, true) : acts.open(f.id))}
+          title={`${f.path}\n${picking ? "Click to pick it (Shift: every one between)" : "Click to see it whole, and fix it"}\nR: turn right, Shift+R: left, X: pick`}>
+          <img src={thumbOf(f, turn)} alt="" loading="lazy" decoding="async" width={180} height={180} />
+          {f.kind === "video" && <span className="photo-video" aria-label="Video"><Play size={10} fill="currentColor" aria-hidden />{f.duration ? `${Math.floor(f.duration / 60)}:${String(f.duration % 60).padStart(2, "0")}` : "Video"}</span>}
+        </button>
+        <button type="button" className="pick-box" role="checkbox" aria-checked={on} onClick={(e) => acts.pick(f.id, e.shiftKey)}
+          aria-label={`Pick ${f.name}`} title="Pick it (Shift: every one between)"><span className="pick-dot">{on && <Check size={14} strokeWidth={3} aria-hidden />}</span></button>
+        {picking && <button type="button" className="open-box" onClick={() => acts.open(f.id)} aria-label={`Open ${f.name}`} title="See it whole"><Maximize2 size={14} /></button>}
+        {f.kind === "photo" && <span className="turn-box">
+          <button type="button" onClick={() => acts.turn([f.id], 3)} aria-label={`Turn ${f.name} left`} title="Turn left (Shift+R)"><RotateCcw size={14} /></button>
+          <button type="button" onClick={() => acts.turn([f.id], 1)} aria-label={`Turn ${f.name} right`} title="Turn right (R)"><RotateCw size={14} /></button>
+        </span>}
+      </div>
+      <div className="photo-info">
+        <span className="photo-name" title={f.path}>{f.name}</span>
+        <Marks f={f} labels={labels} />
+      </div>
+    </li>
+  );
+});
+
+/** One row of the list, the same way. */
+const ListRow = memo(function ListRow({ f, on, picking, turn, labels, acts }: CardProps) {
+  return (
+    <tr onClick={(e) => (picking || e.shiftKey ? acts.pick(f.id, e.shiftKey) : acts.open(f.id))} className={`photo-row${on ? " picked" : ""}`} tabIndex={0}
+      onKeyDown={(e) => { if (e.key === "Enter") acts.open(f.id); }} onPointerEnter={() => acts.enter(f.id)} onPointerLeave={() => acts.leave(f.id)}>
+      <td className="photo-row-pick" onClick={(e) => { e.stopPropagation(); acts.pick(f.id, e.shiftKey); }}><input type="checkbox" className="round-check" checked={on} readOnly aria-label={`Pick ${f.name}`} /></td>
+      <td className="photo-row-pic"><img src={thumbOf(f, turn)} alt="" loading="lazy" decoding="async" width={44} height={44} />
+        {f.kind === "photo" && <span className="row-turn" onClick={(e) => e.stopPropagation()}>
+          <button type="button" onClick={() => acts.turn([f.id], 3)} aria-label="Turn left" title="Turn left (Shift+R)"><RotateCcw size={13} /></button>
+          <button type="button" onClick={() => acts.turn([f.id], 1)} aria-label="Turn right" title="Turn right (R)"><RotateCw size={13} /></button></span>}</td>
+      <td className="photo-name" title={f.path}><span className="photo-row-name">{f.name}</span><span className="photo-row-marks"><Marks f={f} labels={labels} /></span></td>
+      {LABELS.filter(([k]) => labels.has(k)).map(([k]) => <td key={k} className="photo-row-label"><Mark f={f} k={k} /></td>)}
+    </tr>
+  );
+});
+
 function Marks({ f, labels }: { f: File; labels: Set<Label> }) {
   return <span className="photo-marks">{LABELS.filter(([k]) => labels.has(k)).map(([k]) => <Mark key={k} f={f} k={k} small />)}</span>;
 }

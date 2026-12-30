@@ -110,7 +110,7 @@ def set_date(connection, file_ids, text, zone, by, shift_s=None):
                          f"Set when {{}} photos were taken ({{}} and others): {taken.replace('T', ' ')}")
         connection.executemany("INSERT OR REPLACE INTO date_set (file_id, taken, zone, at, by_whom) VALUES (?, ?, ?, ?, ?)", rows)
         key = people._record(connection, what, by, [], [], before, key="", files=file_ids, places=[])
-    dashboard.forget()
+    dashboard.forget(file_ids)
     return key
 
 
@@ -156,7 +156,7 @@ def set_turn(connection, file_ids, quarters, by, relative=True):
         words = {0: "back as the file has it", 1: "a quarter right", 2: "upside down", 3: "a quarter left"}[quarters]
         what = _what(known, file_ids, f"Turned {{}} {words}", f"Turned {{}} photos ({{}} and others) {words}")
         key = people._record(connection, what, by, [], [], before, key="", files=file_ids, places=[])
-    dashboard.forget()
+    dashboard.forget(file_ids)
     return key
 
 
@@ -194,7 +194,7 @@ def add_people(connection, file_ids, person_keys, by, remove=False):
         what = _what(known, file_ids, ("Not in {}: " if remove else "In {}: ") + who,
                      ("Not in {} photos ({} and others): " if remove else "In {} photos ({} and others): ") + who)
         key = people._record(connection, what, by, [], [], before, key="", files=file_ids, places=[])
-    dashboard.forget()
+    dashboard.forget(file_ids)
     return key
 
 

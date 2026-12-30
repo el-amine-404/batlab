@@ -1716,3 +1716,14 @@ header.top .btn-chip { height: 36px; padding: 0 12px; font-size: 13.5px; }
 .saved-manage { color: inherit; text-decoration: none; display: inline-flex; gap: 4px; align-items: center; }
 .saved-manage:hover { text-decoration: underline; }
 @media (max-width: 600px) { .card.my-places { background: none; border: 0; border-radius: 0; padding: 0; } }
+
+/* Long lists (Load more): cards off the screen are not laid out nor painted. */
+.photo-grid > li { content-visibility: auto; contain-intrinsic-size: auto 230px; }
+.my-place-pin.private { color: var(--acc2); }
+.my-place-ask { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.my-place-address { flex-basis: 100%; }
+.my-place-privacy { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px 10px; margin: 0; display: grid; gap: 6px; }
+.my-place-privacy legend { font-weight: 600; padding: 0 4px; }
+.my-place-privacy label { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-weight: 400; cursor: pointer; }
+.my-place-privacy input { min-height: 0; width: 18px; height: 18px; accent-color: var(--acc); }
+.my-place-privacy .sub { flex-basis: 100%; padding-left: 26px; margin-top: -4px; }
