@@ -1,3 +1,4 @@
+import "@/styles/family.css";
 import { ExternalLink, FileText, GitFork, GitMerge, PenLine, Trash2, X, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
 import { Crumbs } from "@/components/Crumbs";
 import { useEffect, useMemo, useRef, useState } from "react";

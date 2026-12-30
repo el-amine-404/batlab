@@ -1,3 +1,4 @@
+import "@/styles/placestabs.css";
 import { Camera, Landmark } from "lucide-react";
 
 /** The top of Places: its two kinds as tabs, and what each is, side by side, so the difference is plain. */

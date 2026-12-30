@@ -1,0 +1,97 @@
+/* The styles only components/TreeForm.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+.tree-add { display: grid; gap: var(--space-3); }
+.tree-add label { display: grid; gap: var(--space-1); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.tree-add input:not([type="radio"]), .tree-add select { min-height: 40px; padding: 0 var(--space-3); border-radius: var(--radius-xl); border: 1px solid var(--line); background: var(--soft); color: inherit; font: inherit; font-weight: var(--weight-regular); }
+.tree-add fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-15) var(--space-4); font-size: var(--text-md); }
+.tree-add legend { font-size: var(--text-sm); font-weight: var(--weight-semibold); padding: 0; margin-bottom: var(--space-1); width: 100%; }
+.tree-add fieldset label { display: flex; align-items: center; gap: var(--space-15); font-weight: var(--weight-regular); font-size: var(--text-md); }
+.tree-of { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 40px; padding: 0 var(--space-15) 0 var(--space-3); border-radius: var(--radius-xl); border: 1px solid var(--acc); }
+.tree-plan { border-radius: var(--radius-xl); background: var(--accsoft); padding: var(--space-3) var(--space-35); display: grid; gap: var(--space-15); font-size: var(--text-md); }
+.tree-plan ul { margin: 0; padding-left: var(--space-5); }
+.tree-plan fieldset { flex-direction: column; }
+
+/* The form to add someone to the family tree. */
+.tree-form { display: grid; gap: var(--space-35); }
+.tf-section { border: 1px solid var(--line); border-radius: var(--radius-2xl); padding: var(--space-35) var(--space-4); display: grid; gap: var(--space-3); margin: 0; }
+.tf-section h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-md); }
+.tf-more summary { cursor: pointer; list-style: none; }
+.tf-more summary::-webkit-details-marker { display: none; }
+.tf-more:not([open]) { padding-block: var(--space-25); }
+.tf-row { display: flex; flex-wrap: wrap; gap: var(--space-35); align-items: flex-start; }
+.tf-field { display: grid; gap: var(--space-1); min-width: 200px; flex: 1 1 200px; max-width: 320px; }
+.tf-field label, .tf-date legend, .tf-sex legend { display: flex; align-items: center; gap: var(--space-15); font-size: var(--text-sm); font-weight: var(--weight-semibold); padding: 0; }
+.tree-form input:not([type="radio"]), .tree-form select, .tree-form textarea { min-height: 42px; padding: 0 var(--space-3); border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--soft); color: inherit; font: inherit; font-size: var(--text-base); font-weight: var(--weight-regular); width: 100%; box-sizing: border-box; }
+.tree-form textarea { padding: var(--space-25) var(--space-3); min-height: 80px; resize: vertical; max-width: 660px; }
+.tree-form .tf-field.has-error input, .tree-form .tf-date.has-error input, .tree-form .tf-link.has-error .tree-search-box, .tree-form input[aria-invalid="true"] { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad); }
+.tf-field.has-error, .tf-date.has-error, .tf-sex.has-error, .tf-link.has-error { border-left: 4px solid var(--bad); padding-left: var(--space-25); }
+.tf-note { display: flex; gap: var(--space-15); align-items: center; font-size: var(--text-sm); color: var(--muted); margin: 0; }
+.tf-date, .tf-sex { border: 0; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.tf-date-row { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.tf-date-row label { display: grid; gap: var(--space-05); font-size: var(--text-xs); color: var(--muted); }
+.tf-date-row select { width: auto; }
+.tree-form .tf-year { width: 5.5em; }
+.tf-link { display: grid; grid-template-columns: minmax(9em, 11em) 1fr auto; gap: var(--space-2) var(--space-3); align-items: start; padding: var(--space-25) 0; border-top: 1px solid var(--line); }
+.tf-link-what { display: flex; align-items: center; gap: var(--space-15); font-weight: var(--weight-semibold); font-size: var(--text-md); min-height: 40px; }
+.tf-link-who { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+/* Someone's relations now, in the edit form (TreeForm NowFamily). */
+.tf-now { display: grid; gap: var(--space-15); margin: var(--space-1) 0 var(--space-35); padding: var(--space-3); border-radius: var(--radius-xl); background: var(--soft); }
+.tf-now-head { font-size: var(--text-sm); }
+.tf-now-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-15) 0; border-top: 1px solid var(--line); }
+.tf-now-row:first-of-type { border-top: 0; }
+.tf-now-row .tf-link-what { min-width: 150px; }
+.tf-now-who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-15); flex: 1 1 240px; }
+.tf-now-who .tree-of { min-height: 32px; padding: var(--space-05) var(--space-25) var(--space-05) var(--space-1); border-color: var(--line); background: var(--card); }
+.tf-now-row > .btn { margin-left: auto; }
+.tf-now-ask { flex: 1 1 100%; display: grid; gap: var(--space-15); padding: var(--space-25) var(--space-3); border-radius: var(--radius-lg); border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); background: var(--card); }
+.tf-now-ask ul { margin: 0; padding-left: var(--space-5); }
+.tf-now-btns { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+/* A field with its own list (TreeForm Combo): family names, towns. */
+.tf-combo { position: relative; }
+.tf-combo-box { position: relative; }
+.tree-form .tf-combo-box input:not([type="radio"]) { padding-right: var(--space-10); }
+.tf-combo-open { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--radius-md); background: none; color: var(--muted); cursor: pointer; }
+.tf-combo-open:hover { background: var(--card); color: var(--ink); }
+.tf-combo-list { right: 0; min-width: 240px; max-height: 280px; z-index: var(--layer-popover-top); }
+.tf-combo-list button { justify-content: space-between; }
+.tf-combo-list button.on { background: var(--soft); }
+.tf-combo-list svg { color: var(--acc); flex: none; }
+.tf-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); font-size: var(--text-sm); color: var(--muted); }
+.tree-form .tf-inline select { width: auto; min-height: 34px; }
+.tf-add-links { display: flex; flex-wrap: wrap; gap: var(--space-15); }
+.tf-summary { border: 2px solid var(--bad); border-radius: var(--radius-xl); padding: var(--space-3) var(--space-35); outline: none; }
+.tf-summary b { display: flex; gap: var(--space-15); align-items: center; color: var(--bad); }
+.tf-summary ul { margin: var(--space-15) 0 0; padding-left: var(--space-5); }
+.tf-summary a { color: var(--bad); font-weight: var(--weight-semibold); }
+@media (max-width: 600px) {
+  .tf-field { max-width: none; }
+  .tf-date-row { display: grid; grid-template-columns: 1fr 1fr; }
+  .tree-form .tf-date-row select, .tree-form .tf-year { width: 100%; }
+  .tf-link { grid-template-columns: 1fr auto; }
+  .tf-link-who { grid-column: 1 / -1; grid-row: 2; }
+}
+.tf-field-label { display: flex; align-items: center; gap: var(--space-15); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+
+/* Family names (FamilyNames.tsx) */
+.fn { border: 1px solid var(--line); border-radius: var(--radius-3xl); padding: var(--space-4); margin: 0 0 var(--space-4); display: grid; gap: var(--space-3); }
+.fn h2 { margin: 0; font-size: var(--text-base); display: flex; align-items: center; gap: var(--space-2); }
+.fn > .note { margin: 0; }
+.fn-cases { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-xl); background: var(--accsoft); }
+.fn-cases p { margin: 0; display: flex; gap: var(--space-2); align-items: flex-start; }
+.fn-cases .btn { justify-self: start; }
+.fn-groups { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-25); }
+.fn-group { border: 1px solid var(--line); border-radius: var(--radius-xl); padding: var(--space-3); display: grid; gap: var(--space-25); }
+.fn-group fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-15); align-items: center; }
+.fn-group legend { font-size: var(--text-sm); font-weight: var(--weight-semibold); margin-bottom: var(--space-15); }
+.fn-group .tf-segment .sub { margin-left: var(--space-15); font-size: var(--text-xs); }
+.fn-own { min-height: 38px; padding: 0 var(--space-25); border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; }
+.fn-plan ul { max-height: 240px; overflow: auto; }
+.fn-all summary { cursor: pointer; font-weight: var(--weight-semibold); font-size: var(--text-md); }
+.fn-all ul { list-style: none; padding: 0; margin: var(--space-2) 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-1) var(--space-4); }
+.fn-all li { display: flex; gap: var(--space-2); align-items: baseline; font-size: var(--text-md); }
+.fn-all .sub { font-size: var(--text-xs); }
+.tf-meant { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-15) var(--space-2); margin: var(--space-15) 0 0; font-size: var(--text-sm); color: var(--ink); }
+.tf-taken { border-color: color-mix(in srgb, var(--acc2) 50%, var(--line)); }
+.tf-taken > b { display: flex; gap: var(--space-2); align-items: center; }
+.tf-taken-who { padding: var(--space-2) var(--space-25); border-radius: var(--radius-lg); background: var(--card); margin: 0; }
+.tf-taken-btns { display: flex; flex-wrap: wrap; gap: var(--space-2); }

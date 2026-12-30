@@ -1,0 +1,24 @@
+/* The styles only cards/Charts.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+.fmt-list { display: flex; flex-direction: column; }
+.fmt-row { display: grid; grid-template-columns: 14px 72px 1fr 64px 76px; gap: var(--space-1) var(--space-3); align-items: start; line-height: 20px; padding: var(--space-25) var(--space-1); border-bottom: 1px solid var(--line); font-size: var(--text-md); }
+.fmt-row:last-child { border-bottom: 0; }
+.fmt-row i { width: 10px; height: 10px; border-radius: var(--radius-xs); align-self: start; }
+.fmt-row .sub { font-size: var(--text-sm); }
+@media (max-width: 600px) { .fmt-row { grid-template-columns: 14px 56px 1fr auto; } .fmt-row .size { display: none; }
+}
+.keys .pc { color: var(--muted); min-width: 48px; }
+.fmt-head { display: grid; grid-template-columns: 14px 72px 1fr 64px 76px; gap: var(--space-1) var(--space-3); padding: 0 var(--space-1) var(--space-2); font-size: var(--text-2xs); font-weight: var(--weight-semibold); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line); }
+.stepper { display: inline-flex; align-items: center; gap: var(--space-05); padding: var(--space-1); border-radius: var(--radius-xl); background: var(--soft); position: relative; }
+.stepper > button { border: 0; background: none; min-height: 36px; min-width: 36px; border-radius: var(--radius-md); color: var(--ink); justify-content: center; padding: 0 var(--space-25); }
+.stepper > button:disabled { color: var(--muted); opacity: .45; cursor: default; }
+.stepper > button:not(:disabled):hover { background: var(--card); }
+.stepper .now { font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; min-width: 72px; }
+.trail { display: flex; align-items: center; gap: var(--space-15); flex-wrap: wrap; font-size: var(--text-md); color: var(--muted); }
+.trail button { border: 0; background: none; padding: var(--space-1) var(--space-2); min-height: 32px; border-radius: var(--radius-md); color: var(--acc); font-weight: var(--weight-semibold); }
+.trail button:hover { background: var(--soft); }
+.trail b { color: var(--ink); }
+
+.fmt-row > i { width: 10px; height: 10px; border-radius: var(--radius-xs); margin-top: var(--space-15); }
+.fmt-row > b a { display: inline-flex; align-items: center; gap: var(--space-1); }
+.cams td { vertical-align: middle; }

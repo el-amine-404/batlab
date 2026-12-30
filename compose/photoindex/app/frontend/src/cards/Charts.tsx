@@ -1,3 +1,4 @@
+import "@/styles/charts.css";
 import { ArrowLeft, Calendar as CalendarIcon, ChevronLeft, ChevronRight, ExternalLink, Ruler } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 

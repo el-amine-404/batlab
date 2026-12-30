@@ -1,3 +1,4 @@
+import "@/styles/treebits.css";
 import { RefreshCw, Search, UserRound } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 

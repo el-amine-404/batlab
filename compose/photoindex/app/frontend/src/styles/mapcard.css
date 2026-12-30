@@ -1,0 +1,11 @@
+/* The styles only cards/MapCard.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+.map-wrap { position: relative; flex: 999 1 600px; height: 580px; border-radius: var(--radius-3xl); overflow: hidden; background: var(--soft); }
+.thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: var(--space-15); }
+.thumbs img { width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-lg); background: var(--soft); display: block; }
+@media (max-width: 600px) { .map-wrap { height: 460px; }
+}
+.thumb .no-pic { display: grid; place-items: center; gap: var(--space-1); height: 100%; font-size: var(--text-2xs); color: var(--muted); text-align: center; }
+.thumb .copy-on { position: absolute; right: 4px; top: 4px; opacity: 0; transition: opacity var(--duration-base); }
+.thumb:hover .copy-on, .thumb:focus-within .copy-on { opacity: 1; }
+.thumb .copy-on .icon-btn { background: var(--scrim); color: #fff; }

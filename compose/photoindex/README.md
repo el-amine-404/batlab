@@ -374,8 +374,8 @@ touched (not when the system asks for less motion).
   or class, a workplace, a club, a neighbourhood or building (one per place lived). A circle can be part of
   another (a class of a school, an office of a company; `parent_id`): everyone in its parts is in it too. A
   known one has its Wikidata id, so it is there once: Find it on Wikidata (when adding one, or Change for
-  an admin) searches Wikidata with only the name typed, abbreviations and other names too (ONEE finds the
-  Office national de l'électricité et de l'eau potable, Q3349644). The one picked fills its name (chosen
+  an admin) searches Wikidata with only the name typed, abbreviations and other names too (NASA finds the
+  National Aeronautics and Space Administration, Q23548). The one picked fills its name (chosen
   among its labels and Wikipedia titles), short name, other names, what it is, website and logo (a small
   Wikimedia picture, through photoindex), all checked before saving; its headquarters' town is offered,
   the town kept being where the person was. Search and names alike use every name it goes by.

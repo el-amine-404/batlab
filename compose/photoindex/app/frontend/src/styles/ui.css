@@ -1,0 +1,5 @@
+/* The styles only components/ui.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+.skeleton { background: linear-gradient(90deg, var(--soft), var(--line), var(--soft)); background-size: 200% 100%; animation: shimmer 1.4s infinite; border-radius: var(--radius-xl); }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; }
+}

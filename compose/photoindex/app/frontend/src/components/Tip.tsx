@@ -1,3 +1,4 @@
+import "@/styles/tip.css";
 import { Info } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 

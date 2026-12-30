@@ -1,0 +1,21 @@
+/* The styles only components/PlacesTabs.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+/* Places: the two kinds */
+.places-top { display: grid; gap: var(--space-35); }
+.places-top h1 { margin: 0; font-size: var(--text-2xl); }
+.places-tabs { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--line); overflow-x: auto; }
+.places-tabs a { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-25) var(--space-35); margin-bottom: -1px; border-bottom: 2px solid transparent;
+  color: var(--muted); text-decoration: none; font-weight: var(--weight-semibold); white-space: nowrap; }
+.places-tabs a:hover { color: var(--ink); }
+.places-tabs a.on { color: var(--ink); border-bottom-color: var(--acc); }
+.places-tabs .n { font-size: var(--text-xs); font-weight: var(--weight-bold); padding: 1px var(--space-2); border-radius: var(--radius-full); background: var(--soft); color: var(--muted); }
+.places-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-25); }
+@media (max-width: 700px) { .places-kinds { grid-template-columns: 1fr; }
+}
+.places-kind { display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-35); border-radius: var(--radius-xl); border: 1px solid var(--line); font-size: var(--text-sm); line-height: 1.5; color: var(--muted); }
+.places-kind b { color: var(--ink); display: flex; align-items: center; gap: var(--space-15); }
+.places-kind.on { border-color: color-mix(in srgb, var(--acc) 55%, var(--line)); background: color-mix(in srgb, var(--acc) 7%, transparent); }
+.places-kind.on b svg { color: var(--acc); }
+@media (max-width: 560px) {
+  .places-tabs a { flex: 1 1 0; white-space: normal; line-height: var(--leading-tight); padding: var(--space-25) var(--space-2); }
+}

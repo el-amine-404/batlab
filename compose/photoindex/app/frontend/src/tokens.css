@@ -1,0 +1,177 @@
+/* Design tokens: the one place every colour, size, space, radius, shadow, layer and duration is set.
+ *
+ * Three tiers, as in Material 3 or GitHub Primer:
+ *   1. Scales: raw steps, the same in both themes (space, text, radius, weight, motion, layers).
+ *   2. Roles: what a colour is for (--ink is body text, --acc the action colour), set per theme below.
+ *      Pages use roles, never a raw hex.
+ *   3. Component tokens: a role or scale given a name for one component (the photo viewer's dark media
+ *      layer, face boxes, people), at the end.
+ * Rules: a new colour or size starts here, with a name for what it is for, never as a value in a page's CSS.
+ * Every text/background pair of roles is checked for contrast (4.5:1, 3:1 for large text) in both themes.
+ * Scripts (charts, maps, canvas) read these with getComputedStyle; they don't keep copies (lib/hooks.ts palette). */
+
+:root {
+  /* ---- 1. Scales ---- */
+
+  /* Space: a 4 px unit; the name is the number of units (25 = 2.5 units = 10 px). */
+  --space-05: 2px;
+  --space-1: 4px;
+  --space-15: 6px;
+  --space-2: 8px;
+  --space-25: 10px;
+  --space-3: 12px;
+  --space-35: 14px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-11: 44px; /* the smallest touch target */
+  --space-14: 56px;
+  --space-20: 80px;
+
+  /* Text sizes. Body is --text-base; most of the interface is --text-sm and --text-md. */
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-base: 16px; /* also the least for an input on a phone, or iOS zooms in */
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 24px;
+  --text-3xl: 36px;
+  --text-4xl: 44px;
+  --text-hero: 84px;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  --leading-tight: 1.25;
+  --leading-normal: 1.55;
+
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+
+  /* Corners */
+  --radius-2xs: 2px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 14px;
+  --radius-3xl: 16px;
+  --radius-4xl: 20px;
+  --radius-full: 999px;
+
+  /* Motion: hover and small changes are fast; things that open take a little longer. */
+  --duration-fast: 0.12s;
+  --duration-base: 0.15s;
+  --duration-slow: 0.25s;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* Layers across the page, lowest first. A new one goes between two of these, named for what it holds.
+     Inside one component (a mark over its picture) plain small numbers 1-6 are fine: they stack only there. */
+  --layer-sticky: 5;          /* the top bar, a note that stays in view */
+  --layer-dropdown: 10;       /* menus, suggestions */
+  --layer-popover: 20;        /* popovers over a menu */
+  --layer-popover-top: 30;    /* a list opened from a popover */
+  --layer-bar: 40;            /* the bulk-action bar */
+  --layer-toast: 45;          /* a message (under the viewer, over the page) */
+  --layer-sheet-shade: 59;    /* the dark shade behind a sheet */
+  --layer-sheet: 60;          /* side sheets, the More panel, the tree full screen */
+  --layer-sheet-top: 90;      /* the filter sheet on a phone */
+  --layer-modal: 100;         /* the photo viewer, dialogs */
+  --layer-tip: 300;           /* a tip, always on top */
+
+  /* Layout */
+  --page-max: 1240px;
+
+  /* Shadows: black, so they read in both themes. */
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.12);
+  --shadow-sm: 0 4px 12px rgb(0 0 0 / 0.16);
+  --shadow-md: 0 8px 24px rgb(0 0 0 / 0.25);
+  --shadow-lg: 0 16px 40px rgb(0 0 0 / 0.28);
+  --shadow-xl: 0 20px 60px rgb(0 0 0 / 0.35);
+
+  /* ---- 2. Roles: light theme ---- */
+  --bg: #f4f4f5;        /* the page */
+  --card: #ffffff;      /* a panel on the page */
+  --soft: #f1f1f3;      /* a quiet fill inside a card: chips, inputs, wells */
+  --line: #e4e4e7;      /* borders and dividers */
+  --ink: #18181b;       /* body text */
+  --muted: #5f5f69;     /* secondary text (5.9:1 on --card) */
+  --acc: #4f5bd5;       /* the action colour: links, the main button, what is picked */
+  --on-acc: #fff;       /* text on --acc */
+  --accsoft: #eef0ff;   /* a quiet fill of the action colour */
+  --acc2: #c26f06;      /* the second accent: charts, highlights */
+  --warn: #9a5800;      /* something to look at (text) */
+  --good: #15803d;      /* done, healthy */
+  --bad: #b91c1c;       /* failed, removing */
+
+  /* Charts and maps (read by scripts) */
+  --chart-1: #4f5bd5; --chart-2: #c26f06; --chart-3: #0f766e; --chart-4: #b4235e;
+  --chart-5: #6d28d9; --chart-6: #15803d; --chart-7: #b45309; --chart-8: #52525b;
+  --heat-0: #f1f1f3; --heat-1: #c9cdf6; --heat-2: #949ceb; --heat-3: #6470dd; --heat-4: #3b45b0;
+  --chart-light: #a9b0f2; /* a light tint of the accent */
+  --chart-none: #e4e4e7;  /* no data */
+  --map-land: #e4e4e7;
+  --map-edge: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* ---- 2. Roles: dark theme (not an inversion: a cool near-black, text off-white) ---- */
+    --bg: #0a0a0b;
+    --card: #141416;
+    --soft: #202024;
+    --line: #26262b;
+    --ink: #f4f4f5;
+    --muted: #a1a1aa;
+    --acc: #8ea2ff;
+    --on-acc: #0b1020;    /* the dark accent is light: dark text on it */
+    --accsoft: #1d2140;
+    --acc2: #f5b54a;
+    --warn: #f5b54a;
+    --good: #4ade80;
+    --bad: #f87171;
+
+    --chart-1: #8ea2ff; --chart-2: #f5b54a; --chart-3: #7fe6d8; --chart-4: #f8a8d2;
+    --chart-5: #c9a7ff; --chart-6: #8eedb0; --chart-7: #ff9f7a; --chart-8: #a1a1aa;
+    --heat-0: #202024; --heat-1: #3b4580; --heat-2: #5e6cd0; --heat-3: #8ea2ff; --heat-4: #c9d2ff;
+    --chart-light: #c9d2ff;
+    --chart-none: #3a3a42;
+    --map-land: #232327;
+    --map-edge: #0a0a0b;
+  }
+}
+
+:root {
+  /* ---- 3. Component tokens ---- */
+
+  /* The media layer: the photo viewer and anything drawn over a picture. Dark in both themes, so a photo
+     looks the same whichever theme is on. */
+  --media-bg: #0a0a0c;
+  --media-ink: #fff;          /* titles over a photo */
+  --media-ink-2: #ddd;        /* text */
+  --media-muted: #bbb;        /* secondary text (9:1 on --media-bg) */
+  --media-faint: #999;        /* hints */
+  --media-fill: rgb(255 255 255 / 0.1);   /* a button on the dark layer */
+  --media-fill-hover: rgb(255 255 255 / 0.22);
+  --media-edge: rgb(255 255 255 / 0.25);  /* its border */
+  --scrim-soft: rgb(0 0 0 / 0.35);   /* behind a dialog */
+  --scrim: rgb(0 0 0 / 0.55);        /* a control over a photo */
+  --scrim-strong: rgb(0 0 0 / 0.75);
+  --glass: rgb(20 20 24 / 0.68);     /* the round buttons over a photo (no blur: blur is slow in Firefox) */
+
+  /* Face boxes on a photo */
+  --face-named: #3ecf6e;
+  --face-maybe: #f2c94c;
+  --face-remove: #b3261e;
+
+  /* People, by sex, where the tree shows it */
+  --person-f: #c86f97;
+  --person-m: #4f8fd6;
+}

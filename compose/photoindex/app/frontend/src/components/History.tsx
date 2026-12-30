@@ -1,3 +1,4 @@
+import "@/styles/history.css";
 import { Check, History as HistoryIcon, Redo2, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 

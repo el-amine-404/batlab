@@ -1,0 +1,29 @@
+/* The styles only components/TreeBits.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+/* The family tree: search, a person's facts, the form to add someone. */
+.tree-search { position: relative; min-width: 240px; }
+.tree-search .name-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: var(--layer-popover); min-width: 300px; }
+.avatar { border-radius: var(--radius-full); flex: none; object-fit: cover; }
+.avatar-none { display: inline-grid; place-items: center; font-weight: var(--weight-bold); letter-spacing: .02em; line-height: 1; user-select: none;
+  background: color-mix(in srgb, var(--muted) 22%, var(--card)); color: color-mix(in srgb, var(--muted) 60%, var(--ink)); }
+.avatar-none.sex-F { background: color-mix(in srgb, var(--person-f) 32%, var(--card)); color: color-mix(in srgb, var(--person-f) 45%, var(--ink)); }
+.avatar-none.sex-M { background: color-mix(in srgb, var(--person-m) 30%, var(--card)); color: color-mix(in srgb, var(--person-m) 45%, var(--ink)); }
+.tree-profile { display: grid; gap: var(--space-3); }
+.tree-profile-head { display: flex; gap: var(--space-3); align-items: center; }
+.tree-profile-head img { border-radius: var(--radius-full); object-fit: cover; }
+.tree-profile-name { font-size: var(--text-lg); }
+.tree-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-15) var(--space-35); margin: 0; font-size: var(--text-md); }
+.tree-facts dt { color: var(--muted); }
+.tree-facts dd { margin: 0; }
+.tree-fact-row { display: contents; }
+.tree-who { display: flex; flex-wrap: wrap; gap: var(--space-15); }
+.tree-notes { font-size: var(--text-sm); color: var(--muted); display: grid; gap: var(--space-1); }
+.tree-notes b { color: var(--ink); }
+.tree-notes p { margin: 0; }
+@media (max-width: 600px) { .tree-search { min-width: 0; flex: 1 1 100%; }
+}
+
+/* When the family tree was last copied from Gramps Web. */
+.tree-fresh { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--muted); }
+.tree-fresh.stale { color: color-mix(in srgb, var(--acc2) 70%, var(--ink)); }
+.tree-fresh .btn { min-height: 26px; padding: 0 var(--space-2); font-size: var(--text-xs); }

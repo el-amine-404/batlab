@@ -288,7 +288,7 @@ GENERIC = re.compile(r"^(groupe scolaire|complexe scolaire|groupe|ecole|école|l
 
 
 def organizations(text, get=_get):
-    """Known organizations for what was typed (ONEE, a company, a university, a club), from Wikidata, which
+    """Known organizations for what was typed (NASA, a company, a university, a club), from Wikidata, which
     knows their other names and abbreviations: [{qid, name, about, match}], those whose other name is what
     was typed first. With nothing found, once more without the words saying what it is (Groupe scolaire).
     Only the words typed are sent."""

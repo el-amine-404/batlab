@@ -1,6 +1,6 @@
 """The circles people are known from: a school or class, a workplace, a club, a neighbourhood or building. They
 are organizations: a company is a circle of kind work, a school one of kind school. A circle can be part of
-another (class 3B of a school, the Rabat office of a company): everyone in its parts is in it too.
+another (class 3B of a school, the Testville office of a company): everyone in its parts is in it too.
 
 A person is in a circle with a role (classmate, teacher, coworker, neighbour...) and, when said, the dates: a
 year (2008) or a month (2008-09). One person can be in many circles, and in one circle with more than one role
@@ -29,7 +29,7 @@ from . import db
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS circles (
     id          INTEGER PRIMARY KEY,
-    name        TEXT NOT NULL,              -- Lycée Test; Class 3B; Acme; Rabat office; Building 12
+    name        TEXT NOT NULL,              -- Lycée Test; Class 3B; Acme; Testville office; Building 12
     kind        TEXT NOT NULL,              -- KINDS
     place       TEXT NOT NULL DEFAULT '',   -- the town, as said
     created     TEXT NOT NULL,
@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS circle_different (
 );
 """
 # Added later: the circle it is part of, its Wikidata id (Q...), and what Wikidata says of it: its short name
-# (ONEE), other names (one per line), what it is, its site and logo (a small Wikimedia picture, through photoindex).
+# (NASA), other names (one per line), what it is, its site and logo (a small Wikimedia picture, through photoindex).
 COLUMNS = (("parent_id", "INTEGER"), ("wikidata", "TEXT NOT NULL DEFAULT ''"), ("short_name", "TEXT NOT NULL DEFAULT ''"),
            ("aka", "TEXT NOT NULL DEFAULT ''"), ("about", "TEXT NOT NULL DEFAULT ''"), ("website", "TEXT NOT NULL DEFAULT ''"),
            ("logo", "TEXT NOT NULL DEFAULT ''"), ("address", "TEXT NOT NULL DEFAULT ''"), ("official", "TEXT NOT NULL DEFAULT ''"))

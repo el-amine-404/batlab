@@ -1,3 +1,4 @@
+import "@/styles/device.css";
 import { Camera, ExternalLink, Images } from "lucide-react";
 
 import { Crumbs } from "@/components/Crumbs";

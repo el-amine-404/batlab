@@ -1,3 +1,4 @@
+import "@/styles/where.css";
 import { Bookmark, Check, Globe, Link2, Lock, MapPin, Map as MapIcon, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 

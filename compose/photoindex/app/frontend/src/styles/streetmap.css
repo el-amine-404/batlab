@@ -1,0 +1,14 @@
+/* The styles only components/StreetMap.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+.maplibregl-ctrl-group { background: var(--card) !important; border: 1px solid var(--line); box-shadow: none !important; }
+.maplibregl-ctrl-group button { min-height: 0; border-radius: 0; }
+.maplibregl-ctrl-group button + button { border-top: 1px solid var(--line) !important; }
+@media (prefers-color-scheme: dark) { .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1); }
+}
+
+/* The Map / Satellite switch on the maps. */
+.maplibregl-ctrl-group.layer-ctrl { display: flex; overflow: hidden; border-radius: var(--radius-full); }
+.maplibregl-ctrl-group.layer-ctrl button { width: auto; height: 30px; min-height: 0; padding: 0 var(--space-3); font-size: var(--text-sm); font-weight: var(--weight-semibold); color: #222;
+  border: 0; border-radius: 0; background: #fff; display: inline-flex; align-items: center; }
+.maplibregl-ctrl-group.layer-ctrl button + button { border-left: 1px solid var(--media-ink-2); }
+.maplibregl-ctrl-group.layer-ctrl button[aria-checked="true"] { background: var(--acc); color: var(--on-acc); }

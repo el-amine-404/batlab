@@ -1,3 +1,4 @@
+import "@/styles/people.css";
 import { ArrowDownUp, Handshake, Search, Star, Users, Check, CircleHelp, SpellCheck, Info, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, ScanFace, Undo2, Unlink, UserMinus, UserPlus, UserX, X } from "lucide-react";
 import { Crumbs } from "@/components/Crumbs";
 import { useEffect, useMemo, useRef, useState } from "react";

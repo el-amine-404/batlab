@@ -2,7 +2,7 @@ import { Check, ImageOff, Maximize2, RotateCcw, ScanFace } from "lucide-react";
 import { Crumbs } from "@/components/Crumbs";
 import { useState } from "react";
 
-import { PhotoView } from "@/components/PhotoView";
+import { PhotoView } from "@/components/LazyPhotoView";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post } from "@/lib/api";
 import { fmt, useData } from "@/lib/hooks";

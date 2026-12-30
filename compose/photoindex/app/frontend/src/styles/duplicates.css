@@ -1,0 +1,20 @@
+/* The styles only cards/Duplicates.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+.dupe h3 { font-size: var(--text-base); }
+.copy .badge-v { position: absolute; left: 8px; bottom: 8px; display: inline-flex; gap: var(--space-15); align-items: center; padding: var(--space-05) var(--space-2); border-radius: var(--radius-full); background: rgba(0,0,0,.6); color: #fff; font-size: var(--text-xs); }
+.fact-name { color: var(--muted); font-size: var(--text-sm); }
+.fact.diff { font-weight: var(--weight-semibold); }
+.dupe-foot { display: flex; flex-wrap: wrap; gap: var(--space-25); align-items: center; justify-content: flex-end; margin-top: var(--space-35); padding-top: var(--space-35); border-top: 1px solid var(--line); }
+.dupe-foot .sub { margin-right: auto; }
+
+.best-why { margin: var(--space-15) 0 var(--space-05); padding: var(--space-2) var(--space-25); border-radius: var(--radius-xl); background: color-mix(in srgb, var(--good) 10%, transparent); font-size: var(--text-sm); }
+.best-why b { display: block; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--good); margin-bottom: var(--space-05); }
+.best-why ol { margin: 0; padding-left: var(--space-5); display: grid; gap: var(--space-05); }
+
+/* Copies on a phone: one under the other, each with its own facts. */
+.copies.stacked { display: grid; grid-template-columns: 1fr; gap: var(--space-35); overflow: visible; }
+.copy-block { display: grid; gap: 0; border: 1px solid var(--line); border-radius: var(--radius-3xl); padding: var(--space-1) var(--space-1) var(--space-2); }
+.copy-block .copy { margin-bottom: var(--space-1); }
+.copy-block dl { display: grid; grid-template-columns: 7.5em 1fr; margin: 0; }
+.copy-block dt, .copy-block dd { margin: 0; padding: var(--space-15) var(--space-25); border-top: 1px solid var(--line); font-size: var(--text-md); min-width: 0; overflow-wrap: anywhere; }
+.copy-block dt { color: var(--muted); font-size: var(--text-sm); }

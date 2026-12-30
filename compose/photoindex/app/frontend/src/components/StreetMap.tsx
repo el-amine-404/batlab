@@ -1,3 +1,4 @@
+import "@/styles/streetmap.css";
 /** The street map (MapLibre): lab2's own map files, from Protomaps' OpenStreetMap build
  * (compose/photoindex/maps.sh): the world down to towns, and street level in the countries
  * with photos. Nothing is fetched from outside, so no other server sees where you look. */

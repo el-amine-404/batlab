@@ -1,0 +1,12 @@
+/* The styles only components/History.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+.ask-end { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; }
+.history-list { list-style: none; margin: 0 0 var(--space-2); padding: 0; display: grid; gap: var(--space-05); }
+.history-list li { display: grid; grid-template-columns: 7.5em 1fr auto; gap: var(--space-25); align-items: center; padding: var(--space-15) 0; border-top: 1px solid var(--line); }
+.history-list li:first-child { border-top: 0; }
+.history-list time { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.history-list li.undone .history-what { text-decoration: line-through; opacity: .6; }
+@media (max-width: 600px) {
+  .history-list li { grid-template-columns: 1fr auto; }
+  .history-list time { grid-column: 1 / -1; }
+}

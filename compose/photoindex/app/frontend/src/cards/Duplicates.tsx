@@ -1,3 +1,4 @@
+import "@/styles/duplicates.css";
 import { Check, ChevronLeft, ChevronRight, Clapperboard, CopyCheck, Maximize2, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 

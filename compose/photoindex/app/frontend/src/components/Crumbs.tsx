@@ -1,8 +1,9 @@
+import "@/styles/crumbs.css";
 import { ChevronRight } from "lucide-react";
 
 export type Crumb = { label: string; href?: string };
 
-/** Where a page is: Organizations › ONEE › Rabat office. Each step a link but the last (this page), which is
+/** Where a page is: Organizations › NASA › Testville office. Each step a link but the last (this page), which is
  * marked as the current page; long names are cut short, the whole name in the hover. */
 export function Crumbs({ items }: { items: Crumb[] }) {
   return (

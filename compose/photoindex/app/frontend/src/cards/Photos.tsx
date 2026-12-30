@@ -1,10 +1,11 @@
+import "@/styles/photos.css";
 import { Check, Play, Maximize2, ArrowDownUp, Calendar, Camera, CheckSquare, ChevronDown, ChevronRight, Folder, RotateCcw, CircleHelp, Columns3, FolderOpen, SlidersHorizontal, Image as ImageIcon, LayoutGrid, Landmark, List, MapPin, RotateCw, ScanFace, Search, Sparkles, UserRound, Users, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { BulkBar, usePicked } from "@/components/Bulk";
 import { Crumbs } from "@/components/Crumbs";
 import { Pager } from "@/components/Pager";
-import { PhotoView } from "@/components/PhotoView";
+import { PhotoView, preloadPhotoView, preloadWhenIdle } from "@/components/LazyPhotoView";
 import { Problem, Skeleton } from "@/components/ui";
 import { Tip } from "@/components/Tip";
 import { Toast, type Toasted } from "@/components/Toast";
@@ -60,6 +61,7 @@ const bytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6
 
 /** #/photos: every photo and video with what is known of it; filter on any of it, to find and fix them. */
 export function PhotosPage({ path }: { path: string }) {
+  useEffect(preloadWhenIdle, []);
   const narrow = useSmall(900);
   const q = readQuery(path);
   const page = Math.max(0, Number(q.get("page") ?? 1) - 1) || 0;
@@ -152,7 +154,7 @@ export function PhotosPage({ path }: { path: string }) {
   const acts = useRef({ pick: pickOne, open: setOpen, turn: (ids: number[], q: number) => { void ids; void q; } });
   const cardActs = useMemo<CardActs>(() => ({
     pick: (id, shift) => acts.current.pick(id, shift), open: (id) => acts.current.open(id), turn: (ids, q) => acts.current.turn(ids, q),
-    enter: (id) => { hover.current = id; }, leave: (id) => { if (hover.current === id) hover.current = null; },
+    enter: (id) => { hover.current = id; preloadPhotoView(); }, leave: (id) => { if (hover.current === id) hover.current = null; },
   }), []);
   const [picking, setPicking] = useState(false);
   const pickAll = async () => {
@@ -267,7 +269,7 @@ export function PhotosPage({ path }: { path: string }) {
         {data && files.length === 0 && <p className="empty">No photo or video is so. Take a filter away above.</p>}
         {data && view === "grid" && (
           <ul className={`photo-grid${picked.size ? " photos-picking" : ""}`}>
-            {files.map((f) => <GridCard key={f.id} f={f} on={picked.has(f.id)} picking={picked.size > 0} turn={turnOf(f)} labels={labels} acts={cardActs} />)}
+            {files.map((f, i) => <GridCard key={f.id} rank={i} f={f} on={picked.has(f.id)} picking={picked.size > 0} turn={turnOf(f)} labels={labels} acts={cardActs} />)}
           </ul>
         )}
         {data && view === "list" && files.length > 0 && (
@@ -362,17 +364,18 @@ function Facets({ facets, q, onToggle }: { facets: Facet[]; q: URLSearchParams; 
 /** The marks chosen with Labels, small, under a picture. */
 type CardActs = { pick: (id: number, shift: boolean) => void; open: (id: number) => void; turn: (ids: number[], quarters: number) => void;
   enter: (id: number) => void; leave: (id: number) => void };
-type CardProps = { f: File; on: boolean; picking: boolean; turn: number; labels: Set<Label>; acts: CardActs };
+type CardProps = { f: File; rank?: number; on: boolean; picking: boolean; turn: number; labels: Set<Label>; acts: CardActs };
 const thumbOf = (f: File, turn: number) => `/api/v1/files/${f.id}/thumb.jpg${turn ? `?v=2&turn=${turn}` : ""}`;
 
 /** One photo of the grid: drawn again only when it is picked, turned or changed, not for every pick. */
-const GridCard = memo(function GridCard({ f, on, picking, turn, labels, acts }: CardProps) {
+// The first row is the page's largest paint: asked for at once, the first few before anything else.
+const GridCard = memo(function GridCard({ f, rank = 99, on, picking, turn, labels, acts }: CardProps) {
   return (
     <li className={on ? "picked" : undefined} onPointerEnter={() => acts.enter(f.id)} onPointerLeave={() => acts.leave(f.id)}>
       <div className="photo-wrap">
         <button type="button" className="photo-cell" onClick={(e) => (picking ? acts.pick(f.id, e.shiftKey) : e.shiftKey ? acts.pick(f.id, true) : acts.open(f.id))}
           title={`${f.path}\n${picking ? "Click to pick it (Shift: every one between)" : "Click to see it whole, and fix it"}\nR: turn right, Shift+R: left, X: pick`}>
-          <img src={thumbOf(f, turn)} alt="" loading="lazy" decoding="async" width={180} height={180} />
+          <img src={thumbOf(f, turn)} alt="" loading={rank < 10 ? "eager" : "lazy"} fetchPriority={rank < 5 ? "high" : "auto"} decoding="async" width={180} height={180} />
           {f.kind === "video" && <span className="photo-video" aria-label="Video"><Play size={10} fill="currentColor" aria-hidden />{f.duration ? `${Math.floor(f.duration / 60)}:${String(f.duration % 60).padStart(2, "0")}` : "Video"}</span>}
         </button>
         <button type="button" className="pick-box" role="checkbox" aria-checked={on} onClick={(e) => acts.pick(f.id, e.shiftKey)}

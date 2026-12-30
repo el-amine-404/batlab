@@ -1,0 +1,72 @@
+/* The styles only components/MyPlaces.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+.my-places-tools { display: flex; flex-wrap: wrap; gap: var(--space-15); }
+.my-places-q { font: inherit; font-size: var(--text-base); min-height: 42px; padding: 0 var(--space-3); border-radius: var(--radius-xl); border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
+.my-places-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.my-place { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-25) var(--space-1); border-bottom: 1px solid var(--line); }
+.my-place-pin { color: var(--acc); flex: none; }
+.my-place-main { flex: 1; min-width: 0; display: grid; gap: var(--space-05); text-align: left; background: none; border: 0; padding: 0; min-height: 0; cursor: pointer; }
+.my-place-name { font-weight: var(--weight-semibold); font-size: var(--text-md); overflow-wrap: anywhere; }
+.my-place-note { font-size: var(--text-sm); color: var(--ink); opacity: .8; }
+.my-place.open { display: block; padding: var(--space-35) var(--space-1); background: color-mix(in srgb, var(--acc) 5%, transparent); border-radius: var(--radius-2xl); }
+.my-place-form { display: grid; gap: var(--space-3); }
+.my-place-form .field { display: grid; gap: var(--space-15); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.my-place-form input { font: inherit; font-size: var(--text-base); font-weight: var(--weight-regular); min-height: 42px; padding: 0 var(--space-3); border-radius: var(--radius-xl); border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
+.my-place-form .pin-map { height: 260px; }
+.my-place-names { display: flex; flex-wrap: wrap; gap: var(--space-15); align-items: center; }
+.my-place-names .fchip { min-height: 32px; font-size: var(--text-sm); }
+.my-import-list { list-style: none; margin: var(--space-15) 0; padding: 0; display: grid; gap: var(--space-1); font-size: var(--text-sm); }
+.my-import-list .tag { font-size: var(--text-2xs); font-weight: var(--weight-bold); padding: 1px var(--space-2); border-radius: var(--radius-full); background: var(--soft); }
+.my-import-list .tag.new { background: color-mix(in srgb, var(--face-named) 25%, transparent); }
+.my-import-list .tag.changed { background: color-mix(in srgb, var(--acc2) 25%, transparent); }
+.my-place-pin.private { color: var(--acc2); }
+.my-place-ask { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.my-place-address { flex-basis: 100%; }
+
+/* Your places on the map */
+.my-places-map { display: grid; gap: var(--space-15); }
+.my-places-key { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-15); margin: 0; }
+.my-places-key .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--line); }
+.my-places-key .dot.public { background: var(--acc); }
+.my-places-key .dot.private { background: var(--acc2); margin-left: var(--space-2); }
+.my-place { scroll-margin-top: 72px; }
+.my-places-count { margin-left: auto; }
+
+/* Your places: the bar, the rows */
+.my-places-bar { display: flex; flex-wrap: wrap; gap: var(--space-25); align-items: center; justify-content: space-between; }
+.my-places-bar .my-places-q { flex: 1 1 260px; max-width: 460px; }
+.my-place-pin { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--acc) 16%, transparent); color: var(--acc); }
+.my-place-pin.private { background: color-mix(in srgb, var(--acc2) 18%, transparent); color: var(--acc2); }
+.my-place-note { color: var(--muted); opacity: 1; }
+
+/* Your places: one open, as a card with its edges plain: a head, the parts, the actions at its foot */
+.my-place.open { display: block; padding: 0; margin: var(--space-3) 0; border: 1px solid color-mix(in srgb, var(--acc) 45%, var(--line)); border-radius: var(--radius-3xl);
+  background: var(--card); box-shadow: 0 10px 30px #0004; overflow: hidden; }
+.editor-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-35); border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--acc) 8%, var(--card)); }
+.editor-head > div { flex: 1; min-width: 0; display: grid; }
+.editor-head b { font-size: var(--text-base); overflow-wrap: anywhere; }
+.editor-kicker { font-size: var(--text-2xs); font-weight: var(--weight-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--acc); }
+.my-place.open .my-place-form { padding: var(--space-1) var(--space-35); gap: 0; }
+.editor-part { display: grid; gap: var(--space-25); padding: var(--space-35) 0; }
+.editor-part + .editor-part { border-top: 1px solid var(--line); }
+.field-title { font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.my-place-form .field span.sub, .field-title .sub { font-weight: var(--weight-regular); margin-left: var(--space-1); }
+.my-place-form input { background: var(--bg); border-color: color-mix(in srgb, var(--ink) 18%, transparent); }
+.my-place-form input:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
+.privacy-choice { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+@media (max-width: 600px) { .privacy-choice { grid-template-columns: 1fr; }
+}
+.privacy-choice button { display: flex; gap: var(--space-25); align-items: flex-start; text-align: left; padding: var(--space-3); min-height: 0; border-radius: var(--radius-xl);
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; cursor: pointer; }
+.privacy-choice button svg { flex: none; margin-top: 1px; color: var(--muted); }
+.privacy-choice button span { display: grid; gap: var(--space-05); }
+.privacy-choice button small { color: var(--muted); font-size: var(--text-sm); line-height: 1.4; }
+.privacy-choice button.on { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc) inset; background: color-mix(in srgb, var(--acc) 10%, var(--bg)); }
+.privacy-choice button.on svg { color: var(--acc); }
+.editor-foot { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; padding: var(--space-3) var(--space-35); border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 3%, var(--card)); }
+.editor-foot .danger-text { margin-left: auto; }
+.btn.danger-text { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); background: none; }
+.btn.danger-text:hover { background: color-mix(in srgb, var(--bad) 12%, transparent); }

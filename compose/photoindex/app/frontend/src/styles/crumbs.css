@@ -1,0 +1,3 @@
+/* The styles only components/Crumbs.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+.crumbs-sep { color: var(--muted); flex: none; }

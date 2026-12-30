@@ -39,18 +39,19 @@ export function useDark() {
 
 export type Palette = ReturnType<typeof palette>;
 
+/** The colours scripts need (charts, maps), read from the design tokens (tokens.css), never copied here.
+ * dark only says which theme is on, so a memo made with it is made again when the theme changes. */
 export function palette(dark: boolean) {
-  return dark
-    ? { ink: "#F4F4F5", muted: "#A1A1AA", line: "#26262B", soft: "#202024", card: "#141416", acc: "#8EA2FF", acc2: "#F5B54A",
-        light: "#C9D2FF", none: "#3A3A42", land: "#232327", landb: "#0A0A0B", good: "#4ADE80",
-        onColour: "#141416",
-        heat: ["#202024", "#3B4580", "#5E6CD0", "#8EA2FF", "#C9D2FF"],
-        series: ["#8EA2FF", "#F5B54A", "#7FE6D8", "#F8A8D2", "#C9A7FF", "#8EEDB0", "#FF9F7A", "#A1A1AA"] }
-    : { ink: "#18181B", muted: "#5F5F69", line: "#E4E4E7", soft: "#F1F1F3", card: "#FFFFFF", acc: "#4F5BD5", acc2: "#C26F06",
-        light: "#A9B0F2", none: "#E4E4E7", land: "#E4E4E7", landb: "#FFFFFF", good: "#15803D",
-        onColour: "#FFFFFF",
-        heat: ["#F1F1F3", "#C9CDF6", "#949CEB", "#6470DD", "#3B45B0"],
-        series: ["#4F5BD5", "#C26F06", "#0F766E", "#B4235E", "#6D28D9", "#15803D", "#B45309", "#52525B"] };
+  void dark;
+  const css = getComputedStyle(document.documentElement);
+  const v = (name: string) => css.getPropertyValue(`--${name}`).trim();
+  return {
+    ink: v("ink"), muted: v("muted"), line: v("line"), soft: v("soft"), card: v("card"), acc: v("acc"), acc2: v("acc2"),
+    light: v("chart-light"), none: v("chart-none"), land: v("map-land"), landb: v("map-edge"), good: v("good"),
+    onColour: v("card"),
+    heat: [0, 1, 2, 3, 4].map((i) => v(`heat-${i}`)),
+    series: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => v(`chart-${i}`)),
+  };
 }
 
 /** 12345.678 → "12,346" (digits 0) or "12,345.7" (digits 1), as en-US writes it. Done by hand: the first

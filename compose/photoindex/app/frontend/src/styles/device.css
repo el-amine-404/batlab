@@ -1,0 +1,16 @@
+/* The styles only components/Device.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+/* A camera or phone's page */
+.device-head { display: flex; gap: var(--space-5); align-items: flex-start; flex-wrap: wrap; margin: var(--space-25) 0 var(--space-4); }
+.device-head h1 { margin: 0 0 var(--space-1); font-size: var(--text-2xl); }
+.device-head p { margin: var(--space-05) 0 var(--space-2); }
+.device-pic { width: 150px; height: 190px; display: grid; place-items: center; border-radius: var(--radius-2xl); background: var(--soft); flex: none; color: var(--muted); overflow: hidden; }
+.device-pic img { max-width: 92%; max-height: 92%; object-fit: contain; }
+.device-took { font-size: var(--text-md); }
+.device-specs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 0 var(--space-6); margin: 0; }
+.device-specs > div { display: grid; grid-template-columns: 120px 1fr; gap: var(--space-25); padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
+.device-specs dt { color: var(--muted); font-size: var(--text-sm); }
+.device-specs dd { margin: 0; font-size: var(--text-md); overflow-wrap: anywhere; }
+.device-source { margin-top: var(--space-35); }
+@media (max-width: 520px) { .device-pic { width: 110px; height: 140px; } .device-head { gap: var(--space-35); }
+}

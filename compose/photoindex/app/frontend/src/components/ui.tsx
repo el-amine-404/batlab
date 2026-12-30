@@ -1,3 +1,4 @@
+import "@/styles/ui.css";
 import { useLayoutEffect, useRef } from "react";
 
 import { fmt, reduceMotion } from "@/lib/hooks";

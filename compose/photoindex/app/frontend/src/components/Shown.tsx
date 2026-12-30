@@ -1,3 +1,4 @@
+import "@/styles/shown.css";
 import { ArrowLeft, Combine, ExternalLink, Map as MapIcon, Globe, Landmark, MapPin, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { PlacesTabs } from "@/components/PlacesTabs";
 import { Crumbs } from "@/components/Crumbs";
@@ -5,7 +6,7 @@ import { useEffect, useState } from "react";
 
 import type { Done } from "@/components/History";
 import { Pager } from "@/components/Pager";
-import { PhotoView } from "@/components/PhotoView";
+import { PhotoView } from "@/components/LazyPhotoView";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 import { fmt, useData } from "@/lib/hooks";

@@ -1,3 +1,4 @@
+import "@/styles/orgs.css";
 /** Organizations (circles: a school or class, a workplace, a club, a neighbourhood) and links to someone on the
  * web. A person's page has their circles (now first), who was there at the same time, and their links; the
  * Organizations page finds who was at a place in a period; admins rename, merge and delete. */
@@ -53,17 +54,17 @@ export const years = (m: { since: string; until: string }) =>
   m.since && m.until ? `${day(m.since)} – ${day(m.until)}` : m.since ? `since ${day(m.since)}` : m.until ? `until ${day(m.until)}` : "";
 const KIND_ICON: Record<string, typeof Building2> = { school: GraduationCap, work: Building2, club: Users, home: Home, other: Users };
 
-/** Its short name first when it has one (ONEE), the full name in the hover. */
+/** Its short name first when it has one (NASA), the full name in the hover. */
 const brief = (c: { name: string; short_name?: string }) => c.short_name || c.name;
 
-export const WIKIDATA_TEXT = "Wikidata is the free database behind Wikipedia, kept by volunteers. Each known organization, place or person has one id there (ONEE is Q3349644), with its official names, abbreviations, logo and website. Linking it here keeps one entry per organization (ONEE, ONE and the full name are the same one) and fills those in for you. Only the name you type is sent, to search it.";
+export const WIKIDATA_TEXT = "Wikidata is the free database behind Wikipedia, kept by volunteers. Each known organization, place or person has one id there (NASA is Q23548), with its official names, abbreviations, logo and website. Linking it here keeps one entry per organization (NASA and its full name are the same one) and fills those in for you. Only the name you type is sent, to search it.";
 
 /** An (i) that explains Wikidata, on hover or focus. */
 export function WikidataInfo() {
   return <Tip text={WIKIDATA_TEXT} label="Wikidata" />;
 }
 
-/** Searches Wikidata for an organization (abbreviations too: ONEE) and gives what it says of the one picked. */
+/** Searches Wikidata for an organization (abbreviations too: NASA) and gives what it says of the one picked. */
 function WikidataPick({ initial, onPick, onCancel }: { initial: string; onPick: (o: Org) => void; onCancel: () => void }) {
   const [text, setText] = useState(initial);
   const [found, setFound] = useState<Known[] | null | "asking">(null);
@@ -85,7 +86,7 @@ function WikidataPick({ initial, onPick, onCancel }: { initial: string; onPick: 
     <div className="wd-pick" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
       <div className="where-search">
         <label className="tree-search-box"><Search size={15} aria-hidden />
-          <input value={text} onChange={(e) => setText(e.target.value)} maxLength={120} placeholder="Its name or abbreviation: ONEE, Acme…" autoComplete="off"
+          <input value={text} onChange={(e) => setText(e.target.value)} maxLength={120} placeholder="Its name or abbreviation: NASA, Acme…" autoComplete="off"
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); ask(); } }} /></label>
         <button type="button" className="btn small" onClick={ask} disabled={found === "asking" || !text.trim()}><Search size={14} aria-hidden />{found === "asking" ? "Searching…" : "Search Wikidata"}</button>
         <WikidataInfo />
@@ -124,7 +125,7 @@ function Described({ org, name, setName, short, setShort, place, setPlace }: {
           <label className="sub">Name to use <select value={name} onChange={(e) => setName(e.target.value)}>
             {[...new Set([name, ...org.names])].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
         )}
-        <label className="sub">Short name <input value={short} onChange={(e) => setShort(e.target.value)} maxLength={30} placeholder="ONEE" list={`short-${org.qid}`} />
+        <label className="sub">Short name <input value={short} onChange={(e) => setShort(e.target.value)} maxLength={30} placeholder="NASA" list={`short-${org.qid}`} />
           <datalist id={`short-${org.qid}`}>{org.short_names.map((n) => <option key={n} value={n} />)}</datalist></label>
         {org.city && org.city_is === "in" && <p className="note">Wikidata only says it is in {[org.city, org.country].filter(Boolean).join(", ")}: check it is this one (its page is linked above) before linking it.</p>}
         {org.city && org.city_is === "headquarters" && place !== org.city && <p className="note">Its headquarters are in {org.city}. The town here is where they were{place ? ` (${place})` : ""}: <button type="button" className="btn small ghost" onClick={() => setPlace(org.city)}>Use {org.city}</button></p>}
@@ -556,7 +557,7 @@ function CircleAdd({ kinds, person, onAdd, onCancel }: { kinds: Kinds; person?: 
             <span className="sub">Known organization <WikidataInfo /></span>
             {org ? <span className="tree-chip">Wikidata {org.qid}<button type="button" className="icon-btn" aria-label="Not that one" onClick={() => { setOrg(null); setNewOne({ ...newOne, short_name: "" }); }}><X size={12} /></button></span>
               : !finding && <button type="button" className="btn small ghost" onClick={() => setFinding(true)} disabled={!newOne.name.trim()}>
-                <Globe size={14} aria-hidden />Find it on Wikidata (ONEE, big companies, universities)</button>}
+                <Globe size={14} aria-hidden />Find it on Wikidata (NASA, big companies, universities)</button>}
           </div>
           {finding && !org && <WikidataPick initial={newOne.name} onCancel={() => setFinding(false)}
             onPick={(o) => { setOrg(o); setFinding(false); setNewOne({ ...newOne, name: o.name, short_name: o.short_names[0] ?? "" }); }} />}
@@ -845,7 +846,7 @@ function CircleEdit({ circle, kinds, busy, onSave, onCancel }: {
         onPick={(o) => { setOrg(o); setFinding(false); setName(o.name); const s = short || o.short_names[0] || ""; setShort(s); setTold(describe(o, s)); }} />}
       {org && <Described org={org} name={name} setName={setName} short={short} setShort={setShort} place={place} setPlace={setPlace} />}
       <label className="sub">Name <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} /></label>
-      <label className="sub">Short name <input value={short} onChange={(e) => setShort(e.target.value)} maxLength={30} placeholder="ONEE, or nothing" /></label>
+      <label className="sub">Short name <input value={short} onChange={(e) => setShort(e.target.value)} maxLength={30} placeholder="NASA, or nothing" /></label>
       <label className="sub">What it is <select value={kind} onChange={(e) => setKind(e.target.value)}>{kinds.circle_kinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></label>
       <label className="sub">Town <input value={place} onChange={(e) => setPlace(e.target.value)} maxLength={80} placeholder="where they were" /></label>
       <div className="circle-part"><span className="sub">Part of</span>

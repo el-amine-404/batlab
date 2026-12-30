@@ -1,3 +1,4 @@
+import "@/styles/myplaces.css";
 import { Check, Copy, Download, ExternalLink, Globe, Lock, MapPin, Pencil, Search, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 

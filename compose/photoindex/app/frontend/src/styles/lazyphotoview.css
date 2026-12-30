@@ -1,0 +1,10 @@
+/* The styles only components/LazyPhotoView.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin: 0 0 var(--space-35); font-size: var(--text-md); }
+.pager-count { margin-right: var(--space-2); opacity: .75; font-size: var(--text-sm); }
+.pager-n { display: inline-grid; place-items: center; min-width: 34px; height: 34px; padding: 0 var(--space-2); border-radius: var(--radius-lg); border: 1px solid transparent; background: none; color: inherit; font: inherit; line-height: 1; cursor: pointer; font-variant-numeric: tabular-nums; }
+.pager-n:hover { background: var(--soft); }
+.pager-n.on { background: var(--acc); color: var(--on-acc); font-weight: var(--weight-semibold); }
+.pager-gap { padding: 0 var(--space-1); opacity: .6; }
+.pager-size { margin-left: var(--space-25); display: flex; align-items: center; gap: var(--space-15); font-size: var(--text-sm); opacity: .85; }
+.pager-size select { height: 32px; padding: 0 var(--space-2); border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--soft); color: inherit; font: inherit; cursor: pointer; }

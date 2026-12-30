@@ -1,0 +1,45 @@
+/* The styles only components/Shown.tsx and the files loaded with it use: fetched with them, not on the first screen.
+   Made from index.css by class; values come from tokens.css. */
+/* Places shown (Shown.tsx) */
+.shown-row { display: flex; gap: var(--space-15) var(--space-2); flex-wrap: wrap; align-items: center; color: #eee; }
+.shown-row > .sub { display: inline-flex; gap: var(--space-15); align-items: center; color: var(--media-muted); }
+.shown-row .btn { background: var(--media-fill); color: #fff; border-color: var(--media-edge); }
+.shown-row .btn.primary { background: var(--acc); color: #000; }
+.shown-chip { display: inline-flex; align-items: center; gap: var(--space-05); border-radius: var(--radius-full); background: rgba(255,255,255,.14); padding: var(--space-05) var(--space-1) var(--space-05) var(--space-25); font-size: var(--text-md); }
+.shown-chip a { color: #fff; }
+.shown-chip .icon-btn { color: var(--media-ink-2); }
+.shown-row .shown-pick { flex: 1 0 100%; max-width: none; }
+.shown-row .shown-pick > * { max-width: 560px; }
+.shown-pick { max-width: 560px; }
+.shown-pick .tree-search-box { max-width: none; }
+.shown-new { display: grid; gap: var(--space-2); max-width: 460px; }
+.shown-new label { display: grid; gap: var(--space-1); }
+.shown-new input, .shown-new textarea { font: inherit; }
+.places-search { max-width: 460px; margin: 0 0 var(--space-4); }
+.places-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space-3); }
+.place-card { display: grid; gap: var(--space-15); text-decoration: none; color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-xl); overflow: hidden; }
+.place-card img, .place-none { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: grid; place-items: center; background: var(--soft); color: var(--muted); }
+.place-card > span { display: grid; padding: 0 var(--space-25) var(--space-25); }
+.places-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-2); margin-top: var(--space-3); }
+.place-photo { padding: 0; min-height: 0; border-radius: var(--radius-lg); overflow: hidden; display: block; }
+.place-photo img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+.place-edit { margin: var(--space-2) 0 var(--space-3); }
+.photo-note.in-page { color: var(--ink); }
+
+/* Known places (Shown.tsx) */
+.shown-online { display: grid; gap: var(--space-2); }
+.shown-where { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: end; }
+.shown-where label { display: grid; gap: var(--space-1); }
+.shown-where input { width: 150px; font: inherit; }
+.shown-saved:empty { display: none; }
+.known-pic { width: 64px; height: 64px; border-radius: var(--radius-md); object-fit: cover; display: grid; place-items: center; background: var(--soft); color: var(--muted); }
+.lightbox .add-face img.known-pic { border-radius: var(--radius-md); }
+@media (max-width: 600px) { .known-pic { width: 48px; height: 48px; }
+}
+.shown-new label { display: grid; gap: var(--space-1); }
+.shown-new input { font: inherit; max-width: 420px; }
+
+/* The place picker's header spans the panel: Cancel at its right edge */
+.shown-row .shown-pick > .shown-pick-head { max-width: none; }
+.shown-label { display: inline-flex; align-items: center; gap: var(--space-15); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.places-search { margin-top: var(--space-35); }
