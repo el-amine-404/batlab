@@ -226,6 +226,24 @@ def describe(error_m):
     return f"Within about {error_m / 1000:.0f} km"
 
 
+def _letters(text):
+    from . import dashboard
+    return "".join(ch for ch in dashboard.plain_name(text) if ch.isalnum())
+
+
+def without_town(name, city):
+    """'Place Feddan, Testville' → 'Place Feddan': the town goes in City. A tail after a dash (' – ', ' - ') is
+    the town too, as older names wrote it; a tail after a comma only when it is the town."""
+    name = " ".join(str(name or "").split())
+    for dash in (" – ", " — ", " - "):
+        if dash in name:
+            return name.rsplit(dash, 1)[0].strip()
+    head, _, tail = name.rpartition(", ")
+    if head and city and _letters(tail) == _letters(city):
+        return head.strip()
+    return name
+
+
 def to_write(connection):
     """Where each photo set here was taken, as step 7 writes it: the point (EXIF GPS, GPSHPositioningError) and
     IPTC LocationCreated: City and CountryName from the point, and Sublocation, the place's own name, only when
@@ -248,7 +266,7 @@ def to_write(connection):
         else:
             label = r["label"] if r["how"] != "map" else ""
             private = mine.get(label.lower(), myplaces.looks_private(label)) if label else False
-        name = "" if private else label.split(" – ")[0].strip()
+        name = "" if private else without_town(label, city)
         if name.lower() in (city.lower(), town.lower()):
             name = ""
         out.append({"path": r["path"], "lat": r["lat"], "lon": r["lon"], "error_m": r["error_m"], "private": private,

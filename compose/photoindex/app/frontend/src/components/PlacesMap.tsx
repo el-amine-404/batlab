@@ -17,7 +17,7 @@ const collection = (places: MapPlace[], chosen: number | null) => ({
   type: "FeatureCollection" as const,
   features: places.map((x) => ({
     type: "Feature" as const, id: x.id, geometry: { type: "Point" as const, coordinates: [x.lon, x.lat] },
-    properties: { id: x.id, name: x.name.split(" – ")[0], private: x.private ? 1 : 0, chosen: x.id === chosen ? 1 : 0 },
+    properties: { id: x.id, name: x.name.split(/ [–—-] /)[0].replace(/, [^,]+$/, ""), private: x.private ? 1 : 0, chosen: x.id === chosen ? 1 : 0 },
   })),
 });
 

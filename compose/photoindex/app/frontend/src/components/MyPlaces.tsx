@@ -153,7 +153,7 @@ function PlaceEdit({ place, dark, p, onDone }: { place: Place; dark: boolean; p:
     try { setNames(await request<Names>(`/saved-places/${place.id}/names?online=1`)); } catch (e) { setProblem(said(e)); } finally { setAsking(false); }
   };
   const townOnline = names?.online?.town || town;
-  const withTown = (n: string) => (townOnline && !n.toLowerCase().includes(townOnline.toLowerCase()) ? `${n} – ${townOnline}` : n);
+  const withTown = (n: string) => (townOnline && !n.toLowerCase().includes(townOnline.toLowerCase()) ? `${n}, ${townOnline}` : n);
   const online = names?.online;
   const moved = Math.abs(pin.lat - place.lat) > 1e-7 || Math.abs(pin.lon - place.lon) > 1e-7;
   return (

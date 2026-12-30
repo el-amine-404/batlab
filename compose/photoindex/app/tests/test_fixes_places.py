@@ -319,6 +319,15 @@ class PrivatePlacesTest(unittest.TestCase):
         self.assertEqual(self.c.execute("SELECT saved_id FROM gps_set WHERE file_id = ?", (self.a,)).fetchone()[0], first["id"])
 
 
+class WithoutTownTest(unittest.TestCase):
+    def test_the_town_comes_off_after_a_comma_only_when_it_is_the_town(self):
+        from photoindex import taken
+        self.assertEqual(taken.without_town("Place Testa (ساحة), Tèstville", "Testville"), "Place Testa (ساحة)")
+        self.assertEqual(taken.without_town("Grandparents' house, mother's side", "Testville"), "Grandparents' house, mother's side")
+        self.assertEqual(taken.without_town("Park – Testville", "Othertown"), "Park")
+        self.assertEqual(taken.without_town("Beach, M’testa", "Mtesta"), "Beach")
+
+
 class TurnedByHandTest(unittest.TestCase):
     def test_a_photo_turned_here_is_no_longer_maybe_turned(self):
         import collections
