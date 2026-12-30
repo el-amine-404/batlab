@@ -96,6 +96,17 @@ class TreeTest(unittest.TestCase):
     def plan(self, **spec):
         return tree.plan(self.tree, {"given": "Lina", "surname": "TESTA", "sex": "F", **spec})
 
+    def test_kinship_says_what_the_tree_knows_between_two(self):
+        said = {(k["a"], k["b"]): k["text"] for k in self.tree.kinship(["I0001", "I0002", "I0003", "I0004", "I0005", "I0008"])}
+        self.assertEqual(said[("I0002", "I0001")] if ("I0002", "I0001") in said else said[("I0001", "I0002")],
+                         "Ahmed is Fatima's husband")
+        self.assertEqual(said[("I0001", "I0003")], "Ahmed is Karim's father")
+        self.assertEqual(said[("I0003", "I0004")], "Karim is Salma*'s brother")
+        self.assertEqual(said[("I0003", "I0005")], "Karim is the man who raised Youssef")  # adopted: not "father"
+        self.assertNotIn(("I0001", "I0005"), said)  # an adopted grandchild: not said as a grandson
+        self.assertNotIn(("I0001", "I0008"), said)
+        self.assertEqual(self.tree.kin(self.tree.get("I0004"), self.tree.get("I0002")), "daughter")
+
     def test_about_says_whose_child_partner_and_parent(self):
         self.assertEqual(self.tree.about(self.tree.get("I0003")), "born 1980 · son of Ahmed and Fatima · father of Youssef")
         self.assertEqual(self.tree.about(self.tree.get("I0001")), "born 1950 · husband of Fatima · father of Karim, Salma*")

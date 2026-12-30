@@ -40,8 +40,8 @@ type Panel = "place" | "date" | "people" | "move" | null;
 
 /** At the bottom while some are picked: what to do to all of them at once. Each is one change in the
  * History (to undo it), kept here and written into the files only in step 7. */
-export function BulkBar({ picked, onClear, onDone, onlyPicked, onOnlyPicked, everyone }: {
-  picked: Set<number>; onClear: () => void; onDone: (text: string, change?: number | null) => void; onlyPicked: boolean; onOnlyPicked: (on: boolean) => void; everyone: Person[];
+export function BulkBar({ picked, onClear, onDone, onlyPicked, onOnlyPicked, everyone, onMoved }: {
+  picked: Set<number>; onClear: () => void; onMoved?: (folder: string) => void; onDone: (text: string, change?: number | null) => void; onlyPicked: boolean; onOnlyPicked: (on: boolean) => void; everyone: Person[];
 }) {
   const [panel, setPanel] = useState<Panel>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -66,7 +66,7 @@ export function BulkBar({ picked, onClear, onDone, onlyPicked, onOnlyPicked, eve
           {panel === "place" && <BulkPlace busy={busy} onSave={(pin, label, how, saved) => run("/files/place", { lat: pin.lat, lon: pin.lon, error_m: pin.error_m, how, label, saved })} onProblem={setProblem} />}
           {panel === "date" && <BulkDate busy={busy} onSet={(body) => run("/files/date", body)} />}
           {panel === "people" && <BulkPeople busy={busy} everyone={everyone} onSet={(people, remove) => run("/files/people", { people, remove })} />}
-          {panel === "move" && <MoveTo files={files} busy={busy} onMove={(folder) => run("/files/move", { folder })} />}
+          {panel === "move" && <MoveTo files={files} busy={busy} onMove={(folder) => run("/files/move", { folder }, () => { onClear(); onMoved?.(folder); })} />}
           {problem && <Problem text={problem} />}
         </div>
       )}

@@ -109,3 +109,15 @@ class Lines(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FromMapTest(unittest.TestCase):
+    def test_every_kind_from_the_map_is_one_of_the_forms_choices(self):
+        from photoindex import placetypes
+        for (category, type_), (kind, what) in placetypes.FROM_MAP.items():
+            spec = placetypes.KINDS[kind]
+            choices = [c[0] for f in spec.fields if f.key == "what" for c in f.choices]
+            self.assertTrue(not what or what in choices, (category, type_, kind, what))
+        self.assertEqual(placetypes.from_map("man_made", "lighthouse"), {"kind": "landmark", "what": "tower"})
+        self.assertEqual(placetypes.from_map("shop", "bakery"), {"kind": "venue", "what": "shop"})
+        self.assertEqual(placetypes.from_map("boundary", "x"), {"kind": "", "what": ""})

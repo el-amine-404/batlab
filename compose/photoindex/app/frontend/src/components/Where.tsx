@@ -1,5 +1,5 @@
 import "@/styles/where.css";
-import { Bookmark, Check, Globe, Link2, Lock, MapPin, Map as MapIcon, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { Bookmark, Check, ExternalLink, Globe, Link2, Lock, MapPin, Map as MapIcon, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 
 import type { Done } from "@/components/History";
@@ -9,6 +9,7 @@ import { Term } from "@/components/Tip";
 import { useDetails } from "@/components/Details";
 import { ApiError, post, request } from "@/lib/api";
 import { fmt, palette, useDark } from "@/lib/hooks";
+import { catalogue, iconOf, type KindSpec } from "@/lib/placeKinds";
 
 const PinMap = lazy(() => import("@/components/PinMap"));
 
@@ -18,7 +19,10 @@ type Gps = { at: At | null; folder: string; sure: string; city: string; country:
   writes: { tag: string; value: string; means: string }[];
   tags: { file: string; tag: string; value: unknown }[]; folder_missing: number; how: Record<string, string> };
 type FolderFile = { id: number; name: string; date: string | null; kind: string; is: Record<string, string>; error_m: number | null };
-type Found = { key: string; name: string; about: string; lat: number; lon: number; source: string; metres?: number };
+type Fact = { label: string; value: string; url?: string };
+type Found = { key: string; name: string; about: string; lat: number; lon: number; source: string; metres?: number;
+  picture?: string | null; url?: string; map_url?: string; map_point?: boolean; rough_m?: number; error_m?: number | null;
+  facts?: Fact[]; kind?: string; what?: string; city?: string; country?: string };
 type Saved = { id: number; name: string; lat: number; lon: number; error_m: number; used: number; private?: boolean };
 type Searched = { point: { lat: number; lon: number } | null; saved: Saved[]; map: Found[]; online: Found[]; town: string; problem: string; asked: boolean };
 // A link or coordinates pasted: read at once, no button to press.
@@ -231,6 +235,49 @@ function FoundGroup({ title, icon, children }: { title: string; icon: React.Reac
   return <div className="found-group"><span className="org-group-title">{icon}{title}</span><ul className="known-list">{children}</ul></div>;
 }
 
+/** One place found on Wikipedia or OpenStreetMap: its picture, what it is, where its point comes from (the map's,
+ * when Wikipedia's is rough), a few facts, and Here. */
+function OnlineRow({ f, kinds, onPick }: { f: Found; kinds: KindSpec[]; onPick: () => void }) {
+  const spec = kinds.find((k) => k.key === f.kind);
+  const what = spec?.fields.find((x) => x.key === "what")?.choices.find((c) => c.value === f.what)?.label;
+  const Icon = iconOf(spec?.icon);
+  const from = f.map_point ? "Wikipedia, point from the map" : f.source === "osm" ? "OpenStreetMap" : "Wikipedia";
+  return (
+    <li className="known small online-found">
+      {f.picture ? <img src={f.picture} alt="" width={56} height={56} className="online-pic" /> : <span className="online-pic none" aria-hidden><Icon size={20} /></span>}
+      <span className="known-text"><b>{f.name}</b><span className="sub">{f.about}</span>
+        <span className="online-meta">
+          {spec && <span className="tag"><Icon size={12} aria-hidden />{what ?? spec.label}</span>}
+          <span className="sub">{from}</span>
+          {f.rough_m ? <span className="sub" title="Wikipedia gives one point for the whole of it; the map's point is the place itself">Wikipedia&apos;s point was {fmt(Math.round(f.rough_m / 100) / 10)} km off</span> : null}
+          {f.error_m && f.error_m >= 1000 ? <span className="sub" title="Wikipedia's point is one for the whole place: check it on the map">rough point</span> : null}
+        </span>
+        {f.facts && f.facts.length > 0 && <span className="sub online-facts">{f.facts.slice(0, 3).map((x) => `${x.label}: ${x.value}`).join(" · ")}</span>}
+      </span>
+      <button type="button" className="btn small" onClick={onPick}>Here</button>
+    </li>
+  );
+}
+
+/** What was found of the place picked: its picture, what it is, its facts and links. */
+function AboutPlace({ f }: { f: Found }) {
+  return (
+    <div className="about-place">
+      {f.picture && <img src={f.picture} alt="" width={72} height={72} className="online-pic" />}
+      <div>
+        <b>{f.name}</b>{f.about && <span className="sub"> · {f.about}</span>}
+        {f.facts && f.facts.length > 0 && <dl className="about-facts">{f.facts.map((x) => (
+          <div key={x.label}><dt>{x.label}</dt><dd>{x.url ? <a href={x.url} target="_blank" rel="noopener noreferrer">{x.value}</a> : x.value}</dd></div>
+        ))}</dl>}
+        <span className="about-links">
+          {f.url && <a href={f.url} target="_blank" rel="noopener noreferrer"><ExternalLink size={12} aria-hidden /> {f.source === "osm" ? "OpenStreetMap" : "Wikipedia"}</a>}
+          {f.map_url && <a href={f.map_url} target="_blank" rel="noopener noreferrer"><ExternalLink size={12} aria-hidden /> OpenStreetMap</a>}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function FoundRow({ name, about, onPick }: { name: string; about: string; onPick: () => void }) {
   return (
     <li className="known small">
@@ -252,6 +299,11 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem }: {
   const [saved, setSaved] = useState<Saved[]>([]);
   const [naming, setNaming] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  // The place found online that was picked (its facts, the kind it seems to be), and the kinds for saving it.
+  const [chosen, setChosen] = useState<Found | null>(null);
+  const [kinds, setKinds] = useState<KindSpec[]>([]);
+  const [kind, setKind] = useState("");
+  useEffect(() => { catalogue().then((c) => setKinds(c.kinds.filter((k) => k.key !== "home")), () => setKinds([])); }, []);
   const loadSaved = () => request<Saved[]>("/saved-places").then(setSaved, () => setSaved([]));
   useEffect(() => { loadSaved(); }, []);
   const search = async (words = text, online = "auto") => {
@@ -269,13 +321,20 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem }: {
       setFound(out);
     } catch (e) { onProblem(said(e)); setFound(null); }
   };
-  const pick = (f: { name: string; lat: number; lon: number; about?: string; error_m?: number }, saved?: number) => {
+  const pick = (f: { name: string; lat: number; lon: number; about?: string; error_m?: number | null }, saved?: number, online?: Found) => {
     onPin({ lat: f.lat, lon: f.lon, error_m: f.error_m ?? byKind(f.about ?? "") }, f.name, "place", saved ?? null); setFound(null);
+    setChosen(online ?? null); setKind(online?.kind ?? "");
   };
   const keepPlace = async () => {
     if (!pin || !naming?.trim()) return;
     try {
-      const out = await post<{ id: number; updated: boolean }>("/saved-places", { name: naming.trim(), lat: pin.lat, lon: pin.lon, error_m: pin.error_m });
+      const facts = chosen?.facts ?? [];
+      const noteText = [...facts.map((x) => `${x.label}: ${x.url ?? x.value}`), ...(chosen?.url ? [chosen.url] : [])].join("\n");
+      const out = await post<{ id: number; updated: boolean }>("/saved-places", {
+        name: naming.trim(), lat: pin.lat, lon: pin.lon, error_m: pin.error_m,
+        ...(kind ? { kind, details: { ...(chosen?.what && kind === chosen.kind ? { what: chosen.what } : {}), ...(chosen ? { map_name: chosen.name } : {}) } } : {}),
+        ...(noteText ? { note: noteText } : {}),
+      });
       setNote(`${out.updated ? "Moved" : "Saved"} “${naming.trim()}”: type its name next time.`); onPin(pin, naming.trim(), "place", out.id); setNaming(null); loadSaved();
     } catch (e) { onProblem(said(e)); }
   };
@@ -311,7 +370,7 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem }: {
           {found.map.length > 0 && <FoundGroup title={`On the map${found.town ? `, round ${found.town}` : ""}`} icon={<MapIcon size={13} aria-hidden />}>
             {found.map.map((f) => <FoundRow key={f.key} name={f.name} about={`${f.about}${f.metres != null && found.town ? ` · ${fmt(f.metres)} m from the middle` : ""}`} onPick={() => pick({ ...f, error_m: 10 })} />)}</FoundGroup>}
           {found.online.length > 0 && <FoundGroup title="Wikipedia and OpenStreetMap" icon={<Globe size={13} aria-hidden />}>
-            {found.online.slice(0, 6).map((f) => <FoundRow key={f.key} name={f.name} about={f.about} onPick={() => pick(f)} />)}</FoundGroup>}
+            {found.online.slice(0, 6).map((f) => <OnlineRow key={f.key} f={f} kinds={kinds} onPick={() => pick(f, undefined, f)} />)}</FoundGroup>}
           {!found.saved.length && !found.map.length && !found.online.length && <p className="name-list-head">Nothing by that name{found.town ? ` round ${found.town}` : ""}.
             Try the name as written on the map (Al Nour, النور), add the town at the end, or paste the place's link from Google Maps.</p>}
           {found.problem && <p className="note">{found.problem}</p>}
@@ -321,8 +380,9 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem }: {
       )}
       {note && <p className="note" role="status"><Check size={14} aria-hidden /> {note}</p>}
       <Suspense fallback={<span className="pin-map pic-wait" />}>
-        <PinMap pin={pin} dark={dark} p={p} onPick={(lat, lon, zoom) => onPin({ lat, lon, error_m: byZoom(zoom) }, "", "map", null)} />
+        <PinMap pin={pin} dark={dark} p={p} onPick={(lat, lon, zoom) => { setChosen(null); onPin({ lat, lon, error_m: byZoom(zoom) }, "", "map", null); }} />
       </Suspense>
+      {pin && chosen && <AboutPlace f={chosen} />}
       {pin && (
         <div className="where-sure">
           <span className="mono">{pin.lat.toFixed(6)}, {pin.lon.toFixed(6)}</span>
@@ -335,6 +395,8 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem }: {
           {naming === null ? <button type="button" className="btn small ghost" onClick={() => setNaming(label || "")} title="Keep this point with a name (House …): type the name next time to use it again">
             <Bookmark size={14} aria-hidden />Save as one of my places</button> : (
             <span className="saved-new">
+              {kinds.length > 0 && <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="What kind of place">
+                <option value="">Kind: not said</option>{kinds.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}</select>}
               <input autoFocus value={naming} onChange={(e) => setNaming(e.target.value)} maxLength={80} placeholder="House …, grandparents' house"
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); keepPlace(); } if (e.key === "Escape") { e.stopPropagation(); setNaming(null); } }} aria-label="The place's name" />
               <button type="button" className="btn small" onClick={keepPlace} disabled={!naming.trim()}><Check size={14} aria-hidden />Keep</button>

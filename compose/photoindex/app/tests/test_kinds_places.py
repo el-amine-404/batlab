@@ -184,6 +184,29 @@ class LookupTest(unittest.TestCase):
         self.assertEqual(out["found"][0]["url"], "https://www.openstreetmap.org/node/5")
         self.assertEqual(out["suggestion"], "")
 
+    def test_a_rough_wikipedia_point_takes_the_maps_point_and_facts(self):
+        def get(url, params):
+            if url == lookup.NOMINATIM:
+                return [{"osm_type": "node", "osm_id": 9, "category": "man_made", "type": "lighthouse", "lat": "1.508", "lon": "2.509",
+                         "namedetails": {"name": "Cap Testel"}, "address": {"city": "Testville", "country": "Testland"},
+                         "extratags": {"website": "https://example.org", "start_date": "1864", "height": "24", "wikidata": "Q99"}}]
+            return {"query": {"pages": [self.page(1, "Cape Testel", "Q8", about="Promontory in Testland")]}}
+        out = lookup.search("cap testel", get=get)
+        self.assertEqual(len(out["found"]), 1)  # one place, not two 1.3 km apart
+        found = out["found"][0]
+        self.assertEqual((found["lat"], found["lon"], found["source"]), (1.508, 2.509, "wikipedia"))
+        self.assertTrue(found["picture"] and found["map_point"])
+        self.assertGreater(found["rough_m"], 1000)
+        self.assertEqual((found["kind"], found["what"]), ("landmark", "tower"))
+        self.assertEqual([(f["label"], f["value"]) for f in found["facts"]], [("Website", "https://example.org"), ("Built", "1864"), ("Height", "24 m")])
+        self.assertEqual(found["error_m"], 10)  # the map's point of a lighthouse: the spot
+
+    def test_a_wikipedia_point_alone_is_said_rough(self):
+        def get(url, params):
+            return [] if url == lookup.NOMINATIM else {"query": {"pages": [self.page(1, "Old Tower", "Q1")]}}
+        found = lookup.search("old tower", get=get)["found"][0]
+        self.assertEqual((found["error_m"], found["kind"]), (1000, ""))
+
     def test_one_source_down_still_answers(self):
         def get(url, params):
             if url == lookup.NOMINATIM:

@@ -288,3 +288,37 @@ def catalogue():
                                    "choices": [{"value": c[0], "label": c[1], "icon": c[2] if len(c) > 2 else ""} for c in f.choices]}
                                   for f in k.fields]}
                       for k in KINDS.values()]}
+
+
+# What a map entry (OpenStreetMap's category and type) is as one's kind of place: (category, type) or
+# (category, "*"): kind, what.
+FROM_MAP = {
+    ("man_made", "lighthouse"): ("landmark", "tower"), ("man_made", "tower"): ("landmark", "tower"),
+    ("amenity", "place_of_worship"): ("landmark", "mosque"), ("building", "mosque"): ("landmark", "mosque"),
+    ("building", "church"): ("landmark", "church"), ("building", "cathedral"): ("landmark", "church"),
+    ("historic", "castle"): ("landmark", "castle"), ("historic", "fort"): ("landmark", "castle"),
+    ("historic", "ruins"): ("landmark", "ruins"), ("historic", "archaeological_site"): ("landmark", "ruins"),
+    ("historic", "monument"): ("landmark", "monument"), ("historic", "memorial"): ("landmark", "monument"),
+    ("historic", "*"): ("landmark", "other"), ("tourism", "museum"): ("landmark", "museum"),
+    ("tourism", "attraction"): ("landmark", "other"), ("tourism", "viewpoint"): ("nature", "viewpoint"),
+    ("tourism", "hotel"): ("stay", "hotel"), ("tourism", "guest_house"): ("stay", "rental"), ("tourism", "apartment"): ("stay", "rental"),
+    ("natural", "beach"): ("nature", "beach"), ("natural", "wood"): ("nature", "forest"), ("landuse", "forest"): ("nature", "forest"),
+    ("natural", "peak"): ("nature", "mountain"), ("natural", "water"): ("nature", "lake"), ("waterway", "river"): ("nature", "river"),
+    ("waterway", "waterfall"): ("nature", "waterfall"), ("natural", "cave_entrance"): ("nature", "cave"),
+    ("place", "island"): ("nature", "island"), ("natural", "cape"): ("nature", "viewpoint"),
+    ("leisure", "park"): ("nature", "park"), ("leisure", "garden"): ("nature", "park"), ("natural", "*"): ("nature", ""),
+    ("amenity", "restaurant"): ("venue", "restaurant"), ("amenity", "fast_food"): ("venue", "restaurant"),
+    ("amenity", "cafe"): ("venue", "cafe"), ("shop", "*"): ("venue", "shop"), ("amenity", "marketplace"): ("venue", "shop"),
+    ("leisure", "stadium"): ("venue", "stadium"), ("leisure", "sports_centre"): ("venue", "stadium"),
+    ("amenity", "hospital"): ("venue", "hospital"), ("amenity", "clinic"): ("venue", "hospital"),
+    ("railway", "station"): ("venue", "station"), ("aeroway", "aerodrome"): ("venue", "station"),
+    ("amenity", "school"): ("school", "school"), ("amenity", "university"): ("school", "university"),
+    ("amenity", "college"): ("school", "university"),
+    ("place", "square"): ("street", ""), ("highway", "pedestrian"): ("street", ""),
+}
+
+
+def from_map(category, type_):
+    """{kind, what} for a map entry's category and type (a lighthouse: a landmark, tower), or empty ones."""
+    kind, what = FROM_MAP.get((category, type_)) or FROM_MAP.get((category, "*")) or ("", "")
+    return {"kind": kind, "what": what}

@@ -398,6 +398,71 @@ class Tree:
                                   for c in self.families[f]["children"]
                                   if c != p["handle"] and c in self.people and theirs(f, c)))
 
+    def kin(self, a, b):
+        """What a is to b, from the tree, as a word (mother, son, wife, sister, grandfather, aunt, cousin,
+        mother-in-law, stepfather…), or "" when the tree doesn't link them that closely."""
+        A, B = a["handle"], b["handle"]
+        if A == B:
+            return ""
+        sex = a["sex"]
+        w = lambda man, woman, other: {"M": man, "F": woman}.get(sex, other)  # noqa: E731
+        par = lambda h: set(self.parents(self.people[h], birth=True))  # noqa: E731
+        raised = lambda h: set(self.parents(self.people[h])) - par(h)  # noqa: E731
+        kids = lambda h: {c for c in self.children(self.people[h]) if h in par(c)}  # noqa: E731
+        mates = lambda h: set(self.spouses(self.people[h]))  # noqa: E731
+        sibs = lambda h: {s for x in par(h) for s in kids(x)} - {h}  # noqa: E731
+        if A in par(B):
+            return w("father", "mother", "parent")
+        if B in par(A):
+            return w("son", "daughter", "child")
+        if A in mates(B):
+            return w("husband", "wife", "partner")
+        if A in raised(B):
+            return w("the man who raised", "the woman who raised", "who raised")
+        if B in raised(A):
+            return "raised by"
+        if A in sibs(B):
+            return w("brother", "sister", "sibling")
+        if any(A in par(x) for x in par(B)):
+            return w("grandfather", "grandmother", "grandparent")
+        if any(B in par(x) for x in par(A)):
+            return w("grandson", "granddaughter", "grandchild")
+        if any(A in mates(x) for x in par(B)):
+            return w("stepfather", "stepmother", "step-parent")
+        if any(B in mates(x) for x in par(A)):
+            return w("stepson", "stepdaughter", "stepchild")
+        if any(A in sibs(x) for x in par(B)):
+            return w("uncle", "aunt", "aunt or uncle")
+        if any(B in sibs(x) for x in par(A)):
+            return w("nephew", "niece", "niece or nephew")
+        if any(y in sibs(x) for x in par(B) for y in par(A)):
+            return "cousin"
+        if any(A in par(m) for m in mates(B)):
+            return w("father-in-law", "mother-in-law", "parent-in-law")
+        if any(A in mates(c) for c in kids(B)):
+            return w("son-in-law", "daughter-in-law", "child-in-law")
+        if any(A in sibs(m) for m in mates(B)) or any(A in mates(s) for s in sibs(B)):
+            return w("brother-in-law", "sister-in-law", "sibling-in-law")
+        return ""
+
+    def kinship(self, gramps_ids):
+        """Every pair of these people the tree links: [{a, b, word, text}] (text: Fatima is Salma's mother)."""
+        known = [self.get(g) for g in dict.fromkeys(gramps_ids)]
+        known = [p for p in known if p]
+        out = []
+        for i, a in enumerate(known):
+            for b in known[i + 1:]:
+                for x, y in ((a, b), (b, a)):
+                    word = self.kin(x, y)
+                    if word:
+                        first = lambda p: p["given"].strip() or self.name(p)  # noqa: E731
+                        text = (f"{first(x)} was raised by {first(y)}" if word == "raised by" else
+                                f"{first(x)} is {word} {first(y)}" if word.startswith("the ") or word == "who raised" else
+                                f"{first(x)} is {first(y)}'s {word}")
+                        out.append({"a": x["gramps_id"], "b": y["gramps_id"], "word": word, "text": text})
+                        break
+        return out
+
     def about(self, p, most=3):
         """Who they are in the family, in one line: born 1980 · son of Ahmed and Fatima · husband of Lina ·
         father of Youssef. First names (the whole name when there is none); past `most` children, +N."""

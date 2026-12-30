@@ -168,6 +168,45 @@ def _osm_name(row):
     return (latin if latin and len(latin) < len(name) else name).strip()
 
 
+# What a map entry says of a place, worth keeping with it (OpenStreetMap's tags): label, the tag.
+FACTS = (("Website", "website"), ("Website", "contact:website"), ("Opening hours", "opening_hours"), ("Phone", "phone"),
+         ("Built", "start_date"), ("Height", "height"), ("Heritage", "heritage"), ("Operator", "operator"),
+         ("About", "description"), ("Wikipedia", "wikipedia"))
+
+
+def _facts(tags):
+    """[{label, value, url?}] from a map entry's tags: its website, hours, phone, when built, height, heritage."""
+    out, seen = [], set()
+    for label, tag in FACTS:
+        value = " ".join(str(tags.get(tag) or "").split())[:200]
+        if not value or label in seen:
+            continue
+        seen.add(label)
+        url = value if label == "Website" and value.startswith(("http://", "https://")) else ""
+        if label == "Wikipedia" and ":" in value:
+            lang, title = value.split(":", 1)
+            url = f"https://{lang}.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}"
+            value = title
+        if label == "Height":
+            value = f"{value} m" if value.replace(".", "").isdigit() else value
+        if label == "Heritage":
+            value = "listed"
+        out.append({"label": label, "value": value, **({"url": url} if url else {})})
+    return out
+
+
+def _metres(a, b):
+    import math
+    la1, la2 = math.radians(a["lat"]), math.radians(b["lat"])
+    d = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin(math.radians(b["lon"] - a["lon"]) / 2) ** 2
+    return 6371000 * 2 * math.asin(math.sqrt(d))
+
+
+# A Wikipedia page's point is often rough (a cape, a park, a whole town); the map's point of the same thing is the
+# thing itself (the lighthouse): the same name this close is taken as the same place, with the map's point.
+SAME_PLACE_M = 3000
+
+
 def _osm(text, city, country, get):
     code = ISO2.get(_plain(country).strip()) or ISO2.get(str(country or "").strip().lower())
     found, seen = [], set()
@@ -189,7 +228,9 @@ def _osm(text, city, country, get):
                          if address.get(k)), "")
             kind = str(row.get("type") or row.get("category") or "place").replace("_", " ")
             kind = "Place" if kind in ("yes", "unclassified") else kind.capitalize()
-            found.append({"key": "osm:" + key, "source": "osm", "qid": (row.get("extratags") or {}).get("wikidata") or "",
+            extra = row.get("extratags") or {}
+            found.append({"key": "osm:" + key, "source": "osm", "qid": extra.get("wikidata") or "",
+                          "facts": _facts(extra), "map_kind": [str(row.get("category") or ""), str(row.get("type") or "")],
                           "name": name, "about": f"{kind} in {', '.join(x for x in (town, address.get('country', '')) if x)}",
                           "picture": None, "lat": float(row["lat"]), "lon": float(row["lon"]),
                           "url": OSM_PAGE.format(row.get("osm_type"), row.get("osm_id")),
@@ -254,21 +295,35 @@ def search(text, city="", country="", get=_get):
     asked = [text] + ([suggestion] if suggestion else [])
     found, qids = [], {}
     for place in wiki + osm:
+        place.setdefault("facts", [])
+        place.setdefault("map_kind", ["", ""])
         place["score"] = max(_match(a, place["name"]) for a in asked)
         if place["score"] < 0.5:
             continue
-        if place["qid"] and place["qid"] in qids:  # on both: Wikipedia's, with the map's town
-            kept = qids[place["qid"]]
-            kept["city"] = kept["city"] or place["city"]
-            kept["country"] = kept["country"] or place["country"]
+        twin = qids.get(place["qid"]) if place["qid"] else None
+        if twin is None and place["source"] == "osm":  # the same name, close by, on Wikipedia
+            twin = next((w for w in found if w["source"] == "wikipedia" and not w.get("map_point")
+                         and _match(w["name"], place["name"]) >= 0.8 and _metres(w, place) <= SAME_PLACE_M), None)
+        if twin is not None and place["source"] == "osm":  # on both: Wikipedia's page, the map's point and facts
+            moved = _metres(twin, place)
+            twin.update({"lat": place["lat"], "lon": place["lon"], "map_point": True, "map_url": place["url"],
+                         "rough_m": round(moved) if moved >= 100 else 0, "map_kind": place["map_kind"],
+                         "facts": place["facts"] + [f for f in twin["facts"] if f["label"] not in {x["label"] for x in place["facts"]}],
+                         "city": twin["city"] or place["city"], "country": twin["country"] or place["country"]})
+            twin["about"] = twin["about"] or place["about"]
             continue
         if place["qid"]:
             qids[place["qid"]] = place
         found.append(place)
     found.sort(key=lambda p: (-round(p["score"], 1), not p["near"]))
+    from . import placetypes
     for place in found:
         place.pop("score")
         place.pop("near")
+        place.update(placetypes.from_map(*place.pop("map_kind")))
+        rough = place["source"] == "wikipedia" and not place.get("map_point")
+        # The map's point of a building or a spot (a lighthouse, a café) is the spot; a beach, a park, a town: wider.
+        place["error_m"] = 1000 if rough else 10 if place["kind"] in ("landmark", "venue", "stay", "school") else None
     exact = lambda words, name: set(_words(words)) <= set(_words(name))  # noqa: E731
     better = suggestion and any(exact(suggestion, p["name"]) and not exact(text, p["name"]) for p in found)
     return {"suggestion": suggestion if better else "",

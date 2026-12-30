@@ -1964,6 +1964,13 @@ def create_app(settings, schedule=True) -> FastAPI:
         there is none yet), to name a face as them."""
         return done(people_call(lambda c: people.from_tree(c, body.get("gramps_id"), who.name)))
 
+    @api.get("/tree-kin", tags=["Family tree"])
+    def family_tree_kin(ids: str = ""):
+        """ids: Gramps ids (at most 12, the people of a photo): what the tree says each pair are to each other,
+        [{a, b, word, text}] (Fatima is Salma's mother)."""
+        wanted = [i for i in ids.split(",") if i][:12]
+        return people_call(lambda c: {"kin": tree.Tree(c).kinship(wanted)})
+
     @api.get("/tree-names", tags=["Family tree"])
     def family_tree_names():
         """Everyone of the family tree, with their years and the person here linked to them (key), if any: to name

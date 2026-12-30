@@ -137,6 +137,7 @@ export function PhotosPage({ path }: { path: string }) {
   const last = useRef<number | null>(null);
   const hover = useRef<number | null>(null);
   const [note, setNote] = useState<Toasted | null>(null);
+  const movedTo = useRef<string | null>(null);
   const [turned, setTurned] = useState<Record<number, number>>({});
   const turnOf = (f: File) => turned[f.id] ?? f.turn ?? 0;
   // Every way of picking many (Ctrl/Shift+click, a box drawn with the mouse, the arrows, hold and slide on a
@@ -318,7 +319,12 @@ export function PhotosPage({ path }: { path: string }) {
         )}
         <Toast toast={note} above={picked.size > 0} onClose={() => setNote(null)} onUndone={() => { setTurned({}); reload(); }} />
         <BulkBar picked={picked} everyone={everyone} onClear={() => { setPicked(new Set()); if (onlyPicked) set({ picked: null }); }} onlyPicked={onlyPicked}
-          onOnlyPicked={(on) => set({ picked: on ? "1" : null })} onDone={(text, change) => { setNote({ text, change }); setTurned({}); reload(); }} />
+          onOnlyPicked={(on) => set({ picked: on ? "1" : null })} onMoved={(folder) => { movedTo.current = folder; }}
+          onDone={(text, change) => {
+            const to = movedTo.current; movedTo.current = null;
+            setNote({ text, change, link: to && to !== folder ? { href: `#/photos?folder=${encodeURIComponent(to)}`, label: "Open the folder" } : undefined });
+            setTurned({}); reload();
+          }} />
         {open !== null && <PhotoView fileId={open} list={steps} onClose={() => setOpen(null)} onChanged={() => { setTurned({}); reload(); }}
           onTrashed={(text, change) => { setNote({ text, change }); drop([open]); reload(); }} />}
       </section>

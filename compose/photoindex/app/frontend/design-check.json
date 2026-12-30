@@ -169,7 +169,7 @@
   {
    "name": "photo-relate",
    "route": "#/photos",
-   "do": "(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms)); location.hash='#/photos?people=p1,p2'; await w(1800); document.querySelector('.bulk button[aria-label=Clear]')?.click(); await w(300); document.querySelector('.photo-grid .photo-cell')?.click(); await w(1800); document.querySelector('.relate-row button')?.click(); await w(1200); [...document.querySelectorAll('.relate button')].find(b=>/related/.test(b.textContent))?.click()})()",
+   "do": "(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms)); location.hash='#/photos?people=p1,p2'; await w(1800); document.querySelector('.bulk button[aria-label=Clear]')?.click(); await w(300); document.querySelector('.photo-grid .photo-cell')?.click(); await w(2200); const b=[...document.querySelectorAll('button.itp-person')]; b[b.length-2]?.click(); await w(200); b[b.length-1]?.click(); await w(300); document.querySelector('.itp-do .btn.primary')?.click()})()",
    "wait": 1800
   },
   {

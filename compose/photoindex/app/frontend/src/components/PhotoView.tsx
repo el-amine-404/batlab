@@ -424,6 +424,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
             {" "}<button type="button" className="btn small" onClick={() => setDrawing(null)}><Check size={14} aria-hidden />Done drawing</button></p>}
           {hint && !drawing ? <p className="lb-hint sub lb-hint-tool" role="status"><Info size={13} aria-hidden /> {hint}</p>
             : !video && data && data.faces.length > 0 && !busy && <p className="lb-hint sub">Tap a face to name it, or to say it isn&apos;t one. Pinch or scroll to zoom.</p>}
+        {data && !drawing && <InThisPhoto data={data} onSaved={(text) => setNote(text)} />}
         {more === "asking" && <div className="add-face" aria-busy="true"><b>Looking at the whole photo again…</b> <span className="sub">Less sure faces, and small ones at the back.</span></div>}
         {Array.isArray(more) && (
           <div className="add-face more-faces" role="region" aria-label="Faces that may have been missed">
@@ -483,7 +484,6 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
         {picked !== null && data?.faces.find((f) => f.id === picked) && <FacePanel key={picked} face={data.faces.find((f) => f.id === picked)!}
           onCancel={() => setPicked(null)}
           onSaved={(text) => { setPicked(null); setNote(text); load(); onChanged?.(); }} />}
-        {data && <RelateRow data={data} onSaved={(text) => setNote(text)} />}
         {<ShownRow fileId={fileId} ready={!!data} shown={data?.shown ?? []} onChanged={(text) => { setNote(text); load(); onChanged?.(); }} />}
         {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
         {problem && <Problem text={problem} />}
@@ -692,25 +692,89 @@ function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => vo
   );
 }
 
-/** Two or more people of the photo in the family tree: say how they are related (components/Relate, fetched
- * when asked: the tree's dialogs are not part of the viewer's own code). */
-const Relate = lazy(() => import("@/components/Relate"));
-function RelateRow({ data, onSaved }: { data: InPhoto; onSaved: (text: string) => void }) {
-  const tree = useTreeNames();
-  const [open, setOpen] = useState(false);
-  const byKey = new Map(tree.filter((t) => t.key).map((t) => [t.key!, t.id]));
-  const seen = new Map<string, string>();
-  for (const f of data.faces) if (f.name && f.key) seen.set(f.key, f.name);
-  for (const s of data.said ?? []) if (s.name) seen.set(s.key, s.name);
-  const people = [...seen].map(([key, name]) => ({ key, name, gramps: byKey.get(key) ?? null }));
-  if (people.filter((p) => p.gramps).length < 2) return null;
+/** The people named in the photo, as a card: each one's face (in this photo), name and who they are in the
+ * family tree; how the tree links them; and adding or changing that (the tree's own dialog, fetched when asked). */
+const RelateDialog = lazy(() => import("@/components/Relate"));
+type Kin = { a: string; b: string; word: string; text: string };
+function InThisPhoto({ data, onSaved }: { data: InPhoto; onSaved: (text: string) => void }) {
+  const tree = useTreeNames(data);
+  const byKey = new Map(tree.filter((t) => t.key).map((t) => [t.key!, t]));
+  const seen = new Map<string, { key: string; name: string; face?: number }>();
+  for (const f of data.faces) if (f.name && f.key && !f.stranger && !seen.has(f.key)) seen.set(f.key, { key: f.key, name: f.name, face: f.id });
+  for (const x of data.said ?? []) if (x.name && !seen.has(x.key)) seen.set(x.key, { key: x.key, name: x.name });
+  const people = [...seen.values()].map((p) => ({ ...p, tree: byKey.get(p.key) }));
+  const ids = people.map((p) => p.tree?.id).filter(Boolean).join(",");
+  const [kin, setKin] = useState<Kin[]>([]);
+  const [pair, setPair] = useState<string[]>([]);
+  const [open, setOpen] = useState<{ a: string; b: string; word?: string } | null>(null);
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    setKin([]);
+    if (ids.split(",").length < 2) return;
+    request<{ kin: Kin[] }>(`/tree-kin?ids=${encodeURIComponent(ids)}`).then((d) => setKin(d.kin), () => setKin([]));
+  }, [ids, again]);
+  if (!people.length) return null;
+  const byId = new Map(people.filter((p) => p.tree).map((p) => [p.tree!.id, p]));
+  const face = (p: { face?: number; name: string } | undefined, size = 40) => p?.face !== undefined
+    ? <img className="itp-face" src={faceSrc(p.face)} alt="" width={size} height={size} />
+    : <span className="itp-face itp-none" style={{ width: size, height: size }} aria-hidden>{p?.name.slice(0, 1)}</span>;
+  const linked = people.filter((p) => p.tree);
+  const toggle = (id: string) => setPair((now) => (now.includes(id) ? now.filter((x) => x !== id) : [...now.slice(-1), id]));
+  const known = (a: string, b: string) => kin.find((k) => (k.a === a && k.b === b) || (k.a === b && k.b === a));
+  const start = () => {
+    const [a, b] = pair;
+    const k = known(a, b);
+    setOpen(k ? { a: k.a, b: k.b, word: k.word } : { a, b });
+  };
   return (
-    <div className="relate-row">
-      <button type="button" className={`btn small${open ? " primary" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}
-        title="Two people of this photo: how they are related (a couple, a parent and child, siblings), saved in the family tree">
-        <Network size={15} aria-hidden />How they're related</button>
-      {open && <Suspense fallback={<span className="sub">…</span>}><Relate people={people} onSaved={onSaved} /></Suspense>}
-    </div>
+    <section className="itp" aria-labelledby="itp-h">
+      <h3 id="itp-h">In this photo <span className="sub">{people.length}</span></h3>
+      <ul className="itp-people">
+        {people.map((p) => {
+          const id = p.tree?.id;
+          const on = !!id && pair.includes(id);
+          return (
+            <li key={p.key}>
+              {id ? (
+                <button type="button" className={`itp-person${on ? " on" : ""}`} aria-pressed={on} onClick={() => toggle(id)}
+                  title={linked.length > 1 ? "Pick two to say how they are related" : undefined}>
+                  {face(p)}<span className="itp-text"><b>{p.name}</b><span className="sub">{p.tree?.about || "in the family tree"}</span></span>
+                  {linked.length > 1 && <span className={`itp-check${on ? " on" : ""}`} aria-hidden>{on && <Check size={13} />}</span>}
+                </button>
+              ) : (
+                <span className="itp-person loose">
+                  {face(p)}<span className="itp-text"><b>{p.name}</b><span className="sub">not in the family tree yet · <a href="#/tree">link them</a></span></span>
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {linked.length > 1 && (
+        <div className="itp-kin">
+          {kin.length > 0 ? (
+            <ul>{kin.map((k) => (
+              <li key={`${k.a}-${k.b}`}>
+                <span className="itp-pair">{face(byId.get(k.a), 26)}{face(byId.get(k.b), 26)}</span>
+                <span>{k.text}</span>
+                <button type="button" className="btn small ghost" onClick={() => setOpen({ a: k.a, b: k.b, word: k.word })} aria-label={`Change: ${k.text}`}>Change</button>
+              </li>
+            ))}</ul>
+          ) : <p className="sub">The family tree doesn&apos;t say how they are related yet.</p>}
+          <div className="itp-do">
+            <button type="button" className="btn small primary" disabled={pair.length !== 2} onClick={start}><Network size={15} aria-hidden />
+              {pair.length === 2 ? (known(pair[0], pair[1]) ? "Change how these two are related" : "Say how these two are related") : "Pick two people above"}</button>
+            {pair.length > 0 && <button type="button" className="btn small ghost" onClick={() => setPair([])}>Clear</button>}
+          </div>
+        </div>
+      )}
+      {open && (
+        <Suspense fallback={<span className="sub">Opening the family tree…</span>}>
+          <RelateDialog a={open.a} b={open.b} word={open.word} onClose={() => setOpen(null)}
+            onSaved={(text) => { setOpen(null); setPair([]); setAgain((n) => n + 1); onSaved(text); }} />
+        </Suspense>
+      )}
+    </section>
   );
 }
 
@@ -726,12 +790,12 @@ async function keyOf(who: Who) {
 type TreeName = { id: string; name: string; about: string; key: string | null };
 let treeNames: Promise<TreeName[]> | null = null;
 /** The family tree's people (fetched once per page; [] while it comes or when there is no tree). */
-function useTreeNames() {
+function useTreeNames(again?: unknown) {
   const [names, setNames] = useState<TreeName[]>([]);
   useEffect(() => {
     treeNames ??= request<{ people: TreeName[] }>("/tree-names").then((d) => d.people, () => { treeNames = null; return []; });
     void treeNames.then(setNames);
-  }, []);
+  }, [again]);
   return names;
 }
 

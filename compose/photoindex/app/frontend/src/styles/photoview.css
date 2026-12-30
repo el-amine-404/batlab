@@ -182,7 +182,24 @@ button.face-box:disabled { opacity: 1; cursor: default; }
 .lb-hint-tool { display: flex; gap: var(--space-15); align-items: flex-start; color: var(--ink); }
 .lb-hint-tool svg { flex: none; margin-top: var(--space-05); color: var(--acc); }
 
-/* How two people of the photo are related (components/Relate.tsx). */
-.relate-row { display: grid; gap: var(--space-2); margin-top: var(--space-2); justify-items: start; }
-.relate { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-15); }
-.relate .note { flex-basis: 100%; margin: 0; }
+/* In this photo: who, who they are in the tree, how they are related (PhotoView InThisPhoto). */
+.itp { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--card); color: var(--ink); display: grid; gap: var(--space-25); }
+.itp h3 { margin: 0; font-size: var(--text-sm); display: flex; gap: var(--space-15); align-items: baseline; }
+.itp-people { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-2); }
+.itp-person { display: flex; align-items: center; gap: var(--space-25); width: 100%; min-height: 56px; padding: var(--space-15) var(--space-25) var(--space-15) var(--space-15);
+  border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--soft); color: inherit; font: inherit; text-align: left; }
+button.itp-person { cursor: pointer; }
+.itp-person.on { border-color: var(--acc); background: var(--accsoft); }
+.itp-face { flex: none; border-radius: var(--radius-full); object-fit: cover; background: var(--line); }
+.itp-none { display: inline-grid; place-items: center; font-weight: var(--weight-semibold); color: var(--muted); }
+.itp-text { display: grid; min-width: 0; line-height: 1.3; }
+.itp-text .sub { font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.itp-check { flex: none; margin-left: auto; width: 22px; height: 22px; border-radius: var(--radius-full); border: 2px solid color-mix(in srgb, var(--ink) 35%, transparent); display: grid; place-items: center; }
+.itp-check.on { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
+.itp-kin ul { list-style: none; margin: 0 0 var(--space-2); padding: 0; display: grid; gap: var(--space-1); }
+.itp-kin li { display: flex; align-items: center; gap: var(--space-2); }
+.itp-kin li .btn { margin-left: auto; }
+.itp-pair { display: inline-flex; flex: none; }
+.itp-pair > * + * { margin-left: -8px; border: 2px solid var(--card); box-sizing: border-box; }
+.itp-kin > .sub { margin: 0 0 var(--space-2); }
+.itp-do { display: flex; gap: var(--space-2); flex-wrap: wrap; }
