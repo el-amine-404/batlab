@@ -1970,8 +1970,10 @@ def create_app(settings, schedule=True) -> FastAPI:
         a face as someone the photos don't have yet."""
         def work(c):
             linked = faces_by_tree_id(c)
-            return {"people": [{"id": p["id"], "name": p["name"], "born": p["birth_year"], "died": p["death_year"],
-                                "key": linked.get(p["id"], {}).get("key")} for p in tree.Tree(c).chart() if p["name"]]}
+            known = tree.Tree(c)
+            return {"people": [{"id": p["gramps_id"], "name": known.name(p), "about": known.about(p),
+                                "key": linked.get(p["gramps_id"], {}).get("key")}
+                               for p in known.people.values() if known.name(p)]}
         return people_call(work)
 
     @api.post("/people-merge", tags=["People"])

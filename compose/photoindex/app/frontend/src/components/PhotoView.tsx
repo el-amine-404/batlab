@@ -723,7 +723,7 @@ async function keyOf(who: Who) {
   return (await post<{ key: string }>("/people/from-tree", { gramps_id: who.gramps })).key;
 }
 
-type TreeName = { id: string; name: string; born: number | null; died: number | null; key: string | null };
+type TreeName = { id: string; name: string; about: string; key: string | null };
 let treeNames: Promise<TreeName[]> | null = null;
 /** The family tree's people (fetched once per page; [] while it comes or when there is no tree). */
 function useTreeNames() {
@@ -750,6 +750,7 @@ function WhoPicker({ named, like, who, setWho, required }: {
   const listed = new Set((named ?? []).map((p) => p.key));
   const inTree = typed ? tree.filter((t) => !(t.key && listed.has(t.key)) && matches(t.name)).slice(0, 6) : [];
   const pickTree = (t: TreeName) => setWho({ gramps: t.id, name: t.name });
+  const aboutOf = new Map(tree.filter((t) => t.key).map((t) => [t.key!, t.about]));
   const exact = (named ?? []).some((p) => p.name.toLowerCase() === typed.toLowerCase());
   if (who) return <p className="add-face-who">Who: <b>{who.name}</b>{who.key ? "" : who.gramps ? " (from the family tree)" : " (someone new)"} <button className="btn small ghost" onClick={() => setWho(null)}>Change</button></p>;
   return (
@@ -773,7 +774,7 @@ function WhoPicker({ named, like, who, setWho, required }: {
           {shown.map((p) => (
             <li key={p.key}>
               <button type="button" onClick={() => setWho({ key: p.key, name: p.name })}>
-                {p.faces[0] !== undefined && <img src={faceSrc(p.faces[0])} alt="" width={28} height={28} />}<span><b>{p.name}</b></span>
+                {p.faces[0] !== undefined && <img src={faceSrc(p.faces[0])} alt="" width={28} height={28} />}<span><b>{p.name}</b>{aboutOf.get(p.key) && <span className="sub">{aboutOf.get(p.key)}</span>}</span>
               </button>
             </li>
           ))}
@@ -781,7 +782,7 @@ function WhoPicker({ named, like, who, setWho, required }: {
           {inTree.map((t) => (
             <li key={t.id}>
               <button type="button" onClick={() => pickTree(t)} title="Linked to them in the family tree">
-                <Network size={16} aria-hidden /><span><b>{t.name}</b>{(t.born || t.died) && <span className="sub"> {t.born ?? "?"}–{t.died ?? ""}</span>}</span>
+                <Network size={16} aria-hidden /><span><b>{t.name}</b><span className="sub">{t.about || "nothing else known in the tree"}</span></span>
               </button>
             </li>
           ))}

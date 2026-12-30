@@ -398,6 +398,27 @@ class Tree:
                                   for c in self.families[f]["children"]
                                   if c != p["handle"] and c in self.people and theirs(f, c)))
 
+    def about(self, p, most=3):
+        """Who they are in the family, in one line: born 1980 · son of Ahmed and Fatima · husband of Lina ·
+        father of Youssef. First names (the whole name when there is none); past `most` children, +N."""
+        short = lambda h: self.people[h]["given"].strip() or self.name(self.people[h])  # noqa: E731
+        word = lambda man, woman, other: {"M": man, "F": woman}.get(p["sex"], other)  # noqa: E731
+        bits = []
+        year = _year(p["birth"])
+        if year:
+            bits.append(f"born {year}")
+        parents = self.parents(p)
+        if parents:
+            bits.append(f"{word('son', 'daughter', 'child')} of {' and '.join(short(h) for h in parents)}")
+        partners = self.spouses(p)
+        if partners:
+            bits.append(f"{word('husband', 'wife', 'partner')} of {', '.join(short(h) for h in partners)}")
+        kids = self.children(p)
+        if kids:
+            more = f" +{len(kids) - most}" if len(kids) > most else ""
+            bits.append(f"{word('father', 'mother', 'parent')} of {', '.join(short(h) for h in kids[:most])}{more}")
+        return " · ".join(bits)
+
     def hint(self, p):
         """What tells a person apart from another of the same name: born 1994 · son of Karim."""
         bits = []

@@ -96,6 +96,12 @@ class TreeTest(unittest.TestCase):
     def plan(self, **spec):
         return tree.plan(self.tree, {"given": "Lina", "surname": "TESTA", "sex": "F", **spec})
 
+    def test_about_says_whose_child_partner_and_parent(self):
+        self.assertEqual(self.tree.about(self.tree.get("I0003")), "born 1980 · son of Ahmed and Fatima · father of Youssef")
+        self.assertEqual(self.tree.about(self.tree.get("I0001")), "born 1950 · husband of Fatima · father of Karim, Salma*")
+        self.assertEqual(self.tree.about(self.tree.get("I0001"), most=1), "born 1950 · husband of Fatima · father of Karim +1")
+        self.assertEqual(self.tree.about(self.tree.get("I0006")), "born 2001")
+
     def test_someone_known_only_by_who_they_are_keeps_it_said(self):
         name = tree.proper("karim's wife (NAME not known)")
         self.assertEqual(name, "Karim's wife (name not known)")
