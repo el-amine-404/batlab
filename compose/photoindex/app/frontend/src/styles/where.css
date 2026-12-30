@@ -40,7 +40,15 @@
 .tip-list { margin: var(--space-15) 0 0; padding-left: var(--space-4); display: grid; gap: var(--space-1); }
 .gps-tags th:first-child, .gps-tags td:first-child { white-space: nowrap; word-break: normal; width: 1%; }
 .gps-tags td:nth-child(2) { word-break: break-word; }
-@media (max-width: 600px) { .gps-tags th, .gps-tags td { padding: var(--space-1) var(--space-15); } .gps-tags.small td.mono { white-space: normal; word-break: break-all; }
+/* On a phone each tag is a block: its name on one line, then its value and what it means (three columns leave
+   the name one letter wide). */
+@media (max-width: 600px) {
+  .gps-tags.small tbody, .gps-tags.small tr { display: block; }
+  .gps-tags.small tr { padding: var(--space-15) 0; border-bottom: 1px solid var(--line); }
+  .gps-tags.small td, .gps-tags.small td:first-child { display: block; width: auto; border: 0; padding: 0 var(--space-15); white-space: normal; word-break: normal; overflow-wrap: anywhere; }
+  .gps-tags.small td:first-child { font-weight: var(--weight-semibold); }
+}
+@media (max-width: 600px) { .gps-tags th, .gps-tags td { padding: var(--space-1) var(--space-15); }
 }
 .lb-video { border-radius: var(--radius-lg); background: #000; }
 .lb-video.wait { position: relative; overflow: hidden; }

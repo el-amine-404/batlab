@@ -738,12 +738,12 @@ function InThisPhoto({ data, onSaved }: { data: InPhoto; onSaved: (text: string)
               {id ? (
                 <button type="button" className={`itp-person${on ? " on" : ""}`} aria-pressed={on} onClick={() => toggle(id)}
                   title={linked.length > 1 ? "Pick two to say how they are related" : undefined}>
-                  {face(p)}<span className="itp-text"><b>{p.name}</b><span className="sub">{p.tree?.about || "in the family tree"}</span></span>
-                  {linked.length > 1 && <span className={`itp-check${on ? " on" : ""}`} aria-hidden>{on && <Check size={13} />}</span>}
+                  <span className="itp-in">{face(p)}<span className="itp-text"><b>{p.name}</b><span className="sub">{p.tree?.about || "in the family tree"}</span></span>
+                    {linked.length > 1 && <span className={`itp-check${on ? " on" : ""}`} aria-hidden>{on && <Check size={13} />}</span>}</span>
                 </button>
               ) : (
                 <span className="itp-person loose">
-                  {face(p)}<span className="itp-text"><b>{p.name}</b><span className="sub">not in the family tree yet · <a href="#/tree">link them</a></span></span>
+                  <span className="itp-in">{face(p)}<span className="itp-text"><b>{p.name}</b><span className="sub">not in the family tree yet · <a href="#/tree">link them</a></span></span></span>
                 </span>
               )}
             </li>
