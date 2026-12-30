@@ -355,7 +355,7 @@ function Facets({ facets, q, onToggle }: { facets: Facet[]; q: URLSearchParams; 
 type CardActs = { pick: (id: number, shift: boolean) => void; open: (id: number) => void; turn: (ids: number[], quarters: number) => void;
   enter: (id: number) => void; leave: (id: number) => void };
 type CardProps = { f: File; on: boolean; picking: boolean; turn: number; labels: Set<Label>; acts: CardActs };
-const thumbOf = (f: File, turn: number) => `/api/v1/files/${f.id}/thumb.jpg${turn ? `?turn=${turn}` : ""}`;
+const thumbOf = (f: File, turn: number) => `/api/v1/files/${f.id}/thumb.jpg${turn ? `?v=2&turn=${turn}` : ""}`;
 
 /** One photo of the grid: drawn again only when it is picked, turned or changed, not for every pick. */
 const GridCard = memo(function GridCard({ f, on, picking, turn, labels, acts }: CardProps) {

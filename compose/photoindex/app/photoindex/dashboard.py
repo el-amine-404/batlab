@@ -73,7 +73,7 @@ def parse_date(text):
 class Item:
     __slots__ = ("id", "path", "folder", "theme", "kind", "ext", "size", "md5", "hash_error", "verified_at",
                  "lat", "lon", "error_m", "place_by_hand", "place_from", "date", "zone", "date_by_hand", "camera", "duration", "turn",
-                 "vision", "faces", "maker", "pixels")
+                 "vision", "faces", "maker", "pixels", "turn_by_hand")
 
     def __init__(self, row):
         self.id, self.path, self.kind, self.size = row["id"], row["path"], row["kind"], row["size"] or 0
@@ -98,6 +98,7 @@ class Item:
         self.date_by_hand = bool((row["set_date"] or row["side_date"]) and self.date)
         self.zone = bool(row["set_zone"] if row["set_date"] else (row["date_offset"] or (text and ZONE.search(str(text).strip()))))
         self.turn = row["set_turn"] or 0
+        self.turn_by_hand = row["set_turn"] is not None  # turned here, or said to be right: no "maybe turned"
         make, model = (row["make"] or "").strip(), (row["model"] or "").strip()
         # One spelling per maker: phones write "samsung", "SAMSUNG" or "Samsung".
         make = MAKERS.get(make.lower(), make)

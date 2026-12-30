@@ -334,19 +334,20 @@ def create_app(settings, schedule=True) -> FastAPI:
         return {"copy_root": settings.copy_root}
 
     @api.get("/files/{file_id}/thumb.jpg", tags=["Library"])
-    def thumb(file_id: int, big: bool = False, huge: bool = False):
-        """The photo's small picture; big: 1280 px; huge: 2560 px, to zoom in."""
+    def thumb(file_id: int, big: bool = False, huge: bool = False, turn: int | None = None):
+        """The photo's small picture; big: 1280 px; huge: 2560 px, to zoom in. turn: quarters to the right, as the
+        page knows it (else as set here): the address says how it is turned, so a copy kept by the browser is
+        never one turned otherwise (a turn asked for just before it was saved)."""
         c = connection()
         try:
             data = faces.thumbnail(c, settings.library, settings.thumb_cache, file_id, "huge" if huge else big)
-            quarters = fixes.turns(c, [file_id]).get(int(file_id), 0) if data is not None else 0
+            quarters = (turn % 4 if turn is not None else fixes.turns(c, [file_id]).get(int(file_id), 0)) if data is not None else 0
         finally:
             c.close()
         if data is None:
             raise HTTPException(404, "No such photo or video.")
         if quarters:
-            # Turned here (step 7 writes the orientation tag): the picture shown turned, the page asks with
-            # ?turn= so a turn is never served from the browser's cache.
+            # Turned here (step 7 writes the orientation tag): the picture shown turned.
             from PIL import Image
             picture = Image.open(io.BytesIO(data))
             out = io.BytesIO()

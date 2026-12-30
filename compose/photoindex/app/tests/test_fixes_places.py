@@ -288,6 +288,17 @@ class PrivatePlacesTest(unittest.TestCase):
         self.assertEqual(self.c.execute("SELECT saved_id FROM gps_set WHERE file_id = ?", (self.a,)).fetchone()[0], first["id"])
 
 
+class TurnedByHandTest(unittest.TestCase):
+    def test_a_photo_turned_here_is_no_longer_maybe_turned(self):
+        import collections
+        import types
+        x = types.SimpleNamespace(faces=collections.Counter(), to_name=collections.Counter(), filtered=set(), turned={1, 2}, shown=set())
+        item = lambda i, by_hand: types.SimpleNamespace(id=i, lat=None, error_m=None, place_from="", date=None, date_by_hand=False,  # noqa: E731
+                                                       zone=None, kind="photo", turn_by_hand=by_hand)
+        self.assertEqual(browse._values(item(1, False), x)["turn"], "maybe")
+        self.assertEqual(browse._values(item(2, True), x)["turn"], "ok")
+
+
 class SatelliteTest(unittest.TestCase):
     def test_asked_once_then_kept(self):
         tmp = tempfile.mkdtemp()

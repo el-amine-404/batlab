@@ -190,7 +190,7 @@ def _values(item, x):
     faces = x.faces[item.id]
     return {"kind": item.kind, "place": place, "from": item.place_from or "none", "date": date,
             "faces": "none" if not faces else "to_name" if x.to_name[item.id] else "named",
-            "filter": "yes" if item.id in x.filtered else "no", "turn": "maybe" if item.id in x.turned else "ok",
+            "filter": "yes" if item.id in x.filtered else "no", "turn": "maybe" if item.id in x.turned and not item.turn_by_hand else "ok",
             "shown": "yes" if item.id in x.shown else "no"}
 
 

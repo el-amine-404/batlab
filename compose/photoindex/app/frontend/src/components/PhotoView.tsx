@@ -211,7 +211,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
   }, [sharp, fileId]);
   const q = data?.turn ?? 0;
   // The picture as turned here (the server turns it; ?turn= so the browser never shows an old one).
-  const src = q ? `${srcBase}&turn=${q}` : srcBase;
+  const src = q ? `${srcBase}&v=2&turn=${q}` : srcBase;
   const onPic = (b: Box) => place(turnBox(b, q));
   const load = useCallback(() => {
     request<InPhoto>(`/photos/${fileId}/faces`).then(setData, (e) => setProblem(said(e)));
@@ -447,7 +447,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
                 <li key={k}>
                   <button type="button" className={`turn-choice${k === 0 ? " now" : ""}`} onClick={() => (k === 0 ? setTurning(false) : turnBy(k))}
                     aria-label={["As it is now", "A quarter right", "Upside down", "A quarter left"][k]}>
-                    <span className="turn-pic"><img src={`/api/v1/files/${fileId}/thumb.jpg?big=true${q ? `&turn=${q}` : ""}`} alt="" style={{ transform: `rotate(${k * 90}deg)` }} /></span>
+                    <span className="turn-pic"><img src={`/api/v1/files/${fileId}/thumb.jpg?big=true${q ? `&v=2&turn=${q}` : ""}`} alt="" style={{ transform: `rotate(${k * 90}deg)` }} /></span>
                     <span className="sub">{["As it is", "↻ Right", "Upside down", "↺ Left"][k]}</span>
                   </button>
                 </li>
@@ -489,7 +489,7 @@ function ZoomMap({ fileId, turn, ratio, zoom, onAt, size }: { fileId: number; tu
       onPointerDown={(e) => { e.stopPropagation(); try { box.current?.setPointerCapture(e.pointerId); } catch { /* not a live pointer */ } setDragging(true); go(e); }}
       onPointerMove={(e) => { e.stopPropagation(); if (dragging) go(e); }}
       onPointerUp={(e) => { e.stopPropagation(); setDragging(false); }} onClickCapture={(e) => e.stopPropagation()}>
-      <img src={`/api/v1/files/${fileId}/thumb.jpg?big=true${turn ? `&turn=${turn}` : ""}`} alt="" draggable={false} width={w} height={h} />
+      <img src={`/api/v1/files/${fileId}/thumb.jpg?big=true${turn ? `&v=2&turn=${turn}` : ""}`} alt="" draggable={false} width={w} height={h} />
       <span className="zoom-view" style={{ left: `${v.left}%`, top: `${v.top}%`, width: `${100 / zoom.z}%`, height: `${100 / zoom.z}%` }} />
     </div>
   );
