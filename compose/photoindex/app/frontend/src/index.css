@@ -1752,3 +1752,14 @@ header.top .btn-chip { height: 36px; padding: 0 12px; font-size: 13.5px; }
 .toast-close:hover { opacity: 1; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+
+/* Your places on the map */
+.my-places-map { display: grid; gap: 6px; }
+.places-map { height: 360px; }
+@media (max-width: 600px) { .places-map { height: 300px; } }
+.my-places-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.my-places-key .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--line); }
+.my-places-key .dot.public { background: var(--acc); }
+.my-places-key .dot.private { background: var(--acc2); margin-left: 8px; }
+.my-place { scroll-margin-top: 72px; }
+.my-places-count { margin-left: auto; }

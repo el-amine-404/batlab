@@ -7,6 +7,7 @@ import { ApiError, post, request } from "@/lib/api";
 import { fmt, type Palette } from "@/lib/hooks";
 
 const PinMap = lazy(() => import("@/components/PinMap"));
+const PlacesMap = lazy(() => import("@/components/PlacesMap"));
 
 type Place = { id: number; name: string; lat: number; lon: number; error_m: number; used: number; note: string; private: boolean };
 type Named = { name: string; about: string; metres: number; url?: string };
@@ -82,6 +83,18 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
           </div>
         )}
         {!places && !problem && <Skeleton height={240} />}
+        {places && places.length > 0 && (
+          <div className="my-places-map">
+            <Suspense fallback={<span className="pin-map places-map pic-wait" />}>
+              <PlacesMap places={shown} dark={dark} p={p} chosen={open} onPick={(id) => {
+                setOpen(id);
+                window.setTimeout(() => document.getElementById(`my-place-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+              }} />
+            </Suspense>
+            <p className="sub my-places-key"><span className="dot public" aria-hidden /> Public <span className="dot private" aria-hidden /> Private (a home)
+              <span className="my-places-count">{fmt(shown.length)} {shown.length === 1 ? "place" : "places"}{q.trim() ? " found" : ""}; tap one to open it</span></p>
+          </div>
+        )}
         {places && places.length > 6 && <input className="my-places-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your places" aria-label="Search your places" />}
         {places && places.length === 0 && <p className="empty">No place yet. Save one from a photo&apos;s Place (&ldquo;Save as one of my places&rdquo;), or import photo-tools&apos; places.tsv.</p>}
         {places && (
@@ -89,7 +102,7 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
             {shown.map((x) => open === x.id
               ? <PlaceEdit key={x.id} place={x} dark={dark} p={p} onDone={(text) => { setOpen(null); if (text) setNote(text); void load(); }} />
               : (
-                <li key={x.id} className="my-place">
+                <li key={x.id} id={`my-place-${x.id}`} className="my-place">
                   {x.private ? <Lock size={18} aria-label="Private" className="my-place-pin private" /> : <MapPin size={18} aria-hidden className="my-place-pin" />}
                   <button type="button" className="my-place-main" onClick={() => setOpen(x.id)} aria-label={`Change ${x.name}`}>
                     <span className="my-place-name">{x.name}</span>
@@ -139,7 +152,7 @@ function PlaceEdit({ place, dark, p, onDone }: { place: Place; dark: boolean; p:
   const online = names?.online;
   const moved = Math.abs(pin.lat - place.lat) > 1e-7 || Math.abs(pin.lon - place.lon) > 1e-7;
   return (
-    <li className="my-place open">
+    <li id={`my-place-${place.id}`} className="my-place open">
       <div className="my-place-form">
         <label className="field"><span>Name</span>
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoFocus /></label>
