@@ -1,4 +1,4 @@
-import { Building2, CalendarDays, Copy, FileJson, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, LogOut, Map as MapIcon, MapPin, Menu, Network, User, Users, X } from "lucide-react";
+import { Building2, CalendarDays, Copy, FileJson, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, LogOut, Map as MapIcon, MapPin, Menu, Network, User, Users, X, ChevronDown } from "lucide-react";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -32,18 +32,21 @@ const SECTIONS = [
   { href: "#/photos", label: "Photos", icon: Images, hint: "Find and fix any photo or video" },
   { href: "#/people", label: "People", icon: Users, hint: "The faces, named" },
   { href: "#/tree", label: "Family", icon: Network, hint: "The family tree" },
-  { href: "#/places", label: "Places", icon: MapPin, hint: "The places photos show" },
+  { href: "#/my-places", label: "Places", icon: MapPin, hint: "Your places (homes, parks…) and the places photos show" },
   { href: "#/circles", label: "Organizations", icon: Building2, hint: "Schools, workplaces, clubs" },
   { href: "#health", label: "Health", icon: HeartPulse, hint: "Damaged, moved or unreadable files" },
   { href: "#/duplicates", label: "Duplicates", icon: Copy, hint: "Copies of the same photo" },
 ];
+// The row on a wide screen: the pages used most; the others under More.
+const MAIN = ["#overview", "#/photos", "#map", "#time", "#/people", "#/my-places"];
+const MORE_GROUPS = [{ title: "Who", hrefs: ["#/tree", "#/circles"] }, { title: "Care", hrefs: ["#/duplicates", "#health"] }];
 // The phone menu's groups.
 const GROUPS: { title: string; hrefs: string[] }[] = [
   { title: "The library", hrefs: ["#overview", "#/photos", "#map", "#time"] },
-  { title: "Who and where", hrefs: ["#/people", "#/tree", "#/circles", "#/places"] },
+  { title: "Who and where", hrefs: ["#/people", "#/tree", "#/circles", "#/my-places"] },
   { title: "Care", hrefs: ["#/duplicates", "#health"] },
 ];
-const sectionOf = (hash: string) => (hash.startsWith("#/devices/") ? SECTIONS.find((x) => x.href === "#/photos") : hash.startsWith("#/my-places") ? SECTIONS.find((x) => x.href === "#/places") : null) ?? SECTIONS.find((x) => x.href.startsWith("#/") && (hash === x.href || hash.startsWith(`${x.href}/`) || hash.startsWith(`${x.href}?`)))
+const sectionOf = (hash: string) => (hash.startsWith("#/devices/") ? SECTIONS.find((x) => x.href === "#/photos") : hash.startsWith("#/places") ? SECTIONS.find((x) => x.href === "#/my-places") : null) ?? SECTIONS.find((x) => x.href.startsWith("#/") && (hash === x.href || hash.startsWith(`${x.href}/`) || hash.startsWith(`${x.href}?`)))
   ?? SECTIONS.find((x) => x.href === hash) ?? null;
 
 /** The pages: a row of links on a wide screen; on a phone, one button with the page's name that opens them all. */
@@ -67,7 +70,8 @@ function Sections() {
   return (
     <>
       <nav className="sections" aria-label="Sections">
-        {SECTIONS.map((x) => <a key={x.href} href={x.href} aria-current={current(x)} title={x.hint}>{x.label}</a>)}
+        {MAIN.map((h) => SECTIONS.find((x) => x.href === h)!).map((x) => <a key={x.href} href={x.href} aria-current={current(x)} title={x.hint}>{x.label}</a>)}
+        <MoreMenu now={now} />
       </nav>
       <button className="sections-btn" aria-expanded={open} aria-controls="sections-sheet" onClick={() => setOpen(!open)}
         aria-label={open ? "Close the menu" : `Menu (now: ${now?.label ?? "Overview"})`} title="Menu">
@@ -96,6 +100,45 @@ function Sections() {
         </>, document.body,
       )}
     </>
+  );
+}
+
+/** The pages that don't fit the row, in a menu: each with what it is. Shows the page's name when it is one of them. */
+function MoreMenu({ now }: { now: typeof SECTIONS[number] | null }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
+  }, [open]);
+  const inside = now && !MAIN.includes(now.href) ? now : null;
+  return (
+    <div className="more-menu" ref={box}>
+      <button type="button" className="more-btn" aria-expanded={open} aria-haspopup="menu" aria-current={inside ? "page" : undefined} onClick={() => setOpen(!open)}>
+        {inside ? inside.label : "More"}<ChevronDown size={15} aria-hidden /></button>
+      {open && (
+        <div className="more-panel" role="menu">
+          {MORE_GROUPS.map((g) => (
+            <div key={g.title} className="more-group">
+              <span className="more-title">{g.title}</span>
+              {g.hrefs.map((h) => SECTIONS.find((x) => x.href === h)!).map((x) => {
+                const Icon = x.icon;
+                return (
+                  <a key={x.href} href={x.href} role="menuitem" aria-current={now === x ? "page" : undefined} onClick={() => setOpen(false)}>
+                    <Icon size={18} aria-hidden /><span><b>{x.label}</b><small>{x.hint}</small></span>
+                  </a>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -1,6 +1,7 @@
-import { Calendar, Check, Eye, MapPin, RotateCcw, RotateCw, UserPlus, X } from "lucide-react";
+import { Calendar, Check, Eye, FolderInput, MapPin, RotateCcw, RotateCw, UserPlus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { MoveTo } from "@/components/MoveTo";
 import { PlaceChooser, type PinAt } from "@/components/Where";
 import { Problem } from "@/components/ui";
 import { ApiError, post } from "@/lib/api";
@@ -35,7 +36,7 @@ export function usePicked() {
 }
 
 type Person = { key: string; name: string; faces: number[] };
-type Panel = "place" | "date" | "people" | null;
+type Panel = "place" | "date" | "people" | "move" | null;
 
 /** At the bottom while some are picked: what to do to all of them at once. Each is one change in the
  * History (to undo it), kept here and written into the files only in step 7. */
@@ -59,12 +60,13 @@ export function BulkBar({ picked, onClear, onDone, onlyPicked, onOnlyPicked, eve
     <div className="bulk" role="region" aria-label="What to do to the picked ones">
       {panel && (
         <div className="bulk-panel">
-          <div className="bulk-panel-head"><b>{panel === "place" ? "Where they were taken" : panel === "date" ? "When they were taken" : "Who is in them"}</b>
+          <div className="bulk-panel-head"><b>{panel === "place" ? "Where they were taken" : panel === "date" ? "When they were taken" : panel === "move" ? "Move them to a folder" : "Who is in them"}</b>
             <span className="sub">{fmt(n)} picked</span>
             <button type="button" className="icon-btn" onClick={() => setPanel(null)} aria-label="Close"><X size={16} /></button></div>
           {panel === "place" && <BulkPlace busy={busy} onSave={(pin, label, how, saved) => run("/files/place", { lat: pin.lat, lon: pin.lon, error_m: pin.error_m, how, label, saved })} onProblem={setProblem} />}
           {panel === "date" && <BulkDate busy={busy} onSet={(body) => run("/files/date", body)} />}
           {panel === "people" && <BulkPeople busy={busy} everyone={everyone} onSet={(people, remove) => run("/files/people", { people, remove })} />}
+          {panel === "move" && <MoveTo files={files} busy={busy} onMove={(folder) => run("/files/move", { folder })} />}
           {problem && <Problem text={problem} />}
         </div>
       )}
@@ -76,6 +78,7 @@ export function BulkBar({ picked, onClear, onDone, onlyPicked, onOnlyPicked, eve
         <button type="button" className="btn small" disabled={busy} onClick={() => run("/files/turn", { quarters: 3, relative: true })} title="Turn them all a quarter left (Shift+R)" aria-label="Turn left"><RotateCcw size={15} aria-hidden /></button>
         <button type="button" className="btn small" disabled={busy} onClick={() => run("/files/turn", { quarters: 1, relative: true })} title="Turn them all a quarter right (R)" aria-label="Turn right"><RotateCw size={15} aria-hidden /></button>
         <button type="button" className={`btn small${panel === "people" ? " primary" : ""}`} onClick={() => setPanel(panel === "people" ? null : "people")}><UserPlus size={15} aria-hidden /><span className="bulk-word">People</span></button>
+        <button type="button" className={`btn small${panel === "move" ? " primary" : ""}`} onClick={() => setPanel(panel === "move" ? null : "move")} title="Move them to another folder (checked first; the History undoes it)"><FolderInput size={15} aria-hidden /><span className="bulk-word">Move</span></button>
         <button type="button" className={`btn small ghost${onlyPicked ? " on" : ""}`} onClick={() => onOnlyPicked(!onlyPicked)} aria-pressed={onlyPicked} title="Show only the picked ones"><Eye size={15} aria-hidden /><span className="bulk-word">{onlyPicked ? "Show all" : "Only these"}</span></button>
         <button type="button" className="btn small ghost" onClick={() => { setPanel(null); onClear(); }} title="Clear selection"><X size={15} aria-hidden /><span className="bulk-word">Clear</span></button>
       </div>

@@ -8,7 +8,7 @@ export function useCopyRoot() {
   return useData<{ copy_root: string }>("/settings", 3_600_000).data?.copy_root ?? "";
 }
 
-function copyText(text: string) {
+export function copyText(text: string) {
   // The page is served over plain http on the home network, where browsers refuse navigator.clipboard.
   if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
   const area = document.createElement("textarea");

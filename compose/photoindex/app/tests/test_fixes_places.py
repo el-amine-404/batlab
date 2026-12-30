@@ -57,6 +57,37 @@ class FixesTest(unittest.TestCase):
         fixes.add_people(self.c, [self.b], [key], "t", remove=True)
         self.assertEqual([f["name"] for f in self.find(people=[key])["files"]], ["1.jpg"])
 
+    def test_moved_shown_in_the_new_folder_checked_and_undone(self):
+        side = add(self.c, "01 Family/a/2.xmp", kind="sidecar")
+        self.c.execute("UPDATE files SET sidecar_of = ? WHERE id = ?", (self.b, side))
+        add(self.c, "02 Trips/x/1.jpg")
+        plan = fixes.plan_move(self.c, [self.a, self.b], " 02 Trips / Testville ")
+        self.assertEqual((plan["folder"], plan["new"], plan["files"]), ("02 Trips/Testville", True, 2))
+        fixes.move(self.c, [self.a, self.b], "02 Trips/Testville", "t")
+        self.assertEqual(sorted(f["name"] for f in self.find(folder="02 Trips/Testville")["files"]), ["1.jpg", "2.jpg"])
+        self.assertEqual(self.find(folder="01 Family")["total"], 0)
+        row = next(f for f in self.find()["files"] if f["id"] == self.a)
+        self.assertEqual((row["folder"], row["moved_from"], row["path"]), ("02 Trips/Testville", "01 Family/a", "01 Family/a/1.jpg"))
+        self.assertIn({"name": "Testville", "path": "02 Trips/Testville", "files": 2, "folders": 0}, browse.folders(self.snap(), "02 Trips"))
+        moves = {m["path"]: m for m in fixes.pending(self.c)["moves"]}
+        self.assertEqual(moves["01 Family/a/2.jpg"], {"path": "01 Family/a/2.jpg", "to": "02 Trips/Testville", "sidecars": ["01 Family/a/2.xmp"]})
+        # A 1.jpg is in 02 Trips/x already; and the top of the library, or a bad name, are refused.
+        for folder, why in (("02 Trips/x", "same name"), ("Testville", "themes"), ("02 Trips/../x", "folder's name"), ("02 Trips/a:b", "folder's name")):
+            with self.assertRaises(people.Refused) as said:
+                fixes.move(self.c, [self.a], folder, "t")
+            self.assertIn(why, str(said.exception))
+        self.assertIn("02 Trips/Testville", [f["path"] for f in fixes.folders_all(self.c)])
+        # Back to the folder it is in on disk: no move kept. Then the history undoes the first move.
+        fixes.move(self.c, [self.b], "01 Family/a", "t")
+        self.assertEqual([m["path"] for m in fixes.pending(self.c)["moves"]], ["01 Family/a/1.jpg"])
+        later, first = [h["id"] for h in people.history(self.c)[:2]]
+        with self.assertRaises(people.Refused):
+            people.undo(self.c, first, "t")  # 2.jpg was moved since: that is undone first
+        people.undo(self.c, later, "t")
+        people.undo(self.c, first, "t")
+        self.assertEqual(fixes.pending(self.c)["moves"], [])
+        self.assertEqual(self.find(folder="01 Family/a")["total"], 2)
+
     def test_all_ids_folders_camera_and_only_some(self):
         everything = self.find(limit=0)
         self.assertEqual((everything["total"], sorted(everything["ids"])), (3, sorted([self.a, self.b, self.v])))

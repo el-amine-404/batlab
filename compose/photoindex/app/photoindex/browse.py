@@ -200,7 +200,7 @@ def _row(item, values, x):
             "error_m": item.error_m, "faces_n": x.faces[item.id], "to_name": x.to_name[item.id],
             "people": [{"key": f"p{p}", "name": x.names[p]} for p in x.people[item.id]],
             "size": item.size, "duration": round(item.duration) if item.duration else None, "camera": item.camera,
-            "turn": item.turn}
+            "turn": item.turn, "moved_from": item.moved_from}
 
 
 def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=None, sort="date", offset=0, limit=120,

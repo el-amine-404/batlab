@@ -313,6 +313,24 @@ def create_app(settings, schedule=True) -> FastAPI:
         files = picked(body)
         return done(people_call(lambda c: fixes.set_turn(c, files, body.get("quarters"), who.name, body.get("relative", True) is not False)))
 
+    @api.post("/files/move/check", tags=["Library"])
+    def files_move_check(body: dict):
+        """{files, folder}: what moving them there would do ({folder, new, files, already, from}), or 409 with why not."""
+        files = picked(body)
+        return people_call(lambda c: fixes.plan_move(c, files, body.get("folder")))
+
+    @api.post("/files/move", tags=["Library"])
+    def files_move(body: dict, who=Depends(gate.principal)):
+        """{files, folder}: moves them to that folder (made when new): shown there at once, the files moved in
+        step 7, with their sidecars, never over another file. The History undoes it."""
+        files = picked(body)
+        return done(people_call(lambda c: fixes.move(c, files, body.get("folder"), who.name)))
+
+    @api.get("/library/all-folders", tags=["Library"])
+    def library_all_folders():
+        """Every folder as it will be once the moves are done: [{path, files}], to choose where to move to."""
+        return people_call(fixes.folders_all)
+
     @api.post("/files/people", tags=["People"])
     def files_people(body: dict, who=Depends(gate.principal)):
         """{files, people: [p12], remove: false}: who is in them, said without a box round their face."""

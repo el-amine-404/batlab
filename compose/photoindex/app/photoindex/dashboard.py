@@ -28,11 +28,12 @@ SELECT f.id, f.path, f.kind, f.ext, f.size, f.data_md5, f.hash_error, f.meta_err
        s.date_taken AS side_date, s.gps_lat AS side_lat, s.gps_lon AS side_lon, s.gps_error_m AS side_error,
        p.data_md5 AS pic_md5, p.error AS pic_error, p.faces AS pic_faces,
        g.lat AS set_lat, g.lon AS set_lon, g.error_m AS set_error, d.taken AS set_date, d.zone AS set_zone,
-       t.quarters AS set_turn
+       t.quarters AS set_turn, mv.folder AS move_to
 FROM files f
 LEFT JOIN gps_set g ON g.file_id = f.id
 LEFT JOIN date_set d ON d.file_id = f.id
 LEFT JOIN turn_set t ON t.file_id = f.id
+LEFT JOIN move_set mv ON mv.file_id = f.id AND mv.written_at IS NULL
 LEFT JOIN meta m ON m.file_id = f.id
 LEFT JOIN (SELECT sidecar_of, MAX(id) AS id FROM files
            WHERE present = 1 AND lower(ext) = 'xmp' AND sidecar_of IS NOT NULL GROUP BY sidecar_of) x
@@ -73,13 +74,15 @@ def parse_date(text):
 class Item:
     __slots__ = ("id", "path", "folder", "theme", "kind", "ext", "size", "md5", "hash_error", "verified_at",
                  "lat", "lon", "error_m", "place_by_hand", "place_from", "date", "zone", "date_by_hand", "camera", "duration", "turn",
-                 "vision", "faces", "maker", "pixels", "turn_by_hand")
+                 "vision", "faces", "maker", "pixels", "turn_by_hand", "moved_from")
 
     def __init__(self, row):
         self.id, self.path, self.kind, self.size = row["id"], row["path"], row["kind"], row["size"] or 0
         self.ext = (row["ext"] or "").lower()
-        self.folder = os.path.dirname(row["path"])
-        self.theme = row["path"].split("/", 1)[0] if "/" in row["path"] else ""
+        # The folder it is shown in: the one it is to go to (fixes.move_set) until step 7 moves it; path stays the file's.
+        self.folder = row["move_to"] or os.path.dirname(row["path"])
+        self.moved_from = os.path.dirname(row["path"]) if row["move_to"] else None
+        self.theme = self.folder.split("/", 1)[0] if "/" in self.folder else self.folder
         self.md5, self.hash_error = row["data_md5"], row["hash_error"]
         # Hashing stamps verified_at too: only a later stamp is a damage check (scrub.py) reading it again.
         verified, hashed = row["verified_at"], row["hashed_at"]

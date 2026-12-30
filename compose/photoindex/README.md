@@ -530,6 +530,19 @@ Faces turned more than 30° (lying down, upside down) are cut upright, by the li
 recognition already does (the eyes alone say nothing of a face seen from the side); crops cut before were thrown
 away once (setting `face_crops` = 3) to be cut again.
 
+## Moving photos to another folder
+
+Photos → pick some → **Move**: find the folder by any of its words (the last used come first), and if wanted
+name a new folder inside it. lab2 checks first and refuses, moving nothing, when a file of the same name is
+there or goes there, two picked have the same name, a name can't be a folder's (`/ \ : * ? " < > |`, a dot
+or space at its ends, `..`), it's deeper than 8, or it isn't inside one of the library's themes.
+
+A move is kept in `move_set` (the library stays mounted read-only): the photos show in the new folder at
+once (the folder tree, the filters, a "→" on their folder label), and the History undoes it. Moving one back
+to the folder it is in on disk takes its move away. Step 7 does the moves on lab2 (`GET /fixes-to-write` →
+`moves`: each file, where it goes, and its sidecars: .xmp, .aae, .json of the same name), never over a file.
+Immich sees a moved file as a new one: its albums and faces for that file are lost.
+
 ## Bit rot
 
 A file counts as rotten only on two pieces of evidence: two reads from the

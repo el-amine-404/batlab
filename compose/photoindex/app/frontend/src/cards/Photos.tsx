@@ -18,6 +18,8 @@ type File = {
   /** Each facet's value: place, from, date, faces, filter, turn, shown (browse.FACETS). */
   is: Record<string, string>; error_m: number | null; faces_n: number; to_name: number;
   people: { key: string; name: string }[]; size: number; duration: number | null; camera: string;
+  /** The folder it is in on disk, when it is to be moved to folder (in step 7). */
+  moved_from?: string | null;
   /** Quarters turned right here (step 7 writes it). */
   turn: number;
 };
@@ -439,7 +441,8 @@ function Mark({ f, k, small }: { f: File; k: Label; small?: boolean }) {
     case "size":
       return <span className="mark" title="Size of the file">{bytes(f.size)}</span>;
     case "path":
-      return <a className="mark" href={`#/photos?folder=${f.folder}`} onClick={(e) => e.stopPropagation()} title={`Only this folder: ${f.folder}`}><FolderOpen size={s} aria-hidden />{f.folder.split("/").pop()}</a>;
+      return <a className={`mark${f.moved_from ? " moving" : ""}`} href={`#/photos?folder=${f.folder}`} onClick={(e) => e.stopPropagation()}
+        title={f.moved_from ? `To move here in step 7 (now on disk in ${f.moved_from}): ${f.folder}` : `Only this folder: ${f.folder}`}><FolderOpen size={s} aria-hidden />{f.moved_from ? "→ " : ""}{f.folder.split("/").pop()}</a>;
   }
 }
 

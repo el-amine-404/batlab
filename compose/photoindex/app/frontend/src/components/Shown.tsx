@@ -1,4 +1,5 @@
 import { ArrowLeft, Combine, ExternalLink, Map as MapIcon, Globe, Landmark, MapPin, Plus, Save, Search, Trash2, X } from "lucide-react";
+import { PlacesTabs } from "@/components/PlacesTabs";
 import { Crumbs } from "@/components/Crumbs";
 import { useEffect, useState } from "react";
 
@@ -243,20 +244,11 @@ function AllPlaces() {
   const found = usePlaces(text);
   return (
     <section className="card" aria-labelledby="places-h">
-      <div className="head">
-        <div>
-          <h1 id="places-h" style={{ fontSize: 22, margin: 0 }}>Places</h1>
-          <div className="sub" style={{ maxWidth: "75ch" }}>
-            The places photos show, as you named them in the photo view (Place shown): the Eiffel Tower taken from across the river is the Eiffel Tower here,
-            where the photo's GPS says where it was taken. Nothing is written to the photos from here: places go into them later, with the names.
-          </div>
-          <a className="btn small" href="#/my-places" style={{ marginTop: 10 }}>Your places (houses, parks…): rename, export, import</a>
-        </div>
-      </div>
+      <PlacesTabs active="shown" count={found?.length} />
       <label className="tree-search-box places-search"><Search size={15} aria-hidden />
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search a place, a town, a country" aria-label="Search a place" autoFocus /></label>
       {!found ? <Skeleton height={240} /> : found.length === 0 ? (
-        <div className="empty">{text.trim() ? "No place of that name." : "No places yet. Open a photo (People → a face → the whole photo), then Place shown."}</div>
+        <div className="empty">{text.trim() ? "No place of that name." : "None yet. Open a photo, then \u201cSay a place it shows\u201d under it (a monument, a building, a beach seen in it)."}</div>
       ) : (
         <div className="places-grid">
           {found.map((p) => (

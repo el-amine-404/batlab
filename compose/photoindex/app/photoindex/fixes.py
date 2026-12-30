@@ -8,6 +8,8 @@ says stays known and the History can put it back; written into the files in step
     writes the orientation tag (or a video's rotation), never the pixels.
   - photo_people: someone who is in the photo or video, said without a box round their face (a group
     photo, a video): counted with the people of the photo.
+  - move_set: the folder it is to go to (01_FAMILY/2013-11-02_BIRTHDAY): shown in it at once, the file moved
+    there in step 7 (with its sidecars), never over another file.
 """
 
 import re
@@ -37,8 +39,18 @@ CREATE TABLE IF NOT EXISTS photo_people (
     by_whom     TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (file_id, person_id)
 );
+CREATE TABLE IF NOT EXISTS move_set (
+    file_id     INTEGER PRIMARY KEY,
+    folder      TEXT NOT NULL,             -- where it goes, from the library's top: 06_TRIPS/TESTLAND/TESTVILLE
+    at          TEXT NOT NULL,
+    by_whom     TEXT NOT NULL DEFAULT '',
+    written_at  TEXT
+);
 """
-SAME = {"date_set": 3, "turn_set": 2, "photo_people": 2}
+SAME = {"date_set": 3, "turn_set": 2, "photo_people": 2, "move_set": 2}
+# A folder's name: no slash or what Windows and phones refuse, not hidden, no space or dot at its ends.
+FOLDER_PART = re.compile(r'^(?![. ])[^/\\\x00-\x1f<>:"|?*]{1,120}(?<![. ])$')
+DEEPEST = 8
 DATE = re.compile(r"^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::(\d\d))?)?$")
 ZONE = re.compile(r"^[+-](0\d|1[0-4]):[0-5]\d$")
 MOST = 5000
@@ -198,6 +210,102 @@ def add_people(connection, file_ids, person_keys, by, remove=False):
     return key
 
 
+def clean_folder(text):
+    """'06_TRIPS / TESTLAND/TESTVILLE/' → '06_TRIPS/TESTLAND/TESTVILLE'. Refused when a part can't be a folder's name."""
+    from . import people
+    parts = [p.strip() for p in str(text or "").replace("\\", "/").split("/") if p.strip()]
+    if not parts:
+        raise people.Refused("Choose a folder.")
+    if len(parts) > DEEPEST:
+        raise people.Refused(f"A folder is at most {DEEPEST} deep.")
+    for part in parts:
+        if part in (".", "..") or not FOLDER_PART.match(part):
+            raise people.Refused(f"\u201c{part}\u201d can't be a folder's name: no / \\ : * ? \" < > |, and no dot or space at its start or end.")
+    return "/".join(parts)
+
+
+def _folder_of(path):
+    return path.rsplit("/", 1)[0] if "/" in path else ""
+
+
+def plan_move(connection, file_ids, folder):
+    """What moving these to this folder would do, refused when it can't be done: a file of the same name is
+    there (or goes there), two picked have the same name, or the folder isn't under one of the library's themes."""
+    from . import people
+    ensure(connection)
+    folder = clean_folder(folder)
+    file_ids, known = _ids(connection, file_ids)
+    themes = {r[0].split("/", 1)[0] for r in connection.execute("SELECT path FROM files WHERE present = 1 AND path LIKE '%/%'")}
+    if folder.split("/", 1)[0] not in themes:
+        raise people.Refused(f"Folders go inside one of the library's themes ({', '.join(sorted(themes)[:4])}…), not at its top.")
+    moving = dict(connection.execute("SELECT file_id, folder FROM move_set WHERE written_at IS NULL").fetchall())
+    names = {}
+    for f in file_ids:
+        name = known[f].rsplit("/", 1)[-1]
+        if name.lower() in names:
+            raise people.Refused(f"Two picked have the same name ({name}): move them one at a time to different folders.")
+        names[name.lower()] = f
+    # What is in the folder (as on disk, less what leaves it, plus what is to go in), sidecars counted.
+    there = {}
+    for fid, path in connection.execute("SELECT id, path FROM files WHERE present = 1 AND (path LIKE ? ESCAPE '!')",
+                                        (folder.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "/%",)):
+        if _folder_of(path) == folder and moving.get(fid, folder) == folder:
+            there[path.rsplit("/", 1)[-1].lower()] = fid
+    for fid, to in moving.items():
+        if to == folder:
+            row = connection.execute("SELECT path FROM files WHERE id = ?", (fid,)).fetchone()
+            if row:
+                there[row[0].rsplit("/", 1)[-1].lower()] = fid
+    clashes = sorted(known[names[n]].rsplit("/", 1)[-1] for n in names if n in there and there[n] != names[n])
+    if clashes:
+        raise people.Refused(f"Already a file of the same name in {folder}: {', '.join(clashes[:5])}"
+                             f"{f' and {len(clashes) - 5:,} more' if len(clashes) > 5 else ''}. Nothing was moved.")
+    exists = connection.execute("SELECT 1 FROM files WHERE present = 1 AND (path LIKE ? ESCAPE '!') LIMIT 1",
+                                (folder.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "/%",)).fetchone()
+    planned = any(to == folder or to.startswith(folder + "/") for to in moving.values())
+    sources = {}
+    for f in file_ids:
+        now_in = moving.get(f) or _folder_of(known[f])
+        sources[now_in] = sources.get(now_in, 0) + 1
+    return {"folder": folder, "new": not exists and not planned, "files": len(file_ids),
+            "already": sources.get(folder, 0), "from": [{"folder": k, "files": n} for k, n in sorted(sources.items(), key=lambda x: -x[1])]}
+
+
+def move(connection, file_ids, folder, by):
+    """Moves these to this folder (a new one is made in step 7): shown there at once, the files moved in step 7.
+    To the folder a file is in on disk takes its move away. One change in the history."""
+    from . import dashboard, people
+    ensure(connection)
+    with db.transaction(connection):
+        plan = plan_move(connection, file_ids, folder)
+        folder = plan["folder"]
+        file_ids, known = _ids(connection, file_ids)
+        before = people._snap(connection, [], [], file_ids, [])
+        now = db.now()
+        for f in file_ids:
+            if _folder_of(known[f]) == folder:
+                connection.execute("DELETE FROM move_set WHERE file_id = ?", (f,))
+            else:
+                connection.execute("INSERT OR REPLACE INTO move_set (file_id, folder, at, by_whom) VALUES (?, ?, ?, ?)", (f, folder, now, by))
+        what = _what(known, file_ids, f"Moved {{}} to {folder}", f"Moved {{}} photos ({{}} and others) to {folder}")
+        key = people._record(connection, what, by, [], [], before, key="", files=file_ids, places=[])
+    dashboard.forget(file_ids)
+    return key
+
+
+def folders_all(connection):
+    """Every folder, as it will be once the moves are done: [{path, files}] (the photos and videos in it and below), by path."""
+    ensure(connection)
+    moving = dict(connection.execute("SELECT file_id, folder FROM move_set WHERE written_at IS NULL").fetchall())
+    count = {}
+    for fid, path in connection.execute("SELECT id, path FROM files WHERE present = 1 AND kind IN ('photo', 'video')"):
+        folder = moving.get(fid) or _folder_of(path)
+        while folder:
+            count[folder] = count.get(folder, 0) + 1
+            folder = _folder_of(folder)
+    return [{"path": k, "files": v} for k, v in sorted(count.items())]
+
+
 def people_in(connection):
     """{file_id: [person_id]} said here without a face."""
     ensure(connection)
@@ -215,13 +323,28 @@ def pending(connection):
                 "WHERE d.written_at IS NULL ORDER BY f.path")],
             "turns": [{"path": r[0], "quarters": r[1]} for r in connection.execute(
                 "SELECT f.path, t.quarters FROM turn_set t JOIN files f ON f.id = t.file_id AND f.present = 1 "
-                "WHERE t.written_at IS NULL ORDER BY f.path")]}
+                "WHERE t.written_at IS NULL ORDER BY f.path")],
+            "moves": _moves(connection)}
+
+
+def _moves(connection):
+    """Each file to move, with its sidecars (an .xmp, an .aae of the same name) going along."""
+    out = []
+    for fid, path, to in connection.execute("SELECT f.id, f.path, m.folder FROM move_set m JOIN files f ON f.id = m.file_id AND f.present = 1 "
+                                            "WHERE m.written_at IS NULL ORDER BY f.path"):
+        stem = path.rsplit(".", 1)[0]
+        along = [r[0] for r in connection.execute(
+            "SELECT path FROM files WHERE present = 1 AND id != ? AND (sidecar_of = ? OR path LIKE ? ESCAPE '!')",
+            (fid, fid, stem.replace("!", "!!").replace("%", "!%").replace("_", "!_") + ".%"))
+            if r[0].rsplit(".", 1)[-1].lower() in ("xmp", "aae", "json")]
+        out.append({"path": path, "to": to, "sidecars": sorted(set(along))})
+    return out
 
 
 # ---- the history's part ----------------------------------------------------------------------------------------
 
 TABLES = {"date_set": "file_id, taken, zone, at, by_whom, written_at", "turn_set": "file_id, quarters, at, by_whom, written_at",
-          "photo_people": "file_id, person_id, at, by_whom"}
+          "photo_people": "file_id, person_id, at, by_whom", "move_set": "file_id, folder, at, by_whom, written_at"}
 
 
 def snap(connection, files, places):
