@@ -9,6 +9,7 @@
     link is sent) to read where it leads.
 """
 
+import json
 import re
 import urllib.error
 import urllib.parse
@@ -42,6 +43,8 @@ class Problem(Exception):
 def ensure(connection):
     if not connection.in_transaction:
         connection.executescript(SCHEMA)
+        if "note" not in {r[1] for r in connection.execute("PRAGMA table_info(saved_places)")}:
+            connection.execute("ALTER TABLE saved_places ADD COLUMN note TEXT NOT NULL DEFAULT ''")
 
 
 def _ok(lat, lon):
@@ -148,9 +151,9 @@ def search(connection, text="", limit=8):
     """Saved places whose name has every word typed (all when nothing typed), the most used first."""
     ensure(connection)
     words = _plain(text).split()
-    rows = connection.execute("SELECT id, name, lat, lon, error_m, used FROM saved_places ORDER BY used DESC, name").fetchall()
-    out = [{"id": r[0], "name": r[1], "lat": r[2], "lon": r[3], "error_m": r[4], "used": r[5]} for r in rows
-           if all(w in _plain(r[1]) for w in words)]
+    rows = connection.execute("SELECT id, name, lat, lon, error_m, used, note FROM saved_places ORDER BY used DESC, name").fetchall()
+    out = [{"id": r[0], "name": r[1], "lat": r[2], "lon": r[3], "error_m": r[4], "used": r[5], "note": r[6]} for r in rows
+           if all(w in _plain(r[1] + " " + r[6]) for w in words)]
     return out[:limit]
 
 
@@ -189,3 +192,114 @@ def delete(connection, place_id):
     ensure(connection)
     with db.transaction(connection):
         connection.execute("DELETE FROM saved_places WHERE id = ?", (int(place_id),))
+
+
+def update(connection, place_id, name=None, note=None, lat=None, lon=None, error_m=None, by=""):
+    """Changes a place of one's own: its name, its note, its point, how sure."""
+    from .people import Refused
+    ensure(connection)
+    row = connection.execute("SELECT name, lat, lon, error_m, note FROM saved_places WHERE id = ?", (int(place_id),)).fetchone()
+    if not row:
+        raise Refused("No such place.")
+    new_name = " ".join(str(row[0] if name is None else name).split())[:80]
+    if not new_name:
+        raise Refused("Give it a name.")
+    other = connection.execute("SELECT id FROM saved_places WHERE lower(name) = lower(?) AND id != ?", (new_name, int(place_id))).fetchone()
+    if other:
+        raise Refused(f"Another of your places is called {new_name}.")
+    point = (row[1], row[2])
+    if lat is not None or lon is not None:
+        try:
+            point = _ok(row[1] if lat is None else lat, row[2] if lon is None else lon)
+        except (TypeError, ValueError):
+            point = None
+        if not point:
+            raise Refused("That isn't a place on Earth.")
+    error_m = row[3] if error_m is None else min(max(float(error_m), 1.0), 50000.0)
+    note = " ".join(str(row[4] if note is None else note).split())[:300]
+    with db.transaction(connection):
+        connection.execute("UPDATE saved_places SET name = ?, note = ?, lat = ?, lon = ?, error_m = ?, at = ?, by_whom = ? WHERE id = ?",
+                           (new_name, note, *point, error_m, db.now(), by, int(place_id)))
+    return {"id": int(place_id), "name": new_name}
+
+
+def export(connection, kind="tsv"):
+    """Every place of one's own, to keep or to take elsewhere: as photo-tools reads them (tab-separated:
+    name, latitude, longitude, how sure in metres, the note) or as JSON."""
+    rows = search(connection, "", 100000)
+    rows.sort(key=lambda r: r["name"].lower())
+    if kind == "json":
+        return json.dumps([{k: r[k] for k in ("name", "lat", "lon", "error_m", "note")} for r in rows], ensure_ascii=False, indent=1)
+    lines = ["# name<TAB>latitude<TAB>longitude<TAB>approximate to N metres<TAB>note (photoindex saved places; edit freely)"]
+    for r in rows:
+        lines.append("\t".join([r["name"].replace("\t", " "), f"{r['lat']:.6f}", f"{r['lon']:.6f}", f"{r['error_m']:.0f}", r["note"].replace("\t", " ")]))
+    return "\n".join(lines) + "\n"
+
+
+def parse(text):
+    """Places from a file: JSON (a list of {name, lat, lon, error_m, note}) or photo-tools' places.tsv (one a
+    line: name, latitude, longitude[, metres[, note]], tab-separated; # starts a comment). [(row, problem)]"""
+    text = str(text or "").lstrip("\ufeff")
+    out = []
+    if text.lstrip().startswith("["):
+        try:
+            items = json.loads(text)
+        except ValueError as error:
+            return [(None, f"Not JSON that can be read: {error}")]
+        for item in items if isinstance(items, list) else []:
+            if isinstance(item, dict):
+                out.append(item)
+    else:
+        for line in text.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            parts = line.rstrip("\r").split("\t")
+            if len(parts) < 3:
+                out.append({"name": parts[0], "lat": None, "lon": None})
+                continue
+            out.append({"name": parts[0], "lat": parts[1], "lon": parts[2], "error_m": parts[3] if len(parts) > 3 and parts[3].strip() else None,
+                        "note": parts[4] if len(parts) > 4 else ""})
+    checked = []
+    for item in out:
+        name = " ".join(str(item.get("name") or "").split())[:80]
+        try:
+            point = _ok(item.get("lat"), item.get("lon"))
+        except (TypeError, ValueError):
+            point = None
+        if not name or not point:
+            checked.append((None, f"Left out: {name or 'a line with no name'} (no point that can be read)"))
+            continue
+        try:
+            error_m = float(item["error_m"]) if item.get("error_m") not in (None, "") else 10.0
+        except (TypeError, ValueError):
+            error_m = 10.0
+        checked.append(({"name": name, "lat": point[0], "lon": point[1], "error_m": error_m, "note": str(item.get("note") or "")[:300]}, None))
+    return checked
+
+
+def import_(connection, text, by, dry=False):
+    """Adds the places of a file; one of the same name gets the file's point and note. With dry, only says what
+    it would do. {added, changed, same, problems, places}"""
+    ensure(connection)
+    have = {r["name"].lower(): r for r in search(connection, "", 100000)}
+    added = changed = same = 0
+    problems, places = [], []
+    for row, problem in parse(text):
+        if problem:
+            problems.append(problem)
+            continue
+        old = have.get(row["name"].lower())
+        what = "new" if not old else "same" if (abs(old["lat"] - row["lat"]) < 1e-6 and abs(old["lon"] - row["lon"]) < 1e-6 and (old["note"] == row["note"] or not row["note"])) else "changed"
+        places.append({**row, "what": what})
+        if what == "same":
+            same += 1
+            continue
+        if what == "new":
+            added += 1
+        else:
+            changed += 1
+        if not dry:
+            done = save(connection, row["name"], row["lat"], row["lon"], row["error_m"], by)
+            if row["note"]:
+                update(connection, done["id"], note=row["note"], by=by)
+    return {"added": added, "changed": changed, "same": same, "problems": problems, "places": places}

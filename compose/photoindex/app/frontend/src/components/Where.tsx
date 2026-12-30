@@ -297,7 +297,7 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem }: {
       </div>
       {typedSaved.length > 0 && !found && (
         <div className="saved-places" aria-label="Your places">
-          <span className="sub"><Bookmark size={13} aria-hidden /> Your places:</span>
+          <a className="sub saved-manage" href="#/my-places" target="_blank" rel="noopener" title="Rename, note, move, export or import your places (a new tab)"><Bookmark size={13} aria-hidden /> Your places:</a>
           {typedSaved.map((x) => <span key={x.id} className="saved-chip"><button type="button" className="chip-btn" onClick={() => pick(x, x.id)} title={`${x.lat.toFixed(5)}, ${x.lon.toFixed(5)}${x.used ? ` · used ${x.used} times` : ""}`}>{x.name}</button>
             <button type="button" className="icon-btn" aria-label={`Forget ${x.name}`} title="Forget this place" onClick={() => forget(x)}><Trash2 size={12} /></button></span>)}
         </div>

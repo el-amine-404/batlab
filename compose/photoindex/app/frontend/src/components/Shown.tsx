@@ -250,6 +250,7 @@ function AllPlaces() {
             The places photos show, as you named them in the photo view (Place shown): the Eiffel Tower taken from across the river is the Eiffel Tower here,
             where the photo's GPS says where it was taken. Nothing is written to the photos from here: places go into them later, with the names.
           </div>
+          <a className="btn small" href="#/my-places" style={{ marginTop: 10 }}>Your places (houses, parks…): rename, export, import</a>
         </div>
       </div>
       <label className="tree-search-box places-search"><Search size={15} aria-hidden />

@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { CalendarCard, CamerasCard, catHeight, categorical, FoldersCard, FormatsCard, TimelineCard } from "@/cards/Charts";
 import { PhotosPage } from "@/cards/Photos";
 import { DevicePage } from "@/components/Device";
+import { MyPlacesPage } from "@/components/MyPlaces";
 import { PeoplePage } from "@/cards/People";
 import { PlacesPage } from "@/components/Shown";
 import { CirclePage, OrganizationsPage } from "@/components/Orgs";
@@ -42,7 +43,7 @@ const GROUPS: { title: string; hrefs: string[] }[] = [
   { title: "Who and where", hrefs: ["#/people", "#/tree", "#/circles", "#/places"] },
   { title: "Care", hrefs: ["#/duplicates", "#health"] },
 ];
-const sectionOf = (hash: string) => (hash.startsWith("#/devices/") ? SECTIONS.find((x) => x.href === "#/photos") : null) ?? SECTIONS.find((x) => x.href.startsWith("#/") && (hash === x.href || hash.startsWith(`${x.href}/`) || hash.startsWith(`${x.href}?`)))
+const sectionOf = (hash: string) => (hash.startsWith("#/devices/") ? SECTIONS.find((x) => x.href === "#/photos") : hash.startsWith("#/my-places") ? SECTIONS.find((x) => x.href === "#/places") : null) ?? SECTIONS.find((x) => x.href.startsWith("#/") && (hash === x.href || hash.startsWith(`${x.href}/`) || hash.startsWith(`${x.href}?`)))
   ?? SECTIONS.find((x) => x.href === hash) ?? null;
 
 /** The pages: a row of links on a wide screen; on a phone, one button with the page's name that opens them all. */
@@ -375,6 +376,14 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
         <PhotosPage path={hash} />
+      </>
+    );
+  }
+  if (hash.startsWith("#/my-places")) {
+    return (
+      <>
+        <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
+        <MyPlacesPage dark={dark} p={p} />
       </>
     );
   }

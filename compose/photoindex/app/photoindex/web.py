@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import addfaces, borders, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
+from . import addfaces, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -474,6 +474,22 @@ def create_app(settings, schedule=True) -> FastAPI:
             # The world map has every tile up to its own top zoom: the detail map is asked only past it.
             found["minzoom"] = max(found["minzoom"], world.max_zoom + 1)
         return JSONResponse(found, headers={"Cache-Control": "private, max-age=3600"})
+
+    sky = satellite.Satellite(os.path.join(os.path.dirname(settings.thumb_cache), "satellite"))
+
+    @api.get("/satellite/{z}/{x}/{y}.jpg", tags=["Charts"], include_in_schema=False)
+    def satellite_tile(z: int, x: int, y: int):
+        """A square of satellite picture (Esri World Imagery), asked by lab2 and kept there a week (satellite.py):
+        the page never talks to Esri itself."""
+        if not sky.valid(z, x, y):
+            raise HTTPException(404, "No such square.")
+        try:
+            data = sky.tile(z, x, y)
+        except satellite.Unreachable as error:
+            raise HTTPException(502, str(error)) from None
+        if not data:
+            return Response(status_code=204, headers={"Cache-Control": "private, max-age=86400"})
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
 
     @api.get("/tiles/{name}/{z}/{x}/{y}.mvt", tags=["Charts"], include_in_schema=False)
     def tile(name: str, z: int, x: int, y: int):
@@ -1068,12 +1084,58 @@ def create_app(settings, schedule=True) -> FastAPI:
     @api.get("/saved-places", tags=["Where taken"])
     def saved_places(q: str = ""):
         """One's own places (home, a family house), the most used first."""
-        return people_call(lambda c: myplaces.search(c, q[:80], 50))
+        return people_call(lambda c: myplaces.search(c, q[:80], 2000 if not q else 50))
 
     @api.post("/saved-places", tags=["Where taken"])
     def saved_place_add(body: dict, who=Depends(gate.principal)):
         """{name, lat, lon, error_m}: a place of one's own, to find by its name next time."""
         return people_call(lambda c: myplaces.save(c, body.get("name"), body.get("lat"), body.get("lon"), body.get("error_m", 10), who.name))
+
+    @api.post("/saved-places/{place_id}/edit", tags=["Where taken"])
+    def saved_place_edit(place_id: int, body: dict, who=Depends(gate.principal)):
+        """{name?, note?, lat?, lon?, error_m?}: changes a place of one's own."""
+        return people_call(lambda c: myplaces.update(c, place_id, body.get("name"), body.get("note"), body.get("lat"), body.get("lon"),
+                                                     body.get("error_m"), who.name))
+
+    @api.get("/saved-places/{place_id}/names", tags=["Where taken"])
+    def saved_place_names(place_id: int):
+        """Better names for a place of one's own, from lab2's own map (nothing asked elsewhere): what the map
+        names within 150 m that shares a word with its name (else the nearest named things), and the town."""
+        mine = [p for p in people_call(lambda c: myplaces.search(c, "", 100000)) if p["id"] == place_id]
+        if not mine:
+            raise HTTPException(404, "No such place.")
+        place = mine[0]
+        town = dashboard.towns().near(place["lat"], place["lon"], within_km=15)
+        archive = maps.get("detail")
+        found = []
+        if archive is not None:
+            words = [w for w in myplaces._plain(place["name"]).replace("-", " ").replace("(", " ").replace(")", " ").split()
+                     if len(w) > 2 and (not town or w not in myplaces._plain(town[0]))]
+            for word in words:
+                found += nearby.search_map(archive, word, place["lat"], place["lon"], radius=150, limit=4)
+        seen, out = set(), []
+        for hit in sorted(found, key=lambda h: h["metres"]):
+            if hit["name"] not in seen:
+                seen.add(hit["name"])
+                out.append({"name": hit["name"], "about": hit.get("about", ""), "metres": round(hit["metres"])})
+        return {"town": f"{town[0]}, {town[1]}" if town else None, "map": out[:6]}
+
+    @api.get("/saved-places/export", tags=["Where taken"])
+    def saved_place_export(kind: str = "tsv"):
+        """Every place of one's own as a file: tsv (photo-tools' places.tsv, with notes) or json."""
+        kind = "json" if kind == "json" else "tsv"
+        text = people_call(lambda c: myplaces.export(c, kind))
+        return Response(text, media_type="application/json" if kind == "json" else "text/tab-separated-values; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="my-places.{kind}"', "Cache-Control": "no-store"})
+
+    @api.post("/saved-places/import", tags=["Where taken"])
+    def saved_place_import(body: dict, who=Depends(gate.principal)):
+        """{text, dry}: places from a file (photo-tools' places.tsv or the JSON exported here); a place of the
+        same name gets the file's point. dry: only what it would do."""
+        text = str(body.get("text") or "")
+        if len(text) > 2_000_000:
+            raise HTTPException(413, "That file is too big for a list of places.")
+        return people_call(lambda c: myplaces.import_(c, text, who.name, dry=bool(body.get("dry"))))
 
     @api.post("/saved-places/{place_id}/used", tags=["Where taken"])
     def saved_place_used(place_id: int):

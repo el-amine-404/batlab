@@ -6,7 +6,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { useEffect, useRef } from "react";
 
-import { baseStyle } from "@/components/StreetMap";
+import { LayerControl, baseStyle, useMapLayer, type Layer } from "@/components/StreetMap";
 import type { Palette } from "@/lib/hooks";
 
 maplibregl.setWorkerUrl(workerUrl);
@@ -43,7 +43,7 @@ function circle(pin: Pin) {
 /** How near to show a place known within so many metres. */
 const zoomFor = (m: number | null) => (!m || m < 50 ? 17 : m < 300 ? 16 : m < 1500 ? 14 : m < 6000 ? 12 : m < 60000 ? 9 : 6);
 
-function style(dark: boolean, p: Palette, pin: Pin | null, cone?: Cone | null): StyleSpecification {
+function style(dark: boolean, p: Palette, pin: Pin | null, cone: Cone | null | undefined, layer: Layer): StyleSpecification {
   return baseStyle(dark, {
     sources: { sure: { type: "geojson", data: pin ? circle(pin) : NONE }, cone: { type: "geojson", data: pin && cone ? wedge(pin, cone) : NONE } },
     layers: [
@@ -52,7 +52,7 @@ function style(dark: boolean, p: Palette, pin: Pin | null, cone?: Cone | null): 
       { id: "sure-fill", type: "fill", source: "sure", paint: { "fill-color": p.acc2, "fill-opacity": 0.14 } },
       { id: "sure-line", type: "line", source: "sure", paint: { "line-color": p.acc2, "line-width": 1.5, "line-dasharray": [2, 1.5] } },
     ],
-  });
+  }, layer);
 }
 
 export default function PinMap({ pin, dark, p, onPick, nearZoom, cone }: {
@@ -63,17 +63,23 @@ export default function PinMap({ pin, dark, p, onPick, nearZoom, cone }: {
   const marker = useRef<maplibregl.Marker | null>(null);
   const pick = useRef(onPick);
   pick.current = onPick;
+  const [layer, setLayer] = useMapLayer();
+  const layerNow = useRef(layer);
+  layerNow.current = layer;
+  const control = useRef<LayerControl | null>(null);
 
   useEffect(() => {
     if (!box.current) return;
     const made = new maplibregl.Map({
-      container: box.current, style: style(dark, p, pin, cone), attributionControl: { compact: true },
+      container: box.current, style: style(dark, p, pin, cone, layerNow.current), attributionControl: { compact: true },
       center: pin ? [pin.lon, pin.lat] : [2, 30], zoom: pin ? (nearZoom ?? zoomFor(pin.error_m)) : 1.5, maxZoom: 19,
       dragRotate: false, pitchWithRotate: false, fadeDuration: 0,
     });
     made.touchZoomRotate.disableRotation();
     made.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     made.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+    control.current = new LayerControl(() => layerNow.current, setLayer);
+    made.addControl(control.current, "top-left");
     made.on("click", (e) => pick.current?.(e.lngLat.lat, e.lngLat.lng, made.getZoom()));
     map.current = made;
     return () => { made.remove(); map.current = null; marker.current = null; };
@@ -102,8 +108,9 @@ export default function PinMap({ pin, dark, p, onPick, nearZoom, cone }: {
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
-    map.current?.setStyle(style(dark, p, pin, cone));
-  }, [dark, p]); // eslint-disable-line react-hooks/exhaustive-deps
+    map.current?.setStyle(style(dark, p, pin, cone, layer));
+    control.current?.update();
+  }, [dark, p, layer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div ref={box} className="pin-map" role="region" aria-label={onPick ? "Map: click where it was taken" : "Map of where it was taken"} />;
 }

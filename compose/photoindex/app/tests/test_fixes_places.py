@@ -9,7 +9,7 @@ import tempfile
 import unittest
 import urllib.error
 
-from photoindex import scene, browse, dashboard, db, details, devices, fixes, myplaces, nearby, people, play
+from photoindex import satellite, scene, browse, dashboard, db, details, devices, fixes, myplaces, nearby, people, play
 from tests.test_dashboard import add
 
 
@@ -156,6 +156,58 @@ class DevicesTest(unittest.TestCase):
         self.assertEqual(devices.specs(text), [
             {"label": "Released", "value": "2019-02-25"}, {"label": "Software", "value": "Original: Android 9; Current: Android 11"},
             {"label": "Chip", "value": "Exynos 9610"}, {"label": "Memory", "value": "4 GB, 6 GB"}, {"label": "Weight", "value": "166 g"}])
+
+
+class MyPlacesFileTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.c = db.connect(os.path.join(self.tmp, "index.db"))
+
+    def tearDown(self):
+        self.c.close()
+        shutil.rmtree(self.tmp)
+
+    def test_photo_tools_file_in_then_out_and_edited(self):
+        tsv = "# name<TAB>lat<TAB>lon\nHouse Testville\t45.5\t-7.25\nPark – Testville\t45.51\t-7.26\t30\tthe big one\nbroken line\n"
+        dry = myplaces.import_(self.c, tsv, "test", dry=True)
+        self.assertEqual((dry["added"], dry["changed"], len(dry["problems"])), (2, 0, 1))
+        self.assertEqual(myplaces.search(self.c), [])  # dry: nothing kept
+        done = myplaces.import_(self.c, tsv, "test")
+        self.assertEqual(done["added"], 2)
+        self.assertEqual(myplaces.import_(self.c, tsv, "test")["same"], 2)  # again: the same
+        park = [x for x in myplaces.search(self.c) if x["name"].startswith("Park")][0]
+        self.assertEqual((park["error_m"], park["note"]), (30, "the big one"))
+        myplaces.update(self.c, park["id"], name="Testville Park", lat=45.52, by="test")
+        out = myplaces.export(self.c)
+        self.assertIn("Testville Park\t45.520000\t-7.260000\t30\tthe big one", out)
+        back = myplaces.parse(myplaces.export(self.c, "json"))
+        self.assertEqual(sorted(r["name"] for r, _ in back), ["House Testville", "Testville Park"])
+        with self.assertRaises(people.Refused):
+            myplaces.update(self.c, park["id"], name="house testville")  # the name of another
+
+
+class SatelliteTest(unittest.TestCase):
+    def test_asked_once_then_kept(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            asked = []
+            sky = satellite.Satellite(tmp, fetch=lambda z, x, y: asked.append((z, x, y)) or b"\xff\xd8jpeg")
+            self.assertEqual(sky.tile(3, 2, 1), b"\xff\xd8jpeg")
+            self.assertEqual(sky.tile(3, 2, 1), b"\xff\xd8jpeg")
+            self.assertEqual(asked, [(3, 2, 1)])
+            self.assertTrue(sky.valid(19, 0, 2 ** 19 - 1))
+            self.assertFalse(sky.valid(20, 0, 0))
+            self.assertFalse(sky.valid(3, 8, 0))
+            none = satellite.Satellite(tmp, fetch=lambda z, x, y: None)
+            self.assertIsNone(none.tile(4, 1, 1))
+            small = satellite.Satellite(tmp, fetch=lambda z, x, y: b"x" * 1000, max_bytes=1500)
+            for i in range(4):
+                small.tile(5, i, 0)
+            small.trim()
+            kept = sum(len(f) for _, _, f in os.walk(tmp))
+            self.assertLessEqual(kept, 2)
+        finally:
+            shutil.rmtree(tmp)
 
 
 class SceneTest(unittest.TestCase):

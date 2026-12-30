@@ -6,7 +6,7 @@ import * as maplibregl from "maplibre-gl";
 import type { GeoJSONSource, LayerSpecification, MapLayerMouseEvent, StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 
 import { request, type Spot } from "@/lib/api";
 import { escapeHtml as esc, fmt, type Palette } from "@/lib/hooks";
@@ -47,30 +47,88 @@ function collection(spots: Spot[], kind: Kind, approx: boolean): Collection {
 const PX_PER_M_Z0 = 1 / (78271.5 * 0.83);
 
 /** lab2's own map (the world, and street level where there are photos), for other maps of the page. */
-export function baseStyle(dark: boolean, extra: { sources: StyleSpecification["sources"]; layers: LayerSpecification[] }): StyleSpecification {
+/** Which ground the maps show: lab2's own map, or the satellite pictures (asked by lab2 of Esri: satellite.py). */
+export type Layer = "map" | "satellite";
+const LAYER_KEY = "photos:map-layer";
+const LAYER_EVENT = "photos:map-layer";
+
+/** The ground chosen on this device (lab2's own map until Satellite is picked), the same on every map. */
+export function useMapLayer(): [Layer, (layer: Layer) => void] {
+  const read = (): Layer => (localStorage.getItem(LAYER_KEY) === "satellite" ? "satellite" : "map");
+  const [layer, setLayer] = useState<Layer>(read);
+  useEffect(() => {
+    const changed = () => setLayer(read());
+    window.addEventListener(LAYER_EVENT, changed);
+    window.addEventListener("storage", changed);
+    return () => { window.removeEventListener(LAYER_EVENT, changed); window.removeEventListener("storage", changed); };
+  }, []);
+  const choose = (next: Layer) => {
+    try { localStorage.setItem(LAYER_KEY, next); } catch { /* private mode: this map only */ }
+    setLayer(next);
+    window.dispatchEvent(new Event(LAYER_EVENT));
+  };
+  return [layer, choose];
+}
+
+/** Two buttons on the map: Map (lab2's own) and Satellite. */
+export class LayerControl implements maplibregl.IControl {
+  private box: HTMLDivElement | null = null;
+  constructor(private get: () => Layer, private set: (layer: Layer) => void) {}
+  onAdd() {
+    const box = document.createElement("div");
+    box.className = "maplibregl-ctrl maplibregl-ctrl-group layer-ctrl";
+    box.setAttribute("role", "radiogroup");
+    box.setAttribute("aria-label", "The ground shown");
+    for (const [value, label, tip] of [["map", "Map", "lab2's own map (nothing asked elsewhere)"],
+      ["satellite", "Satellite", "Satellite pictures from Esri, asked by lab2: Esri learns which squares of the Earth are looked at, nothing else"]] as const) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = label; b.title = tip; b.dataset.layer = value; b.setAttribute("role", "radio");
+      b.addEventListener("click", (e) => { e.stopPropagation(); this.set(value); });
+      box.appendChild(b);
+    }
+    this.box = box;
+    this.update();
+    return box;
+  }
+  update() {
+    this.box?.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.layer === this.get())));
+  }
+  onRemove() { this.box?.remove(); this.box = null; }
+}
+
+const OSM = '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a> · <a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a>';
+
+/** The ground of every map: lab2's own (world, and the detail of Morocco), or the satellite pictures with the
+ * map's names, roads' names and borders over them. */
+function ground(dark: boolean, layer: Layer): Pick<StyleSpecification, "sources" | "layers" | "glyphs" | "sprite"> {
   const origin = window.location.origin;
-  const flavor = namedFlavor(dark ? "dark" : "light");
+  const sat = layer === "satellite";
+  const flavor = namedFlavor(sat || dark ? "dark" : "light");
   const world = layers("world", flavor, { lang: "en" });
   const detail = layers("detail", flavor, { lang: "en" }).filter((l) => l.type !== "background").map((l) => ({ ...l, id: `detail-${l.id}` }));
+  const over = (l: LayerSpecification) => l.type === "symbol" || (l.type === "line" && /boundar/.test(l.id));
   return {
-    version: 8,
     glyphs: `${origin}/api/v1/map/assets/fonts/{fontstack}/{range}.pbf`,
-    sprite: `${origin}/api/v1/map/assets/sprites/v4/${dark ? "dark" : "light"}`,
+    sprite: `${origin}/api/v1/map/assets/sprites/v4/${sat || dark ? "dark" : "light"}`,
     sources: {
-      world: { type: "vector", url: `${origin}/api/v1/tiles/world.json`,
-        attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a> · <a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a>' },
+      world: { type: "vector", url: `${origin}/api/v1/tiles/world.json`, attribution: OSM },
       detail: { type: "vector", url: `${origin}/api/v1/tiles/detail.json` },
-      ...extra.sources,
+      ...(sat ? { sat: { type: "raster" as const, tiles: [`${origin}/api/v1/satellite/{z}/{x}/{y}.jpg`], tileSize: 256, maxzoom: 19,
+        attribution: "Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community" } } : {}),
     },
-    layers: [...world, ...detail, ...extra.layers],
+    layers: sat
+      ? [{ id: "sat-bg", type: "background", paint: { "background-color": "#0b0d10" } }, { id: "sat", type: "raster", source: "sat", paint: { "raster-fade-duration": 0 } },
+        ...world.filter(over), ...detail.filter(over)]
+      : [...world, ...detail],
   };
 }
 
-function style(dark: boolean, p: Palette, data: Collection, outline: Outline): StyleSpecification {
-  const origin = window.location.origin;
-  const flavor = namedFlavor(dark ? "dark" : "light");
-  const world = layers("world", flavor, { lang: "en" });
-  const detail = layers("detail", flavor, { lang: "en" }).filter((l) => l.type !== "background").map((l) => ({ ...l, id: `detail-${l.id}` }));
+export function baseStyle(dark: boolean, extra: { sources: StyleSpecification["sources"]; layers: LayerSpecification[] }, layer: Layer = "map"): StyleSpecification {
+  const g = ground(dark, layer);
+  return { version: 8, ...g, sources: { ...g.sources, ...extra.sources }, layers: [...g.layers, ...extra.layers] };
+}
+
+function style(dark: boolean, p: Palette, data: Collection, outline: Outline, layer: Layer): StyleSpecification {
   // The town's border dashed, like a map site shows it, and its region's faint behind it.
   const borders: LayerSpecification[] = [
     { id: "region-line", type: "line", source: "outline", filter: ["==", ["get", "level"], "region"],
@@ -97,20 +155,14 @@ function style(dark: boolean, p: Palette, data: Collection, outline: Outline): S
       layout: { "text-field": ["number-format", ["get", "n"], { locale: "en" }], "text-font": ["Noto Sans Medium"], "text-size": 11, "text-allow-overlap": true },
       paint: { "text-color": p.onColour } },
   ];
-  return {
-    version: 8,
-    glyphs: `${origin}/api/v1/map/assets/fonts/{fontstack}/{range}.pbf`,
-    sprite: `${origin}/api/v1/map/assets/sprites/v4/${dark ? "dark" : "light"}`,
+  return baseStyle(dark, {
     sources: {
-      world: { type: "vector", url: `${origin}/api/v1/tiles/world.json`,
-        attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a> · <a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a>' },
-      detail: { type: "vector", url: `${origin}/api/v1/tiles/detail.json` },
       outline: { type: "geojson", data: outline as never,
         attribution: 'Borders: <a href="https://www.geoboundaries.org" target="_blank" rel="noreferrer">geoBoundaries</a>' },
       spots: { type: "geojson", data, cluster: true, clusterRadius: 42, clusterMaxZoom: 16, clusterProperties: { n: ["+", ["get", "n"]] } },
     },
-    layers: [...world, ...detail, ...borders, ...spots],
-  };
+    layers: [...borders, ...spots],
+  }, layer);
 }
 
 export default function StreetMap({ spots, towns, kind, approx, dark, p, onSelect, ref }: {
@@ -123,6 +175,10 @@ export default function StreetMap({ spots, towns, kind, approx, dark, p, onSelec
   const outline = useRef<Outline>(NO_OUTLINE);
   const props = useRef({ spots, towns, kind, onSelect });
   props.current = { spots, towns, kind, onSelect };
+  const [layer, setLayer] = useMapLayer();
+  const layerNow = useRef(layer);
+  layerNow.current = layer;
+  const control = useRef<LayerControl | null>(null);
 
   useImperativeHandle(ref, () => ({
     // The zoom out and in that shows where the place is; tiles are kept by the browser, so it stays light.
@@ -160,7 +216,7 @@ export default function StreetMap({ spots, towns, kind, approx, dark, p, onSelec
     const exact = spots.filter((s) => s[4] === "exact");
     const all = exact.length ? exact : spots;
     const made = new maplibregl.Map({
-      container: box.current, style: style(dark, p, data.current, outline.current), attributionControl: { compact: true },
+      container: box.current, style: style(dark, p, data.current, outline.current, layerNow.current), attributionControl: { compact: true },
       center: [0, 30], zoom: 1.5, maxZoom: 19, dragRotate: false, pitchWithRotate: false,
       // No cross-fade of labels: during a zoom the old and new counts were drawn on top of each other.
       fadeDuration: 0, maxTileCacheSize: 600, refreshExpiredTiles: false,
@@ -169,6 +225,8 @@ export default function StreetMap({ spots, towns, kind, approx, dark, p, onSelec
     made.touchZoomRotate.disableRotation();
     made.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     made.addControl(new maplibregl.FullscreenControl(), "top-right");
+    control.current = new LayerControl(() => layerNow.current, setLayer);
+    made.addControl(control.current, "top-left");
     made.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
     if (all.length) {
       const lons = all.map((s) => s[0]), lats = all.map((s) => s[1]);
@@ -214,8 +272,9 @@ export default function StreetMap({ spots, towns, kind, approx, dark, p, onSelec
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
-    map.current?.setStyle(style(dark, p, data.current, outline.current));
-  }, [dark, p]);
+    map.current?.setStyle(style(dark, p, data.current, outline.current, layer));
+    control.current?.update();
+  }, [dark, p, layer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div ref={box} style={{ position: "absolute", inset: 0 }} role="region" aria-label="Street map of where the photos and videos were taken" />;
 }

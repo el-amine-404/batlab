@@ -1681,3 +1681,38 @@ header.top .btn-chip { height: 36px; padding: 0 12px; font-size: 13.5px; }
   .photos-bar .photos-view { order: 4; }
 }
 @media (max-width: 640px) { .photos-bar .photos-count { flex: 1 1 45%; } }
+
+/* The Map / Satellite switch on the maps. */
+.maplibregl-ctrl-group.layer-ctrl { display: flex; overflow: hidden; border-radius: 999px; }
+.maplibregl-ctrl-group.layer-ctrl button { width: auto; height: 30px; min-height: 0; padding: 0 12px; font-size: 12.5px; font-weight: 600; color: #222;
+  border: 0; border-radius: 0; background: #fff; display: inline-flex; align-items: center; }
+.maplibregl-ctrl-group.layer-ctrl button + button { border-left: 1px solid #ddd; }
+.maplibregl-ctrl-group.layer-ctrl button[aria-checked="true"] { background: var(--acc); color: #fff; }
+
+/* #/my-places */
+.my-places { display: grid; gap: 14px; }
+.my-places-head { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: flex-start; }
+.my-places-head h1 { margin: 0; font-size: 22px; display: flex; gap: 8px; align-items: center; }
+.my-places-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.my-places-q { font: inherit; font-size: 16px; min-height: 42px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
+.my-places-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.my-place { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+.my-place-pin { color: var(--acc); flex: none; }
+.my-place-main { flex: 1; min-width: 0; display: grid; gap: 2px; text-align: left; background: none; border: 0; padding: 0; min-height: 0; cursor: pointer; }
+.my-place-name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+.my-place-note { font-size: 13px; color: var(--ink); opacity: .8; }
+.my-place.open { display: block; padding: 14px 4px; background: color-mix(in srgb, var(--acc) 5%, transparent); border-radius: 14px; }
+.my-place-form { display: grid; gap: 12px; }
+.my-place-form .field { display: grid; gap: 6px; font-size: 13.5px; font-weight: 600; }
+.my-place-form input { font: inherit; font-size: 16px; font-weight: 400; min-height: 42px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
+.my-place-form .pin-map { height: 260px; }
+.my-place-names { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.my-place-names .fchip { min-height: 32px; font-size: 13px; }
+.my-import-list { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; font-size: 13.5px; }
+.my-import-list .tag { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--soft); }
+.my-import-list .tag.new { background: color-mix(in srgb, #3ecf6e 25%, transparent); }
+.my-import-list .tag.changed { background: color-mix(in srgb, var(--acc2) 25%, transparent); }
+.btn.danger { color: var(--bad); }
+.saved-manage { color: inherit; text-decoration: none; display: inline-flex; gap: 4px; align-items: center; }
+.saved-manage:hover { text-decoration: underline; }
+@media (max-width: 600px) { .card.my-places { background: none; border: 0; border-radius: 0; padding: 0; } }

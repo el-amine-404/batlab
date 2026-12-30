@@ -309,6 +309,20 @@ picture once zoomed). All of it in the history.
   keeps it anyway (source `box`). Draw several boxes, then name each; "Find more faces" lists the less sure ones
   in the whole photo (and its quarters) to add one by one or all.
 
+### Satellite, and your places
+
+- **Map / Satellite** on every map (remembered on each device; lab2's own map until Satellite is picked).
+  Satellite pictures are Esri World Imagery, asked by lab2 (`satellite.py`, `GET /satellite/{z}/{x}/{y}.jpg`):
+  the page loads nothing from elsewhere (its Content-Security-Policy stays `'self'`), Esri gets no cookie, page
+  address or browser details, only which squares are looked at, from lab2's address. Squares are kept a week
+  in `config/cache/satellite` (300 MB at most, the least recently seen go first); 6 asked at once at most.
+  Online only: without internet on lab2 the squares stay empty. The names, roads' names and borders over the
+  pictures come from lab2's own map.
+- **Your places** (`#/my-places`): rename, add a note, move on the map (in Satellite too), take a name from
+  lab2's map (what it names within 150 m, with the town), forget. Export as photo-tools' `places.tsv` (name,
+  latitude, longitude, metres, note; tab-separated) or JSON; import either: a preview first, a place of the
+  same name gets the file's point and note.
+
 ### How the camera saw it, in 3D
 
 A photo's Details draw the scene in 3D (`Scene3D.tsx`, on a canvas, no library): drag to turn it round,
