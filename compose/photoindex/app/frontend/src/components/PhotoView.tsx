@@ -430,8 +430,8 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
               <span className="sub"> (orange on the photo). Click a face to leave it out or put it in; named faces are never included. The small faces start picked.</span></p>
             <span className="add-face-do">
               <button className="btn primary small" onClick={crowdSave} disabled={!crowd.size}><Check size={14} aria-hidden />Confirm</button>
-              <button className="btn small" onClick={() => setCrowd(new Set(loose.map((f) => f.id)))}>Pick all {loose.length}</button>
-              <button className="btn small" onClick={() => setCrowd(new Set())}>Pick none</button>
+              {crowd.size < loose.length && <button className="btn small" onClick={() => setCrowd(new Set(loose.map((f) => f.id)))}>Pick all ({loose.length})</button>}
+              {crowd.size > 0 && <button className="btn small" onClick={() => setCrowd(new Set())}>Clear selection</button>}
               <button className="btn small ghost" onClick={() => setCrowd(null)}>Cancel</button>
             </span>
           </div>

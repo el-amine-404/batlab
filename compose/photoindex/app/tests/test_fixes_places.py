@@ -91,6 +91,9 @@ class PointsTest(unittest.TestCase):
             "https://www.openstreetmap.org/#map=17/45.5/-7.25": (45.5, -7.25),
             "https://maps.apple.com/?ll=45.5,-7.25&q=X": (45.5, -7.25),
             "geo:45.5,-7.25?z=17": (45.5, -7.25),
+            # Where a short link to a dropped pin leads: /maps/search/<lat>,+<lon> (the + a space).
+            "https://www.google.com/maps/search/45.123456,+-7.654321/data=!18m1!1e1?entry=tts": (45.123456, -7.654321),
+            "https://www.google.com/maps/search/45.5%2C-7.25": (45.5, -7.25),
             "45°30'00.0\"N 7°15'00.0\"W": (45.5, -7.25),
         }
         for text, point in cases.items():

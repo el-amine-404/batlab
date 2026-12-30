@@ -191,8 +191,8 @@ function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
           <div className="where-mates-head">
             <b>The same place for others of this folder?</b>
             <span className="sub">{fmt(along.size)} of the {fmt(loose.length)} with no place picked</span>
-            <button type="button" className="btn small" onClick={() => setAlong(new Set(loose.map((f) => f.id)))} disabled={!loose.length}>Pick all {fmt(loose.length)}</button>
-            <button type="button" className="btn small ghost" onClick={() => setAlong(new Set())} disabled={!along.size}>Pick none</button>
+            {loose.length > 0 && along.size < loose.length && <button type="button" className="btn small" onClick={() => setAlong(new Set(loose.map((f) => f.id)))}>Pick all ({fmt(loose.length)})</button>}
+            {along.size > 0 && <button type="button" className="btn small ghost" onClick={() => setAlong(new Set())}>Clear selection</button>}
           </div>
           <p className="sub">Tick the ones taken at the same place. Those with a place already show it and are not changed.</p>
           {mates === null ? <span className="text-wait" style={{ width: 300, height: 60 }} /> : (

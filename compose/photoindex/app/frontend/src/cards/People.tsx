@@ -312,7 +312,7 @@ function JoinPanel({ picked, busy, onJoin, onClear, onDrop, people, onAdd }: {
         {picked.length >= 2 && <button className="btn primary small" onClick={() => into && onJoin(into)} disabled={busy}>
           <Combine size={15} aria-hidden />Join as {target?.name || "one person"} · {fmt(total)} faces
         </button>}
-        <button className="icon-btn" aria-label="Pick none" onClick={onClear}><X size={16} /></button>
+        <button className="icon-btn" aria-label="Clear selection" title="Clear selection" onClick={onClear}><X size={16} /></button>
       </span>
     </div>
   );
@@ -588,7 +588,7 @@ function Person({ id }: { id: string }) {
                 <button className="btn" onClick={() => out(false)} disabled={busy}><UserX size={16} aria-hidden />Not {data.name || "this person"}</button>
                 <button className="btn" onClick={strangers} disabled={busy} title="People not of the family, in the background: kept as faces, but not among the faces to name"><UserMinus size={16} aria-hidden />Not family</button>
                 <button className="btn" onClick={() => out(true)} disabled={busy}><ImageOff size={16} aria-hidden />Not a person (statue, TV…)</button>
-                <button className="btn" onClick={() => setPicked([])}>Pick none</button>
+                <button className="btn" onClick={() => setPicked([])}>Clear selection</button>
               </>
             ) : (
               <>

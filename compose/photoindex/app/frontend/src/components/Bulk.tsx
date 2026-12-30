@@ -72,7 +72,7 @@ export function BulkBar({ picked, onClear, onDone, onlyPicked, onOnlyPicked, eve
         <button type="button" className="btn small" disabled={busy} onClick={() => run("/files/turn", { quarters: 1, relative: true })} title="Turn them all a quarter right (R)" aria-label="Turn right"><RotateCw size={15} aria-hidden /></button>
         <button type="button" className={`btn small${panel === "people" ? " primary" : ""}`} onClick={() => setPanel(panel === "people" ? null : "people")}><UserPlus size={15} aria-hidden /><span className="bulk-word">People</span></button>
         <button type="button" className={`btn small ghost${onlyPicked ? " on" : ""}`} onClick={() => onOnlyPicked(!onlyPicked)} aria-pressed={onlyPicked} title="Show only the picked ones"><Eye size={15} aria-hidden /><span className="bulk-word">{onlyPicked ? "Show all" : "Only these"}</span></button>
-        <button type="button" className="btn small ghost" onClick={() => { setPanel(null); onClear(); }} title="Pick none"><X size={15} aria-hidden /><span className="bulk-word">Clear</span></button>
+        <button type="button" className="btn small ghost" onClick={() => { setPanel(null); onClear(); }} title="Clear selection"><X size={15} aria-hidden /><span className="bulk-word">Clear</span></button>
       </div>
     </div>
   );

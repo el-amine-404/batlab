@@ -57,13 +57,15 @@ def from_text(text):
     text = str(text or "").strip()
     if not text:
         return None
-    url = urllib.parse.unquote(text)
+    url = urllib.parse.unquote_plus(text) if "://" in text else urllib.parse.unquote(text)
     # Google: the place's own point (!3d…!4d…) first: the @… after it is the map's middle, which can be a
     # little off when the map was moved.
     for pattern in (r"!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)", r"@(-?\d+\.\d+),(-?\d+\.\d+)",
                     r"[?&](?:q|ll|sll|daddr|destination|query|center)=(-?\d+\.\d+),\s*(-?\d+\.\d+)",
                     r"[?&]mlat=(-?\d+\.\d+)&mlon=(-?\d+\.\d+)", r"#map=\d+(?:\.\d+)?/(-?\d+\.\d+)/(-?\d+\.\d+)",
-                    r"^geo:(-?\d+\.\d+),(-?\d+\.\d+)"):
+                    r"^geo:(-?\d+\.\d+),(-?\d+\.\d+)",
+                    # Google's search for a point (what a short link to dropped pin leads to): /maps/search/lat, lon
+                    r"/maps/(?:search|place|dir)/(-?\d+\.\d+),\s*(-?\d+\.\d+)"):
         match = re.search(pattern, url)
         if match and _ok(match[1], match[2]):
             return _ok(match[1], match[2])
