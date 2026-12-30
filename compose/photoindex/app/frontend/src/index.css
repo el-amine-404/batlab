@@ -37,12 +37,17 @@ main.wrap { padding-top: var(--space-5); padding-bottom: var(--space-14); }
 .big { font-size: min(var(--text-hero), 15vw); font-weight: var(--weight-semibold); line-height: 0.95; }
 .mid { font-size: var(--text-4xl); font-weight: var(--weight-semibold); line-height: 1; }
 button, .btn { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); min-height: 44px; padding: 0 var(--space-35); cursor: pointer; display: inline-flex; align-items: center; gap: var(--space-2); font-weight: var(--weight-medium); font-size: var(--text-md); text-decoration: none; }
-button:hover, .btn:hover { background: var(--soft); }
+/* Hover only where there is a mouse: a phone keeps :hover on the last thing tapped, which would leave it grey. A tap
+   shows while the finger is down instead. */
+@media (hover: hover) { button:hover, .btn:hover { background: var(--soft); } }
+@media (hover: none) { button:active, .btn:active { background: var(--soft); } }
 button:disabled { opacity: 0.6; cursor: default; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 .primary { background: var(--acc); color: var(--card); border-color: var(--acc); font-weight: var(--weight-semibold); }
 .primary:hover { background: color-mix(in srgb, var(--acc) 88%, var(--ink)); }
-.seg { display: inline-flex; padding: var(--space-1); gap: var(--space-05); border-radius: var(--radius-xl); background: var(--soft); }
+/* A segment never squeezes its words (they would run over each other): wider than the screen, it scrolls sideways. */
+.seg { display: inline-flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; padding: var(--space-1); gap: var(--space-05); border-radius: var(--radius-xl); background: var(--soft); }
+.seg > button { flex: none; white-space: nowrap; }
 .seg button { border: 0; background: none; min-height: 38px; border-radius: var(--radius-md); color: var(--muted); }
 .seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: var(--shadow-xs); }
 .rings { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--space-25); }

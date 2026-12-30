@@ -172,8 +172,9 @@ def search(connection, text="", limit=8):
     return out[:limit]
 
 
-def save(connection, name, lat, lon, error_m, by, private=None):
-    """A place of one's own, or a new point for one of that name. private: None for what its name says."""
+def save(connection, name, lat, lon, error_m, by, private=None, only_new=False):
+    """A place of one's own, or a new point for one of that name (only_new: refused instead, so a place made
+    from the Places page never moves another). private: None for what its name says."""
     from .people import Refused
     ensure(connection)
     name = " ".join(str(name or "").split())[:80]
@@ -188,6 +189,8 @@ def save(connection, name, lat, lon, error_m, by, private=None):
     error_m = min(max(float(error_m or 10), 1.0), 50000.0)
     with db.transaction(connection):
         row = connection.execute("SELECT id FROM saved_places WHERE lower(name) = lower(?)", (name,)).fetchone()
+        if row and only_new:
+            raise Refused(f"There is already a place named {name}: give this one another name, or open that one to move it.")
         if row:
             connection.execute("UPDATE saved_places SET lat = ?, lon = ?, error_m = ?, at = ?, by_whom = ? WHERE id = ?",
                                (*point, error_m, db.now(), by, row[0]))

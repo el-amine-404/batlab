@@ -1141,10 +1141,17 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @api.post("/saved-places", tags=["Where taken"])
     def saved_place_add(body: dict, who=Depends(gate.principal)):
-        """{name, lat, lon, error_m}: a place of one's own, to find by its name next time."""
+        """{name, lat, lon, error_m, private, note, only_new}: a place of one's own, to find by its name next time.
+        only_new (the Places page's New place): refused when one has that name already."""
         private = body.get("private")
-        return people_call(lambda c: myplaces.save(c, body.get("name"), body.get("lat"), body.get("lon"), body.get("error_m", 10), who.name,
-                                                   None if private is None else bool(private)))
+
+        def add(c):
+            made = myplaces.save(c, body.get("name"), body.get("lat"), body.get("lon"), body.get("error_m", 10), who.name,
+                                 None if private is None else bool(private), only_new=bool(body.get("only_new")))
+            if str(body.get("note") or "").strip():
+                myplaces.update(c, made["id"], note=str(body["note"]), by=who.name)
+            return made
+        return people_call(add)
 
     @api.post("/saved-places/{place_id}/edit", tags=["Where taken"])
     def saved_place_edit(place_id: int, body: dict, who=Depends(gate.principal)):

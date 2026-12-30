@@ -94,3 +94,6 @@
 .org-row-text b { font-weight: var(--weight-semibold); }
 .org-row-text .sub { font-size: var(--text-sm); }
 .org-none { margin: 0; }
+
+/* The tick of an organization: as big as the other ticks (a browser's default is 13 px, too small for a finger). */
+.orgs-list li > input[type="checkbox"] { width: 24px; height: 24px; margin: 0; accent-color: var(--acc); flex: none; }

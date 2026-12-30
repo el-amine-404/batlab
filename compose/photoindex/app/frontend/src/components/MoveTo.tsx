@@ -54,12 +54,12 @@ export function MoveTo({ files, busy, onMove }: { files: number[]; busy: boolean
             <input value={text} onChange={(e) => setText(e.target.value)} autoFocus placeholder="Find a folder: any of its words, 2024 family…" aria-label="Find a folder"
               onKeyDown={(e) => { if (e.key === "Enter" && found[0]) setChosen(found[0].path); }} /></label>
           <span className="sub move-list-title">{text.trim() ? `${fmt(found.length)}${found.length === 80 ? "+" : ""} found` : recent().length ? "Used last" : "The themes"}</span>
-          <ul className="move-list" role="listbox" aria-label="Folders">
+          <ul className="move-list" aria-label="Folders">
             {!dirs && !problem && <li className="sub">Loading the folders…</li>}
             {found.map((d) => {
               const cut = d.path.lastIndexOf("/");
               return (
-                <li key={d.path}><button type="button" role="option" aria-selected={false} onClick={() => setChosen(d.path)} title={d.path}>
+                <li key={d.path}><button type="button" onClick={() => setChosen(d.path)} title={d.path}>
                   <Folder size={15} aria-hidden /><span className="move-path">{cut > 0 && <span className="sub">{d.path.slice(0, cut + 1)}</span>}<b>{d.path.slice(cut + 1)}</b></span>
                   <span className="facet-n">{fmt(d.files)}</span></button></li>
               );

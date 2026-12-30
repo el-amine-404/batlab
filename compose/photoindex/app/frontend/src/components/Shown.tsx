@@ -294,7 +294,7 @@ function OnePlace({ id }: { id: number }) {
         <>
           <div className="head">
             <div>
-              <h1 id="place-h" style={{ fontSize: 22, margin: 0 }}>{p.name}</h1>
+              <h1 id="place-h" style={{ fontSize: "var(--text-xl)", margin: 0 }}>{p.name}</h1>
               <div className="sub">{[where(p), `${fmt(p.photos)} ${p.photos === 1 ? "photo" : "photos"}`].filter(Boolean).join(" · ")}</div>
               {p.wikidata && <a className="sub" href={`https://www.wikidata.org/wiki/${p.wikidata}`} target="_blank" rel="noopener noreferrer">A known place: about it <ExternalLink size={12} aria-hidden /></a>}
               {p.note && <p className="note" style={{ whiteSpace: "pre-line" }}>{p.note}</p>}

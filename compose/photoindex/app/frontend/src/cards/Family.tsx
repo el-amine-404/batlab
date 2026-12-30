@@ -78,7 +78,7 @@ export function FamilyPage({ path }: { path: string }) {
         <Crumbs items={[{ label: "People", href: "#/people" }, { label: "Family tree" }]} />
         <div className="head">
           <div>
-            <h1 id="fth" style={{ fontSize: 22, margin: 0 }}>Family tree</h1>
+            <h1 id="fth" style={{ fontSize: "var(--text-xl)", margin: 0 }}>Family tree</h1>
             <div className="sub" style={{ maxWidth: "80ch" }}>
               {data ? <>{data.people.length} people in the family tree, {withPhotos} of them with photos here. </> : null}
               {view === "all" ? "Everyone, by generation: click someone to see them and their close family; Edit to draw new links. " : "Click someone to put them in the middle. "}

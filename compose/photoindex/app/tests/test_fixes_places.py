@@ -107,6 +107,9 @@ class FixesTest(unittest.TestCase):
         self.assertEqual(myplaces.search(self.c)[0]["used"], 1)
         with self.assertRaises(people.Refused):
             myplaces.save(self.c, "", 1, 1, 10, "t")
+        with self.assertRaises(people.Refused):  # made new from the Places page: never moves the one of that name
+            myplaces.save(self.c, "HOUSE TESTVILLE", 1, 1, 10, "t", only_new=True)
+        self.assertEqual(myplaces.search(self.c)[0]["lat"], 45.6)
         myplaces.delete(self.c, found[0]["id"])
         self.assertEqual(myplaces.search(self.c), [])
 

@@ -1,0 +1,127 @@
+{
+ "_": "Pages and states for the design-review skill's designcheck.py (python designcheck.py design-check.json OUT). The password comes from DESIGN_CHECK_PASSWORD; point base at a test copy.",
+ "base": "http://localhost:8791",
+ "login": {
+  "path": "/api/v1/auth/login",
+  "json": {
+   "username": "test"
+  },
+  "password_env": "DESIGN_CHECK_PASSWORD",
+  "cookie": "photoindex_session"
+ },
+ "headers": {
+  "X-Photoindex-Page": "1"
+ },
+ "tokens": "src/tokens.css",
+ "widths": [
+  390,
+  1280
+ ],
+ "themes": [
+  "light",
+  "dark"
+ ],
+ "ignore": [
+  ".maplibregl-map",
+  ".react-flow",
+  ".f3",
+  "canvas"
+ ],
+ "pages": [
+  {
+   "name": "overview",
+   "route": ""
+  },
+  {
+   "name": "overview-more",
+   "route": "",
+   "do": "(async()=>{document.querySelector('.more-menu > button, .more-menu summary, button[aria-label=Menu]')?.click()})()"
+  },
+  {
+   "name": "photos",
+   "route": "#/photos"
+  },
+  {
+   "name": "photos-picked",
+   "route": "#/photos",
+   "do": "(async()=>{for(let i=0;i<10&&!document.querySelector('.bulk');i++){const b=[...document.querySelectorAll('.photo-grid .pick-box')]; b[0]?.click(); await new Promise(r=>setTimeout(r,150)); b[3]?.click(); await new Promise(r=>setTimeout(r,400));}})()"
+  },
+  {
+   "name": "photos-move",
+   "route": "#/photos",
+   "do": "(async()=>{document.querySelector('.photo-grid .pick-box')?.click(); await new Promise(r=>setTimeout(r,400)); [...document.querySelectorAll('.bulk button')].find(b=>/Move/.test(b.textContent))?.click()})()",
+   "wait": 1800
+  },
+  {
+   "name": "photo-open",
+   "route": "#/photos",
+   "do": "(async()=>{document.querySelector('.photo-grid .photo-cell')?.click()})()",
+   "wait": 2500
+  },
+  {
+   "name": "photos-list",
+   "route": "#/photos",
+   "do": "(async()=>{[...document.querySelectorAll('button')].find(b=>/^List$/.test(b.textContent.trim()) || b.getAttribute('aria-label')==='List')?.click()})()"
+  },
+  {
+   "name": "map",
+   "route": "#/map"
+  },
+  {
+   "name": "timeline",
+   "route": "#/time"
+  },
+  {
+   "name": "people",
+   "route": "#/people"
+  },
+  {
+   "name": "person",
+   "route": "#/people",
+   "do": "(async()=>{document.querySelector('main a[href^=\"#/people/\"]')?.click()})()",
+   "wait": 2000
+  },
+  {
+   "name": "myplaces",
+   "route": "#/my-places"
+  },
+  {
+   "name": "myplaces-edit",
+   "route": "#/my-places",
+   "do": "(async()=>{document.querySelector('button[aria-label^=Change]')?.click()})()",
+   "wait": 2000
+  },
+  {
+   "name": "myplaces-new",
+   "route": "#/my-places",
+   "do": "(async()=>{[...document.querySelectorAll('button')].find(b=>/New place/.test(b.textContent))?.click()})()",
+   "wait": 2000
+  },
+  {
+   "name": "shown",
+   "route": "#/places"
+  },
+  {
+   "name": "tree",
+   "route": "#/tree"
+  },
+  {
+   "name": "circles",
+   "route": "#/circles"
+  },
+  {
+   "name": "duplicates",
+   "route": "#/duplicates"
+  },
+  {
+   "name": "health",
+   "route": "#/health"
+  },
+  {
+   "name": "device",
+   "route": "#/photos",
+   "do": "(async()=>{location.hash='#/devices/'+encodeURIComponent((await (await fetch('/api/v1/cameras',{headers:{'X-Photoindex-Page':'1'}})).json())[0].camera)})()",
+   "wait": 2500
+  }
+ ]
+}

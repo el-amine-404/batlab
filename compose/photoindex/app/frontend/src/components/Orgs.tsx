@@ -650,7 +650,7 @@ export function OrganizationsPage({ admin }: { admin: boolean }) {
           {chosen.map((c) => <span key={c.id} className="tree-chip">{c.name}<button type="button" className="icon-btn" aria-label={`Not ${c.name}`} onClick={() => toggle(c)}><X size={12} /></button></span>)}
           <label className="sub">From <input value={since} onChange={(e) => setSince(e.target.value.trim())} maxLength={7} placeholder="2015 or 2015-09" aria-invalid={!DATE.test(since)} /></label>
           <label className="sub">To <input value={until} onChange={(e) => setUntil(e.target.value.trim())} maxLength={7} placeholder="2018" aria-invalid={!DATE.test(until)} /></label>
-          <label className="sub"><input type="checkbox" checked={unknown} onChange={(e) => setUnknown(e.target.checked)} /> also those with no dates said</label>
+          <label className="pick-row sub"><input type="checkbox" checked={unknown} onChange={(e) => setUnknown(e.target.checked)} /> also those with no dates said</label>
           <button className="btn small primary" onClick={ask} disabled={!chosen.length || !datesOk || found === "asking"}><Users size={14} aria-hidden />Show who</button>
         </div>
         {found === "asking" && <Skeleton height={80} />}

@@ -70,3 +70,9 @@
 .editor-foot .danger-text { margin-left: auto; }
 .btn.danger-text { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); background: none; }
 .btn.danger-text:hover { background: color-mix(in srgb, var(--bad) 12%, transparent); }
+
+/* A new place: the search row above its map. */
+.my-place-find { display: flex; gap: var(--space-2); align-items: center; margin: var(--space-2) 0; }
+.my-place-find .tree-search-box { flex: 1 1 auto; }
+.my-place-new { margin-top: var(--space-4); }
+.my-place-new .editor-foot .sub { align-self: center; }

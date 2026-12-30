@@ -337,12 +337,12 @@ function Facets({ facets, q, onToggle }: { facets: Facet[]; q: URLSearchParams; 
           </span>
         );
         return (
-          <details key={f.key} className="facet-group" open={on.length > 0 || ["kind", "place", "date", "faces"].includes(f.key)}>
+          // The tip sits over the header, not in it: a button inside a <summary> (itself a button) is two controls in one.
+          <div key={f.key} className={`facet-slot${info?.hint || values.some((v) => v.hint) ? " tipped" : ""}`}>
+          <details className="facet-group" open={on.length > 0 || ["kind", "place", "date", "faces"].includes(f.key)}>
             <summary>
               <Icon size={16} aria-hidden className="facet-icon" />
               <span className="facet-title">{info?.label ?? f.key}<span className="facet-chosen">{chosen.join(", ")}</span></span>
-              {(info?.hint || values.some((v) => v.hint)) && <span className="facet-about" onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>
-                <Tip text={about} label={info?.label ?? f.key} size={14} /></span>}
               <ChevronDown size={16} className="facet-open" aria-hidden />
             </summary>
             <div className="facet-chips" role="group" aria-label={info?.label ?? f.key}>
@@ -355,6 +355,8 @@ function Facets({ facets, q, onToggle }: { facets: Facet[]; q: URLSearchParams; 
               ))}
             </div>
           </details>
+          {(info?.hint || values.some((v) => v.hint)) && <span className="facet-about"><Tip text={about} label={info?.label ?? f.key} size={14} /></span>}
+          </div>
         );
       })}
     </div>

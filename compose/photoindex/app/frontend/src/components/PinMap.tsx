@@ -55,8 +55,9 @@ function style(dark: boolean, p: Palette, pin: Pin | null, cone: Cone | null | u
   }, layer);
 }
 
-export default function PinMap({ pin, dark, p, onPick, nearZoom, cone }: {
+export default function PinMap({ pin, dark, p, onPick, nearZoom, cone, around }: {
   pin: Pin | null; dark: boolean; p: Palette; onPick?: (lat: number, lon: number, zoom: number) => void; nearZoom?: number; cone?: Cone | null;
+  around?: { lat: number; lon: number; zoom: number }; // where to look while there is no pin yet
 }) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
@@ -72,7 +73,7 @@ export default function PinMap({ pin, dark, p, onPick, nearZoom, cone }: {
     if (!box.current) return;
     const made = new maplibregl.Map({
       container: box.current, style: style(dark, p, pin, cone, layerNow.current), attributionControl: { compact: true },
-      center: pin ? [pin.lon, pin.lat] : [2, 30], zoom: pin ? (nearZoom ?? zoomFor(pin.error_m)) : 1.5, maxZoom: 19,
+      center: pin ? [pin.lon, pin.lat] : around ? [around.lon, around.lat] : [2, 30], zoom: pin ? (nearZoom ?? zoomFor(pin.error_m)) : around?.zoom ?? 1.5, maxZoom: 19,
       dragRotate: false, pitchWithRotate: false, fadeDuration: 0,
     });
     made.touchZoomRotate.disableRotation();

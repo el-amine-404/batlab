@@ -28,9 +28,12 @@
   background: linear-gradient(rgb(0 0 0 / .32), transparent); opacity: 0; transition: opacity var(--duration-base); }
 .photo-grid li:hover .photo-wrap::before, .photos-picking .photo-wrap::before { opacity: 1; }
 /* Picked: the picture drawn in from the edge, an accent ring and a filled tick. */
-.photo-grid li.picked .photo-wrap { box-shadow: 0 0 0 2.5px var(--acc); }
+/* The ring inside the picture's edge (an outline drawn in by its own width): a ring outside it would be cut by the
+   cell, which clips its painting (content-visibility). */
+.photo-grid li.picked .photo-wrap { outline: 3px solid var(--acc); outline-offset: -3px; }
 .photo-grid li.picked .photo-cell img { transform: scale(.9); border-radius: var(--radius-lg); }
 .pick-box, .open-box, .turn-box button, .row-turn button { min-height: 0; border: 0; padding: 0; display: grid; place-items: center; cursor: pointer; color: #fff; }
+.pick-box, .pick-box:hover { background: none; }
 .pick-box { position: absolute; z-index: 2; left: 0; top: 0; width: 44px; height: 44px; background: none; opacity: 0; transition: opacity var(--duration-fast); }
 .pick-dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; border: 2px solid #fff; background: rgb(0 0 0 / .18);
   box-shadow: 0 1px 4px rgb(0 0 0 / .35); transition: background var(--duration-fast), border-color var(--duration-fast), transform var(--duration-fast); }
@@ -146,7 +149,7 @@
 .bulk-row input[type="number"] { width: 72px; }
 .bulk-people input { width: 100%; }
 .bulk-names { max-height: 220px; overflow: auto; }
-@media (max-width: 640px) { .bulk-word { display: none; } .bulk-bar { gap: var(--space-1); padding: var(--space-15); } .bulk-bar .btn { padding: 0; width: 40px; justify-content: center; } .bulk-n { font-size: var(--text-md); }
+@media (max-width: 640px) { .bulk-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } .bulk-bar { gap: var(--space-1); padding: var(--space-15); } .bulk-bar .btn { padding: 0; width: 40px; justify-content: center; } .bulk-n { font-size: var(--text-md); }
 }
 main:has(.bulk) .photos-foot { padding-bottom: var(--space-20); }
 /* The folders: each level under its parent, with a line down its left; a long name on two lines, whole on hover. */
@@ -176,7 +179,7 @@ main:has(.bulk) .photos-foot { padding-bottom: var(--space-20); }
 .photo-row-pick { width: 30px; }
 .photo-row-name { display: block; font-weight: var(--weight-medium); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .photo-row-marks { display: none; }
-.photo-row.picked { background: color-mix(in srgb, var(--acc) 12%, transparent); }
+.photo-row.picked { background: var(--accsoft); } /* the softer fill: warning text on it keeps 4.5:1 */
 .photo-row-pic { display: flex; align-items: center; gap: var(--space-2); }
 .row-turn { margin-left: 0; display: inline-flex; gap: var(--space-05); padding: var(--space-05); border-radius: var(--radius-full); background: rgb(20 20 24 / .55); }
 .row-turn button { width: 26px; height: 26px; border-radius: var(--radius-full); background: none; }
@@ -283,3 +286,19 @@ main:has(.bulk) .photos-foot { padding-bottom: var(--space-20); }
 .move-from { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-25); border-radius: var(--radius-full); background: var(--soft); font-size: var(--text-sm); max-width: 100%; overflow-wrap: anywhere; }
 .move-from.to { background: var(--accsoft); font-weight: var(--weight-semibold); }
 .move-plan-note { flex-basis: 100%; font-size: var(--text-sm); }
+
+/* A narrow phone: the count on its own line, the buttons sharing the row below (they no longer cover it). */
+@media (max-width: 440px) {
+  .bulk-bar { flex-wrap: wrap; row-gap: var(--space-15); }
+  .bulk-n { flex: 1 0 100%; padding: 0 var(--space-1); }
+  .bulk-bar .btn { flex: 1 1 0; width: auto; min-width: 0; }
+}
+
+/* A filter group's tip: over the right of its header, beside the arrow (not inside the header's button). */
+.facet-slot { position: relative; }
+.facet-slot > .facet-about { position: absolute; top: var(--space-05); right: 26px; height: 44px; display: flex; align-items: center; }
+.facet-slot.tipped .facet-open { margin-left: 34px; }
+/* A phone: the open button big enough for a finger. */
+@media (hover: none) { .open-box { width: 40px; height: 40px; right: 4px; top: 4px; } }
+
+.photo-row td > input.round-check { width: 24px; height: 24px; }

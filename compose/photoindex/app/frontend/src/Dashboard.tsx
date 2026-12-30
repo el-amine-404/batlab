@@ -200,18 +200,18 @@ function Totals({ o }: { o: Overview | null }) {
   const perVideo = o && o.videos ? (o.video_hours * 3600) / o.videos : 0;
   return (
     <section id="overview" className="row" aria-label="Totals">
-      <div className="card" style={{ flex: "2 1 460px", display: "flex", flexDirection: "column", gap: 18 }}>
+      <div className="card" style={{ flex: "2 1 460px", display: "flex", flexDirection: "column", gap: "var(--space-5)" }}>
         <div className="head" style={{ margin: 0 }}>
-          <span className="sub" style={{ fontSize: 15 }}>In the library</span>
+          <span className="sub" style={{ fontSize: "var(--text-md)" }}>In the library</span>
           {o?.first_year && <span className="sub">{o.first_year} to {o.last_year}</span>}
         </div>
         <div><div className="big"><Count value={o?.files} /></div><div className="sub" style={{ marginTop: 6 }}>photos and videos</div></div>
         <div>
-          <div style={{ display: "flex", gap: 3, height: 12 }} aria-hidden>
+          <div style={{ display: "flex", gap: "var(--space-1)", height: 12 }} aria-hidden>
             <span style={{ width: `${photoPct}%`, background: "var(--acc)", borderRadius: 99, transition: "width 1s" }} />
             <span style={{ width: `${100 - photoPct}%`, background: "var(--acc2)", borderRadius: 99, transition: "width 1s" }} />
           </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 28px", marginTop: 12, fontSize: 15 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-2) var(--space-6)", marginTop: "var(--space-3)", fontSize: "var(--text-md)" }}>
             <span><b><Count value={o?.photos} /></b> <span className="sub">photos · {Math.round(photoPct)} %</span></span>
             <span><b><Count value={o?.videos} /></b> <span className="sub">videos · {o ? 100 - Math.round(photoPct) : 0} %</span></span>
           </div>
@@ -219,12 +219,12 @@ function Totals({ o }: { o: Overview | null }) {
       </div>
       <div style={{ flex: "1 1 300px", display: "flex", flexDirection: "column", gap: 16 }}>
         <div className="card" style={{ flex: 1 }}>
-          <div className="sub" style={{ fontSize: 15 }}>Size on disk</div>
+          <div className="sub" style={{ fontSize: "var(--text-md)" }}>Size on disk</div>
           <div style={{ marginTop: 6 }}><Count className="mid" value={o ? o.bytes / 1e9 : undefined} digits={1} /> <b className="sub">GB</b></div>
           <div className="note" style={{ marginTop: 6 }}>Videos are {videoShare} % of it</div>
         </div>
         <div className="card" style={{ flex: 1 }}>
-          <div className="sub" style={{ fontSize: 15 }}>Video</div>
+          <div className="sub" style={{ fontSize: "var(--text-md)" }}>Video</div>
           <div style={{ marginTop: 6 }}><Count className="mid" value={o?.video_hours} digits={1} /> <b className="sub">hours</b></div>
           <div className="note" style={{ marginTop: 6 }}>
             {perVideo >= 60 ? `${Math.floor(perVideo / 60)} min ${Math.round(perVideo % 60)} s` : `${Math.round(perVideo)} s`} per video on average

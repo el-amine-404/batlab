@@ -104,7 +104,7 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
             {spot ? (
               <>
                 <div className="head" style={{ margin: 0 }}>
-                  <b style={{ fontSize: 17 }}>{spots.data!.towns[spot[9]] || "This place"}</b>
+                  <b style={{ fontSize: "var(--text-base)" }}>{spots.data!.towns[spot[9]] || "This place"}</b>
                   <button onClick={() => setSelected(null)} aria-label="Back to the top places" style={{ width: 40, padding: 0, justifyContent: "center" }}><X size={18} aria-hidden /></button>
                 </div>
                 <div className="sub">
