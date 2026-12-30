@@ -86,16 +86,37 @@
    "route": "#/my-places"
   },
   {
+   "name": "myplaces-new",
+   "route": "#/my-places",
+   "do": "(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms));[...document.querySelectorAll('button')].find(b=>/New place/.test(b.textContent))?.click(); await w(900); const c=document.querySelector('.my-place-new'); const i=c.querySelector('input[aria-label=\"Find the place\"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'45.51, -7.26'); i.dispatchEvent(new Event('input',{bubbles:true})); await w(50); c.querySelector('form.my-place-find').requestSubmit(); await w(900); [...c.querySelectorAll('.kind-card')].find(b=>/home/i.test(b.textContent))?.click(); await w(900); [...c.querySelectorAll('.kind-choices .fchip')].find(b=>/family/i.test(b.textContent))?.click(); await w(600);})()",
+   "wait": 1500,
+   "full": true
+  },
+  {
    "name": "myplaces-edit",
    "route": "#/my-places",
    "do": "(async()=>{document.querySelector('button[aria-label^=Change]')?.click()})()",
-   "wait": 2000
+   "wait": 2000,
+   "full": true
   },
   {
-   "name": "myplaces-new",
+   "name": "myplaces-tidy",
    "route": "#/my-places",
-   "do": "(async()=>{[...document.querySelectorAll('button')].find(b=>/New place/.test(b.textContent))?.click()})()",
-   "wait": 2000
+   "do": "(async()=>{[...document.querySelectorAll('button')].find(b=>/Sort them/.test(b.textContent))?.click()})()",
+   "wait": 2500,
+   "full": true
+  },
+  {
+   "name": "myplaces-export",
+   "route": "#/my-places",
+   "do": "(async()=>{[...document.querySelectorAll('.export-menu > button')][0]?.click()})()",
+   "wait": 600
+  },
+  {
+   "name": "overview-webp",
+   "route": "",
+   "do": "(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms)); document.querySelector('#coverage')?.scrollIntoView(); await w(1500); [...document.querySelectorAll('.ring')].find(b=>/Videos/.test(b.textContent))?.click()})()",
+   "wait": 1500
   },
   {
    "name": "shown",

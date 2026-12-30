@@ -10,7 +10,9 @@ export default defineConfig({
   worker: { format: "es" },
   build: {
     outDir: "dist",
-    sourcemap: process.env.MAPS === "1",
+    // Source maps beside the files: fetched only by a browser's developer tools (the code is public anyway),
+    // so errors there name the real file and line. MAPS=0 leaves them out.
+    sourcemap: process.env.MAPS !== "0",
     chunkSizeWarningLimit: 1600,
     rollupOptions: {
       output: {

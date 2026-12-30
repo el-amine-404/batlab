@@ -253,6 +253,24 @@ def small_webp(cache, file_id, data, quarters=0):
     return out
 
 
+def _folder_bytes(folder, end):
+    try:
+        with os.scandir(folder) as found:
+            return sum(e.stat().st_size for e in found if e.name.endswith(end) and e.is_file())
+    except OSError:
+        return 0
+
+
+def webp_status(connection, cache):
+    """How many photos and videos have their small WebP picture, how many are waiting, and how much room the
+    WebP pictures take: {made, waiting, total, bytes, folder}."""
+    ids = [r[0] for r in connection.execute("SELECT id FROM files WHERE present = 1 AND kind IN ('photo', 'video')")]
+    folder = os.path.join(cache, "webp")
+    have = set(os.listdir(folder)) if os.path.isdir(folder) else set()
+    made = sum(1 for i in ids if f"{i}-0.webp" in have)
+    return {"made": made, "waiting": len(ids) - made, "total": len(ids), "bytes": _folder_bytes(folder, ".webp"), "folder": folder}
+
+
 def prepare_thumbnails(connection, library, cache, gate=None, progress=None, should_stop=None, log=None):
     """Cuts the small picture of every photo and video that has none yet (the JPEG and its WebP), so the page never
     waits for the disk. A file that can't be read is counted and skipped; the page tries it again when someone looks."""

@@ -285,6 +285,36 @@ def _used(folder):
         return 0
 
 
+def status(connection, copies):
+    """The videos and their copies for the browser: {videos, plays_as_stored, made, waiting, not_checked, bytes,
+    most_bytes, folder}. What each needs is what the nightly run noted (needs.json); one not noted yet is counted
+    as not checked."""
+    rows = connection.execute("SELECT id, size, mtime_ns FROM files WHERE present = 1 AND kind = 'video'").fetchall()
+    try:
+        with open(os.path.join(copies.folder, "needs.json")) as f:
+            notes = json.load(f)
+    except (OSError, ValueError):
+        notes = {}
+    try:
+        have = set(os.listdir(copies.folder))
+    except OSError:
+        have = set()
+    out = {"videos": len(rows), "plays_as_stored": 0, "made": 0, "waiting": 0, "not_checked": 0, "bytes": _used(copies.folder),
+           "most_bytes": copies.most_bytes, "folder": copies.folder}
+    for file_id, size, mtime_ns in rows:
+        stamp = f"{size}-{mtime_ns}"
+        need = notes.get(f"{file_id}:{stamp}")
+        if need is None:
+            out["not_checked"] += 1
+        elif not need:
+            out["plays_as_stored"] += 1
+        elif f"{int(file_id)}-{stamp}.mp4" in have:
+            out["made"] += 1
+        else:
+            out["waiting"] += 1
+    return out
+
+
 def prepare(connection, library, copies, gate, progress, should_stop, log=log, seconds=PREP_SECONDS, probe_=probe):
     """Makes the copies of the videos that need one, newest first, for at most `seconds` of work a night (the
     rest in the next nights), while the copies take less than FULL of the space they may take; each paused

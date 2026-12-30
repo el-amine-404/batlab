@@ -240,7 +240,8 @@ function Totals({ o }: { o: Overview | null }) {
 const C = 2 * Math.PI * 44;
 
 function RingButton({ r, total, selected, onClick, p }: { r: Ring; total: number; selected: boolean; onClick: () => void; p: Palette }) {
-  const pct = total ? (100 * r.count) / total : 0;
+  const all = r.total ?? total;
+  const pct = all ? (100 * r.count) / all : 0;
   const [drawn, setDrawn] = useState(reduceMotion() ? pct : 0);
   useEffect(() => {
     const frame = requestAnimationFrame(() => requestAnimationFrame(() => setDrawn(pct)));
@@ -342,9 +343,11 @@ function Coverage({ rings, total, p }: { rings: Ring[] | null; total: number; p:
       <div className="rings">
         {rings.map((x) => <RingButton key={x.key} r={x} total={total} p={p} selected={x.key === r.key} onClick={() => setSelected(x.key)} />)}
       </div>
-      <div aria-live="polite" style={{ borderTop: "1px solid var(--line)", marginTop: 18, paddingTop: 18 }}>
-        <div className="head" style={{ margin: 0 }}><h3>{r.title}</h3><span className="sub n">{fmt(total)} photos and videos</span></div>
-        <p className="sub" style={{ margin: "4px 0 0", maxWidth: "70ch" }}>{r.note}</p>
+      <div aria-live="polite" className="ring-detail">
+        <div className="head" style={{ margin: 0 }}><h3>{r.title}</h3><span className="sub n">{r.key === "play" ? `${fmt(r.total ?? 0)} videos` : `${fmt(r.total ?? total)} photos and videos`}</span></div>
+        <p className="sub" style={{ margin: "var(--space-1) 0 0", maxWidth: "70ch" }}>{r.note}</p>
+        {r.where && <p className="ring-where"><span className="sub">Kept in</span> <span className="with-copy"><code>{r.where.folder}</code><CopyPath path={r.where.folder} root="" /></span>
+          <span className="sub"> · {r.where.size}{r.where.most ? ` of at most ${r.where.most}` : ""}</span></p>}
         <Breakdown parts={parts} p={p} title={r.title} />
         {r.fix && <FixTable key={r.key} what={r.key as "gps" | "date"} />}
       </div>

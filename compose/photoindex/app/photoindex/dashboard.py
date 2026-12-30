@@ -182,6 +182,11 @@ def use_borders(found):
     _borders = found
 
 
+def borders():
+    """The border files in use (borders.Borders), or None."""
+    return _borders
+
+
 def town_name(lat, lon):
     """The commune the point is in where the border files reach; elsewhere the nearest big town (GeoNames),
     which put a village 60 km out under the city's name."""

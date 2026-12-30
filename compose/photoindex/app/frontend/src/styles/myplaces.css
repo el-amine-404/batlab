@@ -76,3 +76,55 @@
 .my-place-find .tree-search-box { flex: 1 1 auto; }
 .my-place-new { margin-top: var(--space-4); }
 .my-place-new .editor-foot .sub { align-self: center; }
+
+/* Your places, grouped: Homes · Testville, then Out and about · …; a place seen on the map stands out. */
+.my-places-group { margin-top: var(--space-5); }
+.my-places-group-head { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-1); padding: 0 var(--space-1);
+  font-size: var(--text-sm); font-weight: var(--weight-bold); color: var(--ink); }
+.my-places-group-head span:not(.n) { color: var(--muted); font-weight: var(--weight-semibold); }
+.my-places-group-head .n { margin-left: auto; font-size: var(--text-xs); padding: 1px var(--space-2); border-radius: var(--radius-full); background: var(--soft); color: var(--muted); }
+.my-place.seen { background: var(--accsoft); border-radius: var(--radius-lg); }
+.my-place-main { border-radius: var(--radius-md); }
+.my-place-main:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.my-place-slot { list-style: none; }
+.my-places-tidy-ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-3) 0 0; padding: var(--space-25) var(--space-3);
+  border-radius: var(--radius-xl); background: var(--accsoft); font-size: var(--text-sm); }
+.my-places-tidy-ask > span { flex: 1 1 280px; }
+.my-places-tidy-ask > svg { color: var(--acc); flex: none; }
+
+/* Export: one button, its two files in a menu. */
+.export-menu [role="menu"] { top: calc(100% + var(--space-1)); min-width: 280px; display: grid; gap: var(--space-05); }
+.export-menu [role="menuitem"] { display: grid; gap: var(--space-05); padding: var(--space-2) var(--space-25); border-radius: var(--radius-md); color: var(--ink); text-decoration: none; }
+.export-menu [role="menuitem"]:hover, .export-menu [role="menuitem"]:focus-visible { background: var(--soft); }
+.export-menu .sub { font-size: var(--text-xs); }
+
+/* What it is: the kinds as cards with their icons, by group. */
+.kind-group { display: grid; gap: var(--space-15); }
+.kind-group-name { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .05em; font-weight: var(--weight-bold); }
+.kind-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-15); }
+.kind-card { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: var(--space-2) var(--space-25); border-radius: var(--radius-lg);
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
+.kind-card svg { color: var(--muted); flex: none; }
+.kind-card.on { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc) inset; background: var(--accsoft); }
+.kind-card.on svg { color: var(--acc); }
+.kind-fields, .address-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space-3); }
+.kind-fields .kind-field-wide { grid-column: 1 / -1; }
+.kind-choices { display: flex; flex-wrap: wrap; gap: var(--space-15); }
+.kind-choices .fchip { min-height: 36px; }
+.made-name { margin: 0; display: grid; gap: var(--space-05); font-size: var(--text-base); }
+.made-name .sub { font-size: var(--text-xs); }
+.name-mode { justify-self: start; }
+
+/* Sort your places: one line each, the kind chosen, the name it had and the one it gets. */
+.my-tidy { margin-top: var(--space-3); }
+.my-tidy-about { margin: var(--space-3) 0 0; }
+.my-tidy-list { list-style: none; margin: var(--space-2) 0 var(--space-3); padding: 0; display: grid; }
+.my-tidy-list li { display: grid; grid-template-columns: auto minmax(150px, 210px) 1fr; gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
+.my-tidy-list select { font: inherit; font-size: var(--text-sm); min-height: 40px; padding: 0 var(--space-2); border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.my-tidy-names { display: grid; gap: var(--space-05); min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) { .my-tidy-list li { grid-template-columns: auto 1fr; } .my-tidy-names { grid-column: 2; } }
+.my-tidy-list input[type="checkbox"] { width: 24px; height: 24px; margin: 0; accent-color: var(--acc); }
+/* The search box inside a form: the box is the field; its input has no second border or background. */
+.my-place-form .tree-search-box input { border: 0; background: none; min-height: 40px; padding: 0; outline: none; }
+.my-place-form .tree-search-box:focus-within { outline: 2px solid var(--acc); outline-offset: 1px; }
+.my-places .my-places-group-head { font-size: var(--text-sm); }

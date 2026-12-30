@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import addfaces, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
+from . import address, addfaces, placetypes, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -148,9 +148,52 @@ def create_app(settings, schedule=True) -> FastAPI:
     def overview():
         return snap().overview()
 
+    def shown_folder(folder):
+        """A cache folder as lab2 names it (/mnt/…/photoindex/cache/play), not as the container does."""
+        config = os.path.dirname(os.path.dirname(settings.thumb_cache))
+        return settings.host_config + folder[len(config):] if settings.host_config and folder.startswith(config) else folder
+
+    def gb(n):
+        return f"{n / 1e9:.1f} GB" if n >= 1e8 else f"{n / 1e6:.0f} MB"
+
     @api.get("/coverage", tags=["Library"])
     def coverage():
-        return snap().coverage()
+        """The rings of How complete the index is: the index's own, then the small pictures (WebP) and the videos'
+        copies for the browser, each with where they are kept and how much room they take."""
+        rings = list(snap().coverage())
+        try:
+            webp, video = people_call(lambda c: (faces.webp_status(c, settings.thumb_cache), play.status(c, copies)))
+        except Exception:  # noqa: BLE001 - the index's rings still show when a cache can't be read
+            log.exception("cache rings")
+            return rings
+        total = webp["total"]
+        rings.append({
+            "key": "webp", "label": "Small pictures", "hint": "WebP, for the grid", "count": webp["made"], "total": total,
+            "title": "Every small picture made" if not webp["waiting"] else f"{webp['waiting']:,} small pictures to make",
+            "note": "The grid's pictures as WebP, a third smaller than JPEG: made ahead each night, so a page never waits for one.",
+            "where": {"folder": shown_folder(webp["folder"]), "bytes": webp["bytes"], "size": gb(webp["bytes"])},
+            "parts": [{"key": "made", "label": "Made", "count": webp["made"], "hint": "Ready to show",
+                       "pct": round(100 * webp["made"] / total, 1) if total else 0},
+                      {"key": "waiting", "label": "Waiting", "count": webp["waiting"], "hint": "Made in the next run, or when first seen",
+                       "pct": round(100 * webp["waiting"] / total, 1) if total else 0}]})
+        videos = video["videos"]
+        ready = video["plays_as_stored"] + video["made"]
+        rings.append({
+            "key": "play", "label": "Videos", "hint": "play in every browser", "count": ready, "total": videos,
+            "title": (f"{video['waiting']:,} videos to copy for the browser" if video["waiting"] else
+                      f"{video['not_checked']:,} videos not checked yet" if video["not_checked"] else "Every video plays in every browser"),
+            "note": "iPhone videos (HEVC), MOV and AVI files don't play in Firefox or Chrome on a laptop: a copy in H.264 MP4 is "
+                    "made once on lab2, outside the library, at most "
+                    f"{gb(video['most_bytes'])} (the least watched go first). Made each night, paused when lab2 is hot.",
+            "where": {"folder": shown_folder(video["folder"]), "bytes": video["bytes"], "size": gb(video["bytes"]),
+                      "most": gb(video["most_bytes"])},
+            "parts": [{"key": key, "label": label, "count": video[field], "hint": hint,
+                       "pct": round(100 * video[field] / videos, 1) if videos else 0}
+                      for key, label, field, hint in (("stored", "Play as they are", "plays_as_stored", "H.264 MP4 already"),
+                                                      ("made", "Copy made", "made", "An MP4 copy on lab2"),
+                                                      ("waiting", "Copy to make", "waiting", "In the next nights"),
+                                                      ("never", "Not checked yet", "not_checked", "In the next run"))]})
+        return rings
 
     @api.get("/fix/{what}", tags=["Library"])
     def fix_folders(what: str):
@@ -1134,6 +1177,53 @@ def create_app(settings, schedule=True) -> FastAPI:
                 out["problem"] = f"Wikipedia and OpenStreetMap couldn't be asked (is the internet down on lab2?): {error}"
         return out
 
+    @api.get("/place-types", tags=["Where taken"])
+    def place_types():
+        """The kinds of places of one's own (a home, a stay, nature, …): their fields, address parts, icons and groups,
+        to draw the form from."""
+        return placetypes.catalogue()
+
+    @api.post("/place-types/name", tags=["Where taken"])
+    def place_type_name(body: dict):
+        """{kind, details}: the name its kind's rule gives, whether it is private by default, and its icon."""
+        kind = str(body.get("kind") or "")
+        spec = placetypes.KINDS.get(kind)
+        if spec is None:
+            raise HTTPException(422, "No such kind of place.")
+        details = placetypes.clean(kind, body.get("details"))
+        return {"name": placetypes.name(kind, details), "private": placetypes.private(kind, details), "icon": spec.icon_for(details),
+                "details": details}
+
+    @api.get("/where/address", tags=["Where taken"])
+    def where_address(lat: float, lon: float, kind: str = ""):
+        """The address of a point from lab2's map and border files (nothing asked elsewhere): street, number,
+        district, village, town, region, country, the named things near it; with kind, also that kind's details
+        filled from it."""
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise HTTPException(422, "That isn't a place on Earth.")
+        found = address.at(lat, lon, maps.get("detail"), dashboard.borders())
+        return {**found, "details": placetypes.fill(kind, found) if kind in placetypes.KINDS else {}}
+
+    @api.get("/saved-places/tidy", tags=["Where taken"])
+    def saved_places_tidy():
+        """For each place of one's own: its kind (or a guess from its name), its details (filled from the map
+        where empty) and the name its kind's rule gives, to be checked and applied one by one. Nothing changes."""
+        places = people_call(lambda c: myplaces.search(c, "", 100000))
+        out = []
+        for place in places:
+            kind, details = place["kind"], dict(place["details"])
+            guessed = not kind
+            if guessed:
+                kind, details = placetypes.guess(place["name"], place["private"])
+            if not kind:
+                out.append({"id": place["id"], "name": place["name"], "kind": "", "details": {}, "suggested": "", "guessed": True})
+                continue
+            found = address.at(place["lat"], place["lon"], maps.get("detail"), dashboard.borders())
+            filled = {**placetypes.fill(kind, found), **{k: v for k, v in details.items() if v}}
+            out.append({"id": place["id"], "name": place["name"], "kind": kind, "details": placetypes.clean(kind, filled),
+                        "suggested": placetypes.name(kind, filled), "guessed": guessed})
+        return out
+
     @api.get("/saved-places", tags=["Where taken"])
     def saved_places(q: str = ""):
         """One's own places (home, a family house), the most used first."""
@@ -1147,7 +1237,8 @@ def create_app(settings, schedule=True) -> FastAPI:
 
         def add(c):
             made = myplaces.save(c, body.get("name"), body.get("lat"), body.get("lon"), body.get("error_m", 10), who.name,
-                                 None if private is None else bool(private), only_new=bool(body.get("only_new")))
+                                 None if private is None else bool(private), only_new=bool(body.get("only_new")),
+                                 kind=str(body.get("kind") or ""), details=body.get("details"), auto_name=bool(body.get("auto_name")))
             if str(body.get("note") or "").strip():
                 myplaces.update(c, made["id"], note=str(body["note"]), by=who.name)
             return made
@@ -1155,11 +1246,13 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @api.post("/saved-places/{place_id}/edit", tags=["Where taken"])
     def saved_place_edit(place_id: int, body: dict, who=Depends(gate.principal)):
-        """{name?, note?, lat?, lon?, error_m?, private?}: changes a place of one's own (private: only its town goes
-        into the photos)."""
-        private = body.get("private")
+        """{name?, note?, lat?, lon?, error_m?, private?, kind?, details?, auto_name?}: changes a place of one's own
+        (private: only its town goes into the photos; auto_name: its name made by its kind's rule)."""
+        private, auto = body.get("private"), body.get("auto_name")
         return people_call(lambda c: myplaces.update(c, place_id, body.get("name"), body.get("note"), body.get("lat"), body.get("lon"),
-                                                     body.get("error_m"), who.name, None if private is None else bool(private)))
+                                                     body.get("error_m"), who.name, None if private is None else bool(private),
+                                                     kind=body.get("kind"), details=body.get("details"),
+                                                     auto_name=None if auto is None else bool(auto)))
 
     @api.get("/saved-places/{place_id}/names", tags=["Where taken"])
     def saved_place_names(place_id: int, online: bool = False):

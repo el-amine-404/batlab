@@ -51,6 +51,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .seg button { border: 0; background: none; min-height: 38px; border-radius: var(--radius-md); color: var(--muted); }
 .seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: var(--shadow-xs); }
 .rings { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--space-25); }
+.ring-detail { border-top: 1px solid var(--line); margin-top: var(--space-5); padding-top: var(--space-5); }
+.ring-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin: var(--space-2) 0 0; font-size: var(--text-sm); }
+.ring-where code { font-size: var(--text-xs); padding: var(--space-05) var(--space-15); border-radius: var(--radius-sm); background: var(--soft); overflow-wrap: anywhere; }
 .ring { flex-direction: column; justify-content: flex-start; gap: var(--space-2); padding: var(--space-35) var(--space-2) var(--space-3); border-radius: var(--radius-3xl); border: 1px solid transparent; background: none; text-align: center; min-height: 0; }
 .ring[aria-pressed="true"] { background: var(--soft); border-color: var(--line); }
 .ring svg { width: 104px; height: 104px; transform: rotate(-90deg); }
@@ -134,8 +137,9 @@ tbody tr:last-child td { border-bottom: 0; }
 .side { flex: 1 1 280px; max-height: 580px; display: flex; flex-direction: column; gap: var(--space-25); overflow-y: auto; overscroll-behavior: contain; padding-right: var(--space-1); }
 .maplibregl-popup-content { background: var(--card) !important; color: var(--ink); border-radius: var(--radius-xl) !important; border: 1px solid var(--line); box-shadow: var(--shadow-md) !important; padding: var(--space-2) var(--space-3) !important; font: 14px/1.45 var(--font-sans); }
 .maplibregl-popup-tip { display: none; }
-.maplibregl-ctrl-attrib { background: color-mix(in srgb, var(--card) 80%, transparent) !important; color: var(--muted); }
-.maplibregl-ctrl-attrib a { color: var(--muted) !important; }
+/* The map's credits: on satellite pictures too, so an almost solid card behind them and the ink colour (4.5:1). */
+.maplibregl-ctrl-attrib { background: color-mix(in srgb, var(--card) 94%, transparent) !important; color: var(--ink); }
+.maplibregl-ctrl-attrib a { color: var(--ink) !important; }
 .badge { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-25) var(--space-1) var(--space-2); border-radius: var(--radius-full); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
 .badge.working { background: var(--accsoft); color: var(--acc); }
 .badge.cooling, .badge.starting { background: color-mix(in srgb, var(--acc2) 18%, transparent); color: color-mix(in srgb, var(--acc2) 62%, #000); }

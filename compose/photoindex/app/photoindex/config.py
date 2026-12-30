@@ -33,6 +33,8 @@ class Settings:
     static: str
     # Wikipedia's places near a photo, asked with a point rounded to about 1 km (nearby.py); off with 0.
     nearby_online: bool = True
+    # Where /config is on the host (lab2), to say where the caches are kept.
+    host_config: str = ""
 
 
 def load():
@@ -59,6 +61,7 @@ def load():
         maps=os.path.join(config, "maps"),
         # The library as the laptop sees it (the share mounted in Dolphin), for the page's Copy path buttons.
         copy_root=os.environ.get("PHOTOINDEX_COPY_ROOT", "").rstrip("/"),
+        host_config=os.environ.get("PHOTOINDEX_HOST_CONFIG", "").rstrip("/"),
         static=os.environ.get("PHOTOINDEX_STATIC", "/opt/photoindex/static"),
         nearby_online=os.environ.get("PHOTOINDEX_NEARBY_ONLINE", "1") not in ("0", "false", "no", ""),
     )

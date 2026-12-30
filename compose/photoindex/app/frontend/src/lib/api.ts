@@ -52,7 +52,9 @@ export type Overview = {
   duplicates: Record<string, number>;
 };
 export type Part = { key: string; label: string; count: number; pct: number; hint: string };
-export type Ring = { key: string; label: string; hint: string; count: number; title: string; note: string; fix?: boolean; parts: Part[] };
+/** One ring of How complete the index is; total: its own (the videos), else every file; where: the cache it counts. */
+export type Ring = { key: string; label: string; hint: string; count: number; title: string; note: string; fix?: boolean; parts: Part[]; total?: number;
+  where?: { folder: string; bytes: number; size: string; most?: string } };
 export type FixRow = { folder: string; files: number; missing: number; approximate: number };
 export type Fix = { folders: number; rows: FixRow[] };
 export type Point = { lat: number; lon: number; photos: number; videos: number; precision: string; error_m: number | null; from: number | null; to: number | null; town: string };

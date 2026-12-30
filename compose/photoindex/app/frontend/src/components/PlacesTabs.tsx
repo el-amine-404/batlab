@@ -1,7 +1,7 @@
 import "@/styles/placestabs.css";
 import { Camera, Landmark } from "lucide-react";
 
-/** The top of Places: its two kinds as tabs, and what each is, side by side, so the difference is plain. */
+/** The top of Places: its two kinds as tabs, and one line saying what the open one is. */
 export function PlacesTabs({ active, count }: { active: "mine" | "shown"; count?: number }) {
   return (
     <div className="places-top">
@@ -12,18 +12,9 @@ export function PlacesTabs({ active, count }: { active: "mine" | "shown"; count?
         <a role="tab" aria-selected={active === "shown"} href="#/places" className={active === "shown" ? "on" : undefined}>
           <Landmark size={16} aria-hidden />Shown in photos{active === "shown" && count !== undefined ? <span className="n">{count}</span> : null}</a>
       </div>
-      <div className="places-kinds">
-        <div className={`places-kind${active === "mine" ? " on" : ""}`}>
-          <b><Camera size={14} aria-hidden /> Where taken</b>
-          <span>Where the camera was: a home, a park, a beach. Saved here once, then picked by name when setting a photo&apos;s Place
-            (its GPS). A private one (a home) gives the photos only its town and country.</span>
-        </div>
-        <div className={`places-kind${active === "shown" ? " on" : ""}`}>
-          <b><Landmark size={14} aria-hidden /> Shown in photos</b>
-          <span>What a photo shows, wherever it was taken from: the Eiffel Tower seen from across the river. Said in a photo&apos;s
-            &ldquo;What it shows&rdquo;; goes into the photos as the place shown.</span>
-        </div>
-      </div>
+      <p className="places-kind-line">{active === "mine"
+        ? <>Where the camera was: a home, a beach, a hotel. Saved once, then picked by name when setting a photo&apos;s place. A private one (a home) gives the photos only its town and country.</>
+        : <>What a photo shows, wherever it was taken from: the Eiffel Tower seen from across the river. Set in a photo&apos;s &ldquo;What it shows&rdquo;.</>}</p>
     </div>
   );
 }

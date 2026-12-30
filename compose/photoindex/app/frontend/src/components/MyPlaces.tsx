@@ -1,39 +1,69 @@
 import "@/styles/myplaces.css";
-import { Check, Copy, Download, ExternalLink, Globe, Lock, MapPin, Pencil, Plus, Search, Sparkles, Trash2, Upload, X } from "lucide-react";
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, Copy, Download, Lock, Pencil, Plus, Search, Upload, WandSparkles, X } from "lucide-react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 
 import { copyText } from "@/components/Actions";
+import { PlaceForm, type Place } from "@/components/PlaceForm";
 import { PlacesTabs } from "@/components/PlacesTabs";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
-import { fmt, type Palette } from "@/lib/hooks";
+import { fmt, useDismiss, type Palette } from "@/lib/hooks";
+import { catalogue, iconOf, type Catalogue, type Details } from "@/lib/placeKinds";
 
-const PinMap = lazy(() => import("@/components/PinMap"));
 const PlacesMap = lazy(() => import("@/components/PlacesMap"));
 
-type Place = { id: number; name: string; lat: number; lon: number; error_m: number; used: number; note: string; private: boolean };
-type Named = { name: string; about: string; metres: number; url?: string };
-type Names = { town: string | null; map: Named[]; online?: { address: string; town: string; osm: Named[]; wikidata: Named[]; problems: string[] } };
 type Imported = { added: number; changed: number; same: number; problems: string[]; places: (Place & { what: "new" | "changed" | "same" })[] };
+type Tidy = { id: number; name: string; kind: string; details: Details; suggested: string; guessed: boolean };
 
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
 
-/** #/my-places: one's own places (houses, a park, a beach), to find by their name when setting where a photo
- * was taken. Each can be renamed, noted, moved on the map, given a better name from lab2's map, or forgotten;
- * all can be taken away as a file (photo-tools' places.tsv, or JSON) and brought back. */
+/** A place's line under its name: what it is, its years. */
+function about(x: Place, kinds: Catalogue | null) {
+  const spec = kinds?.kinds.find((k) => k.key === x.kind);
+  const what = spec?.fields.filter((f) => f.kind === "choice").map((f) => f.choices.find((c) => c.value === x.details[f.key])?.label).filter(Boolean)[0];
+  const years = x.details.since || x.details.until ? `${x.details.since ?? "…"}–${x.details.until ?? "…"}` : x.details.year ?? "";
+  return [what ?? spec?.label, years].filter(Boolean).join(" · ");
+}
+
+/** #/my-places: one's own places (homes, a beach, a hotel), each of a kind with its fields and an address read
+ * from lab2's map, named by its kind's rule; grouped (Homes · Testville…) and shown on the map. A tap on one
+ * shows it on the map; the pencil changes it. All can be taken away as a file and brought back. */
 export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
   const [places, setPlaces] = useState<Place[] | null>(null);
+  const [kinds, setKinds] = useState<Catalogue | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [open, setOpen] = useState<number | null>(null);
+  const [seen, setSeen] = useState<number | null>(null);
   const [q, setQ] = useState("");
   const [importing, setImporting] = useState<{ text: string; preview: Imported } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [tidying, setTidying] = useState(false);
   const file = useRef<HTMLInputElement>(null);
+  const mapBox = useRef<HTMLDivElement>(null);
   const load = () => request<Place[]>("/saved-places?q=").then((all) => setPlaces(all.sort((a, b) => a.name.localeCompare(b.name))), (e) => setProblem(said(e)));
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { void load(); catalogue().then(setKinds, () => undefined); }, []);
 
-  const shown = (places ?? []).filter((x) => !q.trim() || `${x.name} ${x.note}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = (places ?? []).filter((x) => words.every((w) => `${x.name} ${x.note} ${Object.values(x.details).join(" ")}`.toLowerCase().includes(w)));
+  const unsorted = (places ?? []).filter((x) => !x.kind).length;
+  // Groups as the kinds say (Homes, Out and about…), then by town; those with no kind yet last.
+  const groups = useMemo(() => {
+    const order = [...(kinds?.groups ?? []).map((g) => g.key), ""];
+    const label = (g: string) => kinds?.groups.find((x) => x.key === g)?.label ?? "No kind yet";
+    const out: { key: string; title: string; town: string; places: Place[] }[] = [];
+    for (const g of order) {
+      const inGroup = shown.filter((x) => (kinds?.kinds.some((k) => k.key === x.kind) ? x.group : "") === g);
+      const towns = new Map<string, Place[]>();
+      for (const x of inGroup) towns.set(x.details.town ?? "", [...(towns.get(x.details.town ?? "") ?? []), x]);
+      for (const [town, list] of [...towns.entries()].sort((a, b) => (a[0] || "~").localeCompare(b[0] || "~"))) {
+        list.sort((a, b) => (a.details.since ?? a.details.year ?? "9999").localeCompare(b.details.since ?? b.details.year ?? "9999") || a.name.localeCompare(b.name));
+        out.push({ key: `${g}:${town}`, title: label(g), town, places: list });
+      }
+    }
+    return out;
+  }, [shown, kinds]);
+
   const readFile = async (f: File) => {
     setProblem(null); setNote(null);
     try {
@@ -50,12 +80,21 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
       await load();
     } catch (e) { setProblem(said(e)); }
   };
-
   const copy = async (x: Place) => {
     const text = [x.name, x.private ? "Private (a home): only its town goes into the photos" : "Public: its name goes into the photos",
       `${x.lat.toFixed(6)}, ${x.lon.toFixed(6)}${x.error_m > 15 ? ` (within ${Math.round(x.error_m)} m)` : ""}`, x.note,
       `https://www.google.com/maps/search/?api=1&query=${x.lat.toFixed(6)},${x.lon.toFixed(6)}`].filter(Boolean).join("\n");
     try { await copyText(text); setNote(`Copied: ${x.name} (name, point, note and a map link).`); } catch { setProblem("The browser refused to copy."); }
+  };
+  const see = (id: number) => {
+    setSeen(id);
+    const box = mapBox.current?.getBoundingClientRect();
+    if (box && (box.bottom < 80 || box.top > window.innerHeight)) mapBox.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const done = (text?: string, made?: { id: number; name: string }) => {
+    setOpen(null); setAdding(false);
+    if (text) setNote(text);
+    void load().then(() => { if (made) { setSeen(made.id); window.setTimeout(() => document.getElementById(`my-place-${made.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 80); } });
   };
 
   return (
@@ -64,18 +103,23 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
         <PlacesTabs active="mine" count={places?.length} />
         <div className="my-places-bar">
           <label className="tree-search-box my-places-q"><Search size={15} aria-hidden />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your places, their notes" aria-label="Search your places" /></label>
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your places: a name, a street, a town" aria-label="Search your places" /></label>
           <div className="my-places-tools">
             <button type="button" className="btn small primary" onClick={() => { setAdding(true); setOpen(null); }} disabled={adding}
-              title="A place of your own: find it by a map link, its coordinates or its name, or click the map"><Plus size={15} aria-hidden />New place</button>
-            <a className="btn small" href="/api/v1/saved-places/export?kind=tsv" download="my-places.tsv" title="As photo-tools (Dolphin) reads them: places.tsv, with the notes and public or private"><Download size={15} aria-hidden />Export</a>
-            <a className="btn small ghost" href="/api/v1/saved-places/export?kind=json" download="my-places.json" title="The same, as JSON">JSON</a>
+              title="A place of your own: paste a map link, its coordinates or its name, or click the map"><Plus size={15} aria-hidden />New place</button>
+            <ExportMenu />
             <button type="button" className="btn small" onClick={() => file.current?.click()} title="From photo-tools' places.tsv, or a file exported here: you see what it adds first"><Upload size={15} aria-hidden />Import</button>
             <input ref={file} type="file" accept=".tsv,.txt,.json,text/plain,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void readFile(f); }} />
           </div>
         </div>
         {problem && <Problem text={problem} />}
         {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
+        {places && unsorted > 0 && !tidying && (
+          <p className="my-places-tidy-ask"><WandSparkles size={16} aria-hidden />
+            <span>{unsorted === 1 ? "1 place has" : `${fmt(unsorted)} places have`} no kind yet: say what each is (a home, a beach…), read its address from lab2&apos;s map and name it by its kind.</span>
+            <button type="button" className="btn small" onClick={() => setTidying(true)}>Sort them</button></p>
+        )}
+        {tidying && kinds && <TidyPanel kinds={kinds} onDone={(text) => { setTidying(false); if (text) setNote(text); void load(); }} />}
         {importing && (
           <div className="add-face my-import" role="region" aria-label="What the file adds">
             <p><b>From the file: {importing.preview.added} new, {importing.preview.changed} changed, {importing.preview.same} already the same.</b>
@@ -91,246 +135,134 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
             </div>
           </div>
         )}
-        {adding && places && <NewPlace places={places} dark={dark} p={p} onDone={(made) => {
-          setAdding(false);
-          if (!made) return;
-          setNote(`${made.name} saved.`);
-          void load().then(() => window.setTimeout(() => document.getElementById(`my-place-${made.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 80));
-        }} />}
+        {adding && places && <PlaceForm places={places} dark={dark} p={p} onDone={done} />}
         {!places && !problem && <Skeleton height={240} />}
         {places && places.length > 0 && (
-          <div className="my-places-map">
+          <div className="my-places-map" ref={mapBox}>
             <Suspense fallback={<span className="pin-map places-map pic-wait" />}>
-              <PlacesMap places={shown} dark={dark} p={p} chosen={open} onPick={(id) => {
-                setOpen(id);
-                window.setTimeout(() => document.getElementById(`my-place-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+              <PlacesMap places={shown} dark={dark} p={p} chosen={seen} onPick={(id) => {
+                setSeen(id);
+                window.setTimeout(() => document.getElementById(`my-place-${id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 80);
               }} />
             </Suspense>
             <p className="sub my-places-key"><span className="dot public" aria-hidden /> Public <span className="dot private" aria-hidden /> Private (a home)
-              <span className="my-places-count">{fmt(shown.length)} {shown.length === 1 ? "place" : "places"}{q.trim() ? " found" : ""} · tap one to open it</span></p>
+              <span className="my-places-count">{fmt(shown.length)} {shown.length === 1 ? "place" : "places"}{q.trim() ? " found" : ""} · tap one to see it on the map</span></p>
           </div>
         )}
         {places && places.length === 0 && <p className="empty">No place yet. Make one with New place, save one from a photo&apos;s Place (&ldquo;Save as one of my places&rdquo;), or import photo-tools&apos; places.tsv.</p>}
-        {places && (
-          <ul className="my-places-list">
-            {shown.map((x) => open === x.id
-              ? <PlaceEdit key={x.id} place={x} dark={dark} p={p} onDone={(text) => { setOpen(null); if (text) setNote(text); void load(); }} />
-              : (
-                <li key={x.id} id={`my-place-${x.id}`} className="my-place">
-                  <span className={`my-place-pin${x.private ? " private" : ""}`} role="img" aria-label={x.private ? "Private" : "Public"}>{x.private ? <Lock size={16} /> : <MapPin size={16} />}</span>
-                  <button type="button" className="my-place-main" onClick={() => setOpen(x.id)} aria-label={`Change ${x.name}`}>
-                    <span className="my-place-name">{x.name}</span>
-                    {x.note && <span className="my-place-note">{x.note}</span>}
-                    <span className="sub n">{x.private ? "Private" : "Public"} · {x.lat.toFixed(5)}, {x.lon.toFixed(5)}{x.error_m > 15 ? ` · within ${fmt(x.error_m)} m` : ""}{x.used ? ` · used ${fmt(x.used)} ${x.used === 1 ? "time" : "times"}` : ""}</span>
-                  </button>
-                  <button type="button" className="icon-btn" onClick={() => void copy(x)} aria-label={`Copy ${x.name}`} title="Copy its details: name, public or private, point, note and a map link"><Copy size={15} /></button>
-                  <button type="button" className="icon-btn" onClick={() => setOpen(x.id)} aria-label={`Change ${x.name}`} title="Change it"><Pencil size={15} /></button>
-                </li>
-              ))}
-          </ul>
-        )}
+        {places && groups.map((g) => (
+          <section key={g.key} className="my-places-group" aria-label={`${g.title}${g.town ? ` in ${g.town}` : ""}`}>
+            <h2 className="my-places-group-head">{g.title}{g.town && <span> · {g.town}</span>}<span className="n">{g.places.length}</span></h2>
+            <ul className="my-places-list">
+              {g.places.map((x) => {
+                if (open === x.id) return <li key={x.id} className="my-place-slot"><PlaceForm place={x} places={places} dark={dark} p={p} onDone={done} /></li>;
+                const Icon = iconOf(x.icon);
+                return (
+                  <li key={x.id} id={`my-place-${x.id}`} className={`my-place${seen === x.id ? " seen" : ""}`}>
+                    <span className={`my-place-pin${x.private ? " private" : ""}`} role="img" aria-label={x.private ? "Private" : "Public"}><Icon size={17} aria-hidden /></span>
+                    <button type="button" className="my-place-main" onClick={() => see(x.id)} title="See it on the map" aria-pressed={seen === x.id}>
+                      <span className="my-place-name">{x.name}</span>
+                      {(about(x, kinds) || x.note) && <span className="my-place-note">{[about(x, kinds), x.note].filter(Boolean).join(" · ")}</span>}
+                      <span className="sub n">{x.private ? "Private" : "Public"}{x.used ? ` · used ${fmt(x.used)} ${x.used === 1 ? "time" : "times"}` : ""}
+                        {x.kind && !x.auto_name ? " · named by hand" : ""}</span>
+                    </button>
+                    <button type="button" className="icon-btn" onClick={() => void copy(x)} aria-label={`Copy ${x.name}`} title="Copy its details: name, public or private, point, note and a map link"><Copy size={15} /></button>
+                    <button type="button" className="icon-btn" onClick={() => { setOpen(x.id); setAdding(false); }} aria-label={`Change ${x.name}`} title="Change it"><Pencil size={15} /></button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
       </section>
     </main>
   );
 }
 
-type Found = { name: string; about: string; lat: number; lon: number; metres?: number };
-type Searched = { point: { lat: number; lon: number } | null; saved: Place[]; map: Found[]; online: Found[]; town: string; problem: string; asked: boolean };
-
-/** A new place of one's own: where (a map site's link, coordinates, a name on lab2's map, or a click on the map),
- * a name, a note, public or private (chosen, never assumed: a home's name must not go into photos by mistake).
- * Searching stays on lab2 unless "Search online too" is pressed: what is typed may be a home's name. */
-function NewPlace({ places, dark, p, onDone }: { places: Place[]; dark: boolean; p: Palette; onDone: (made?: { id: number; name: string }) => void }) {
-  const [q, setQ] = useState("");
-  const [found, setFound] = useState<Searched | null>(null);
-  const [looking, setLooking] = useState(false);
-  const [pin, setPin] = useState<{ lat: number; lon: number; error_m: number } | null>(null);
-  const [name, setName] = useState("");
-  const [note, setNote] = useState("");
-  const [secret, setSecret] = useState<boolean | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const around = places.length
-    ? { lat: places.reduce((a, x) => a + x.lat, 0) / places.length, lon: places.reduce((a, x) => a + x.lon, 0) / places.length, zoom: 10 }
-    : undefined;
-  const search = async (online: "no" | "yes") => {
-    const text = q.trim();
-    if (!text) return;
-    setLooking(true); setProblem(null);
-    const near = pin ? `&lat=${pin.lat}&lon=${pin.lon}` : around ? `&lat=${around.lat}&lon=${around.lon}` : "";
-    try {
-      const out = await request<Searched>(`/where/search?q=${encodeURIComponent(text)}${near}&online=${online}`);
-      if (out.point) { setPin({ lat: out.point.lat, lon: out.point.lon, error_m: 10 }); setFound(null); }
-      else setFound(out);
-    } catch (e) { setProblem(said(e)); setFound(null); } finally { setLooking(false); }
-  };
-  const take = (f: Found) => {
-    setPin({ lat: f.lat, lon: f.lon, error_m: 10 });
-    if (!name.trim()) setName(f.name);
-    setFound(null);
-  };
-  const save = async () => {
-    if (!pin || secret === null) return;
-    setBusy(true); setProblem(null);
-    try {
-      const made = await post<{ id: number; name: string }>("/saved-places", { name, note, lat: pin.lat, lon: pin.lon, error_m: pin.error_m, private: secret, only_new: true });
-      onDone(made);
-    } catch (e) { setProblem(said(e)); setBusy(false); }
-  };
-  const results = found ? [...found.map, ...found.online] : [];
-  const missing = !pin ? "Put it on the map first." : !name.trim() ? "Give it a name." : secret === null ? "Say whether it is public or private." : "";
+/** Export: the places as photo-tools reads them, or as JSON. */
+function ExportMenu() {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useDismiss(box, open, () => setOpen(false));
   return (
-    <div className="my-place open my-place-new" role="region" aria-label="A new place">
-      <div className="editor-head">
-        <span className={`my-place-pin${secret ? " private" : ""}`} aria-hidden>{secret ? <Lock size={16} /> : <MapPin size={16} />}</span>
-        <div><span className="editor-kicker">New place</span><b>{name.trim() || "Not named yet"}</b></div>
-        <button type="button" className="icon-btn" onClick={() => onDone()} aria-label="Close without saving" title="Close without saving"><X size={18} /></button>
-      </div>
-      <div className="my-place-form">
-        <section className="editor-part">
-          <span className="field-title">Where <span className="sub">paste a map link or coordinates, or type its name; or click the map</span></span>
-          <form className="my-place-find" onSubmit={(e) => { e.preventDefault(); void search("no"); }}>
-            <label className="tree-search-box"><Search size={15} aria-hidden />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="A Google Maps link, 45.5, -7.25, or a name" aria-label="Find the place" autoFocus /></label>
-            <button type="submit" className="btn small" disabled={looking || !q.trim()}>{looking ? "Looking…" : "Find"}</button>
-          </form>
-          {found && (
-            <div className="my-place-names" aria-label="Found">
-              {found.saved.length > 0 && <span className="sub">Already yours: {found.saved.map((x) => x.name).join(", ")}.</span>}
-              {results.map((f) => <button key={`${f.name}${f.lat}${f.lon}`} type="button" className="fchip" onClick={() => take(f)} title={f.about}>{f.name}<span className="sub"> · {f.about}</span></button>)}
-              {results.length === 0 && <span className="sub">Nothing of that name on lab2&apos;s map{found.town ? ` round ${found.town}` : ""}.</span>}
-              {!found.asked && <button type="button" className="btn small ghost" onClick={() => void search("yes")} disabled={looking}
-                title="Sends the words typed (nothing else) to Wikipedia and OpenStreetMap"><Globe size={14} aria-hidden />Search online too</button>}
-              {found.problem && <span className="sub warn">{found.problem}</span>}
-            </div>
-          )}
-          <Suspense fallback={<span className="pin-map pic-wait" />}>
-            <PinMap pin={pin} dark={dark} p={p} nearZoom={17} around={around} onPick={(lat, lon) => setPin({ lat, lon, error_m: 10 })} />
-          </Suspense>
-          <span className="sub n">{pin ? `${pin.lat.toFixed(6)}, ${pin.lon.toFixed(6)} · drag the pin to adjust` : "No point yet."}</span>
-        </section>
-        <section className="editor-part">
-          <label className="field"><span>Name</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Home on Rue Example, Testville" /></label>
-        </section>
-        <section className="editor-part">
-          <label className="field"><span>Note <span className="sub">optional: who lived there, which floor…</span></span>
-            <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} /></label>
-        </section>
-        <section className="editor-part">
-          <span className="field-title">In the photos</span>
-          <div className="privacy-choice" role="radiogroup" aria-label="In the photos">
-            <button type="button" role="radio" aria-checked={secret === false} className={secret === false ? "on" : undefined} onClick={() => setSecret(false)}>
-              <Globe size={18} aria-hidden /><span><b>Public</b><small>A square, a beach, a park: its name goes into the photos.</small></span></button>
-            <button type="button" role="radio" aria-checked={secret === true} className={secret === true ? "on" : undefined} onClick={() => setSecret(true)}>
-              <Lock size={18} aria-hidden /><span><b>Private</b><small>A home: only the town and the country go into the photos.</small></span></button>
-          </div>
-        </section>
-        {problem && <Problem text={problem} />}
-      </div>
-      <div className="editor-foot">
-        <button type="button" className="btn primary" onClick={save} disabled={busy || !!missing} title={missing || undefined}><Check size={15} aria-hidden />{busy ? "Saving…" : "Save the place"}</button>
-        <button type="button" className="btn ghost" onClick={() => onDone()}>Cancel</button>
-        {missing && <span className="sub">{missing}</span>}
-      </div>
+    <div className="menu export-menu" ref={box}>
+      <button type="button" className="btn small" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)}><Download size={15} aria-hidden />Export<ChevronDown size={14} aria-hidden /></button>
+      {open && (
+        <div role="menu" aria-label="Export as">
+          <a role="menuitem" href="/api/v1/saved-places/export?kind=tsv" download="my-places.tsv" onClick={() => setOpen(false)}>
+            <b>places.tsv</b><span className="sub">for photo-tools in Dolphin: name, point, note, public or private, kind</span></a>
+          <a role="menuitem" href="/api/v1/saved-places/export?kind=json" download="my-places.json" onClick={() => setOpen(false)}>
+            <b>JSON</b><span className="sub">everything, kinds and addresses too: to bring back here</span></a>
+        </div>
+      )}
     </div>
   );
 }
 
-/** One place open: its name (with names from lab2's map to take), a note, its point on the map. */
-function PlaceEdit({ place, dark, p, onDone }: { place: Place; dark: boolean; p: Palette; onDone: (note?: string) => void }) {
-  const [name, setName] = useState(place.name);
-  const [note, setNote] = useState(place.note);
-  const [pin, setPin] = useState({ lat: place.lat, lon: place.lon, error_m: place.error_m });
-  const [secret, setSecret] = useState(place.private);
-  const [asking, setAsking] = useState(false);
-  const [names, setNames] = useState<Names | null>(null);
+/** Each place's kind (guessed from its name where it has none), its address from lab2's map and the name its
+ * kind's rule gives, beside the name it has: only the ticked ones change. */
+function TidyPanel({ kinds, onDone }: { kinds: Catalogue; onDone: (text?: string) => void }) {
+  const [rows, setRows] = useState<(Tidy & { on: boolean })[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { request<Names>(`/saved-places/${place.id}/names`).then(setNames, () => setNames({ town: null, map: [] })); }, [place.id]);
-  const town = names?.town?.split(",")[0];
-  const save = async () => {
+  useEffect(() => {
+    request<Tidy[]>("/saved-places/tidy").then((all) => setRows(all.map((r) => ({ ...r, on: !!r.kind && r.guessed }))), (e) => setProblem(said(e)));
+  }, []);
+  const change = async (id: number, kind: string) => {
+    const row = rows?.find((r) => r.id === id);
+    if (!row) return;
+    let suggested = "";
+    if (kind) {
+      try { suggested = (await post<{ name: string }>("/place-types/name", { kind, details: row.details })).name; } catch { /* left empty */ }
+    }
+    setRows((all) => all && all.map((r) => (r.id === id ? { ...r, kind, suggested, on: !!kind } : r)));
+  };
+  const apply = async () => {
+    if (!rows) return;
     setBusy(true); setProblem(null);
+    let n = 0;
     try {
-      await post(`/saved-places/${place.id}/edit`, { name, note, lat: pin.lat, lon: pin.lon, error_m: pin.error_m, private: secret });
-      onDone(`${name} saved.`);
-    } catch (e) { setProblem(said(e)); setBusy(false); }
+      for (const r of rows.filter((x) => x.on && x.kind)) {
+        await post(`/saved-places/${r.id}/edit`, { kind: r.kind, details: r.details, auto_name: r.kind !== "other" });
+        n++;
+      }
+      onDone(`${n} ${n === 1 ? "place" : "places"} sorted and named by their kind.`);
+    } catch (e) { setProblem(`${n} done, then: ${said(e)}`); setBusy(false); }
   };
-  const forget = async () => {
-    if (!window.confirm(`Forget “${place.name}”? Photos already set there keep their place.`)) return;
-    await post(`/saved-places/${place.id}/delete`, {});
-    onDone(`${place.name} forgotten.`);
-  };
-  const askOnline = async () => {
-    setAsking(true);
-    try { setNames(await request<Names>(`/saved-places/${place.id}/names?online=1`)); } catch (e) { setProblem(said(e)); } finally { setAsking(false); }
-  };
-  const townOnline = names?.online?.town || town;
-  const withTown = (n: string) => (townOnline && !n.toLowerCase().includes(townOnline.toLowerCase()) ? `${n}, ${townOnline}` : n);
-  const online = names?.online;
-  const moved = Math.abs(pin.lat - place.lat) > 1e-7 || Math.abs(pin.lon - place.lon) > 1e-7;
+  const ticked = rows?.filter((r) => r.on && r.kind).length ?? 0;
   return (
-    <li id={`my-place-${place.id}`} className="my-place open" aria-label={`Changing ${place.name}`}>
+    <div className="my-place open my-tidy" role="region" aria-label="Sort your places">
       <div className="editor-head">
-        <span className={`my-place-pin${secret ? " private" : ""}`} aria-hidden>{secret ? <Lock size={16} /> : <MapPin size={16} />}</span>
-        <div><span className="editor-kicker">Changing</span><b>{place.name}</b></div>
-        <button type="button" className="icon-btn" onClick={() => onDone()} aria-label="Close without saving" title="Close without saving"><X size={18} /></button>
+        <span className="my-place-pin" aria-hidden><WandSparkles size={17} /></span>
+        <div><span className="editor-kicker">Sort your places</span><b>What each is, and the name that gives</b></div>
+        <button type="button" className="icon-btn" onClick={() => onDone()} aria-label="Close without changing anything"><X size={18} /></button>
       </div>
       <div className="my-place-form">
-        <section className="editor-part">
-          <label className="field"><span>Name</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoFocus /></label>
-          <div className="my-place-names" aria-label="Names from lab2's map">
-            <span className="sub"><Sparkles size={13} aria-hidden /> On lab2&apos;s map here:</span>
-            {!names && <span className="sub">looking…</span>}
-            {names?.map.map((m) => <button key={m.name} type="button" className="fchip" onClick={() => setName(withTown(m.name))} title={`${m.about}, ${m.metres} m away`}>{withTown(m.name)}</button>)}
-            {names && names.map.length === 0 && <span className="sub">nothing named within 150 m{names.town ? `; the town is ${names.town}` : ""}.</span>}
-          </div>
-          {online && (
-            <div className="my-place-names" aria-label="Names from OpenStreetMap and Wikipedia">
-              <span className="sub"><Globe size={13} aria-hidden /> OpenStreetMap and Wikipedia:</span>
-              {[...online.osm, ...online.wikidata].map((m) => <button key={`${m.about}${m.name}`} type="button" className="fchip" onClick={() => setName(withTown(m.name))}
-                title={`${m.about}${m.metres ? `, ${m.metres} m away` : ""}`}>{withTown(m.name)}<span className="sub"> · {m.metres ? `${m.metres} m` : m.about}</span></button>)}
-              {online.osm.length + online.wikidata.length === 0 && <span className="sub">nothing named there.</span>}
-              {online.address && <span className="sub my-place-address">Address: {online.address}</span>}
-              {online.problems.map((x) => <span key={x} className="sub warn">{x}</span>)}
-            </div>
-          )}
-          <div className="my-place-ask">
-            <button type="button" className="btn small" onClick={askOnline} disabled={asking} title="Sends only this point (no name, no photo) to OpenStreetMap and Wikipedia">
-              <Globe size={14} aria-hidden />{asking ? "Asking…" : online ? "Ask again" : "Better names online"}</button>
-            <a className="btn small ghost" href={`https://www.google.com/maps/search/?api=1&query=${pin.lat.toFixed(6)},${pin.lon.toFixed(6)}`} target="_blank" rel="noreferrer noopener"
-              title="Opens Google Maps in this browser, to look by eye; nothing of Google's is kept"><ExternalLink size={14} aria-hidden />See it on Google Maps</a>
-            <span className="sub">Only the point is sent{secret ? " (a home: only if you are fine with that)" : ""}.</span>
-          </div>
-        </section>
-        <section className="editor-part">
-          <label className="field"><span>Note <span className="sub">optional: who lived there, which floor…</span></span>
-            <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} /></label>
-        </section>
-        <section className="editor-part">
-          <span className="field-title">In the photos</span>
-          <div className="privacy-choice" role="radiogroup" aria-label="In the photos">
-            <button type="button" role="radio" aria-checked={!secret} className={!secret ? "on" : undefined} onClick={() => setSecret(false)}>
-              <Globe size={18} aria-hidden /><span><b>Public</b><small>A square, a beach, a park: its name goes into the photos.</small></span></button>
-            <button type="button" role="radio" aria-checked={secret} className={secret ? "on" : undefined} onClick={() => setSecret(true)}>
-              <Lock size={18} aria-hidden /><span><b>Private</b><small>A home: only the town and the country go into the photos.</small></span></button>
-          </div>
-        </section>
-        <section className="editor-part">
-          <span className="field-title">Where <span className="sub">click the map or drag the pin to move it</span></span>
-          <Suspense fallback={<span className="pin-map pic-wait" />}>
-            <PinMap pin={pin} dark={dark} p={p} nearZoom={17} onPick={(lat, lon) => setPin({ ...pin, lat, lon })} />
-          </Suspense>
-          <span className="sub n">{pin.lat.toFixed(6)}, {pin.lon.toFixed(6)}{moved ? " · moved: saved with Save" : ""}</span>
-        </section>
+        <p className="sub my-tidy-about">The kind is guessed from each name; the street, district and town are read from lab2&apos;s map. Check each line: only the ticked ones change.
+          A home&apos;s whose (ours, the grandparents&apos;) and years are set after, with the pencil.</p>
+        {!rows && !problem && <p className="sub">Reading lab2&apos;s map for each place…</p>}
+        {rows && (
+          <ul className="my-tidy-list">
+            {rows.map((r) => (
+              <li key={r.id} className={r.on ? "on" : undefined}>
+                <input type="checkbox" className="round-check" checked={r.on} disabled={!r.kind} onChange={(e) => setRows(rows.map((x) => (x.id === r.id ? { ...x, on: e.target.checked } : x)))}
+                  aria-label={`Change ${r.name}`} />
+                <select value={r.kind} onChange={(e) => void change(r.id, e.target.value)} aria-label={`What ${r.name} is`}>
+                  <option value="">What is it?</option>
+                  {kinds.kinds.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}
+                </select>
+                <span className="my-tidy-names"><span className="sub">{r.name}</span>
+                  <b>{r.suggested && r.suggested !== r.name ? r.suggested : r.kind ? "keeps its name" : "—"}</b></span>
+              </li>
+            ))}
+          </ul>
+        )}
         {problem && <Problem text={problem} />}
       </div>
       <div className="editor-foot">
-        <button type="button" className="btn primary" onClick={save} disabled={busy || !name.trim()}><Check size={15} aria-hidden />{busy ? "Saving…" : "Save"}</button>
+        <button type="button" className="btn primary" onClick={apply} disabled={busy || !ticked}><Check size={15} aria-hidden />{busy ? "Changing…" : `Change ${ticked} ${ticked === 1 ? "place" : "places"}`}</button>
         <button type="button" className="btn ghost" onClick={() => onDone()}>Cancel</button>
-        <button type="button" className="btn ghost danger-text" onClick={forget}><Trash2 size={15} aria-hidden />Forget this place</button>
       </div>
-    </li>
+    </div>
   );
 }
