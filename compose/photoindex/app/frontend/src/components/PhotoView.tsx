@@ -29,6 +29,13 @@ const clip = (v: number) => Math.min(1, Math.max(0, v));
 // A box the finder made past the photo's edge (a chin cut off) is drawn up to the edge.
 const place = (b: Box) => ({ left: `${clip(b[0]) * 100}%`, top: `${clip(b[1]) * 100}%`, width: `${(clip(b[2]) - clip(b[0])) * 100}%`, height: `${(clip(b[3]) - clip(b[1])) * 100}%` });
 const MOST = 8;
+/** Where a box's name goes: under it, else over it when it touches the bottom, else inside it (a box as tall as
+ * the photo); on the right of it for a box in the right half, so the name stays in the photo. */
+const labelAt = (b: Box) => {
+  const room = 0.08;
+  const side = 1 - b[3] >= room ? "below" : b[1] >= room ? "above" : "inside";
+  return `lab-${side}${b[0] > 0.5 ? " lab-right" : ""}`;
+};
 /** A box (0-1 of the picture as the file shows it) where it is once the picture is turned q quarters right. */
 export const turnBox = (b: Box, q: number): Box => {
   let out = b;
@@ -183,6 +190,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
   const [picked, setPicked] = useState<number | null>(null);
   const [where, setWhere] = useState(false);
   const [about, setAbout] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
   const [turning, setTurning] = useState(false);
   const det = useDetails(fileId);
   const [videoRatio, setVideoRatio] = useState<number | null>(null);
@@ -307,7 +315,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
           {boxes === "on" && data?.faces.map((f) => {
             const mine = f.id === faceId || (!!person && f.key === person);
             const label = f.name || (f.stranger ? "not family" : mine ? "this face" : "?");
-            const cls = `face-box${mine ? " mine" : ""}${f.source === "unseen" ? " unseen" : ""}${f.stranger ? " stranger" : ""}${crowd?.has(f.id) ? " crowd-on" : ""}${crowd && !crowd.has(f.id) ? " crowd-off" : ""}`;
+            const cls = `face-box ${labelAt(turnBox(f.box, q))}${mine ? " mine" : ""}${f.source === "unseen" ? " unseen" : ""}${f.stranger ? " stranger" : ""}${crowd?.has(f.id) ? " crowd-on" : ""}${crowd && !crowd.has(f.id) ? " crowd-off" : ""}`;
             const added = ADDED[f.source] ? ` (added: ${ADDED[f.source]})` : "";
             return (
               <span key={f.id} className={`face-box-wrap${picked === f.id ? " picked" : ""}`} style={onPic(f.box)}>
@@ -372,7 +380,10 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
               {data.filter?.filtered && <li className="warn"><Sparkles size={14} aria-hidden />filter or effect</li>}
             </ul>
           )}
-          <div className="lb-tools" role="toolbar" aria-label="What to do with it">
+          <div className="lb-tools" role="toolbar" aria-label="What to do with it"
+            onPointerOver={(e) => { if (e.pointerType === "mouse") setHint((e.target as HTMLElement).closest("button[title]")?.getAttribute("title") ?? null); }}
+            onPointerLeave={() => setHint(null)}
+            onFocus={(e) => setHint((e.target as HTMLElement).closest("button[title]")?.getAttribute("title") ?? null)} onBlur={() => setHint(null)}>
             {data && <button className={`btn small${where ? " primary" : ""}`} onClick={() => open("where")} aria-expanded={where}
               title="Where it was taken: the point, how sure, a map; or add or change it"><MapPin size={15} aria-hidden />Place</button>}
             {!video && data && <button className={`btn small${turning ? " primary" : ""}`} onClick={() => open("turn")} aria-expanded={turning}
@@ -385,7 +396,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
               <button className={`btn small${more !== null ? " primary" : ""}`} onClick={() => (more !== null ? setMore(null) : findMore())} aria-pressed={more !== null}
                 title="Look at the whole photo again, taking less sure faces and small ones at the back: you pick which to add"><Search size={15} aria-hidden />Find more faces</button>
               <button className={`btn small${drawing === "unseen" ? " primary" : ""}`} onClick={() => start("unseen")} aria-pressed={drawing === "unseen"}
-                title="Someone in the photo whose face can't be seen (back turned, blurred): a box and their name"><EyeOff size={15} aria-hidden />Someone unseen</button>
+                title="Someone whose face can't be seen (back turned, covered, blurred): draw a box round their head, where the face would be, and say who it is"><EyeOff size={15} aria-hidden />Someone unseen</button>
               {loose.length >= 2 && <button className={`btn small${crowd ? " primary" : ""}`} onClick={() => (crowd ? setCrowd(null) : startCrowd())} aria-pressed={crowd !== null}
                 title="Mark many faces at once as strangers in the background (not family): you see and change the choice first"><Users size={15} aria-hidden />Strangers…</button>}
               <button className={`btn small toggle${boxes === "on" ? " on" : ""}`} aria-pressed={boxes === "on"} onClick={() => setBoxes(boxes === "on" ? "off" : "on")}
@@ -397,9 +408,10 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
               </span>}
             </>}
           </div>
-          {drawing && <p className="photo-hint">{drawing === "face" ? "Drag a box round each face, one after the other: roughly is enough, each is looked at closely and shown below to name." : "Drag a box round each person whose face can't be seen, then say who each is."}
+          {drawing && <p className="photo-hint">{drawing === "face" ? "Drag a box round each face, one after the other: roughly is enough, each is looked at closely and shown below to name." : "Drag a box round the head of each person whose face can't be seen (where the face would be, even from behind), then say who each is. Only the body shows? A box round what shows of them."}
             {" "}<button type="button" className="btn small" onClick={() => setDrawing(null)}><Check size={14} aria-hidden />Done drawing</button></p>}
-          {!video && data && data.faces.length > 0 && !busy && <p className="lb-hint sub">Tap a face to name it, or to say it isn&apos;t one. Pinch or scroll to zoom.</p>}
+          {hint && !drawing ? <p className="lb-hint sub lb-hint-tool" role="status"><Info size={13} aria-hidden /> {hint}</p>
+            : !video && data && data.faces.length > 0 && !busy && <p className="lb-hint sub">Tap a face to name it, or to say it isn&apos;t one. Pinch or scroll to zoom.</p>}
         {more === "asking" && <div className="add-face" aria-busy="true"><b>Looking at the whole photo again…</b> <span className="sub">Less sure faces, and small ones at the back.</span></div>}
         {Array.isArray(more) && (
           <div className="add-face more-faces" role="region" aria-label="Faces that may have been missed">

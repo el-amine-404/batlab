@@ -1763,3 +1763,15 @@ header.top .btn-chip { height: 36px; padding: 0 12px; font-size: 13.5px; }
 .my-places-key .dot.private { background: var(--acc2); margin-left: 8px; }
 .my-place { scroll-margin-top: 72px; }
 .my-places-count { margin-left: auto; }
+
+/* A box's name on a free side: under it, over it at the photo's bottom, inside it when it is as tall as the photo. */
+.face-box.lab-above span { top: auto; bottom: calc(100% + 3px); }
+.face-box.lab-inside span { top: auto; bottom: 4px; left: 4px; }
+.face-box.lab-right span { left: auto; right: -2px; }
+.face-box.lab-inside.lab-right span { left: auto; right: 4px; }
+.photo-zoom .face-box.lab-above span, .photo-zoom .face-box.lab-inside span { transform-origin: bottom left; }
+.photo-zoom .face-box.lab-right span { transform-origin: top right; }
+.photo-zoom .face-box.lab-above.lab-right span, .photo-zoom .face-box.lab-inside.lab-right span { transform-origin: bottom right; }
+/* What a tool does, while the mouse is on it (or it has the focus). */
+.lb-hint-tool { display: flex; gap: 6px; align-items: flex-start; color: var(--ink); }
+.lb-hint-tool svg { flex: none; margin-top: 2px; color: var(--acc); }
