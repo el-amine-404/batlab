@@ -47,13 +47,17 @@ export function AboutPanel({ id, name, kind, note, met, ties, tied, changed, lin
     <section className="about" aria-labelledby="about-h">
       <div className="about-head">
         <b id="about-h"><UserRound size={16} aria-hidden /> Who {name ? first : "they"} {name ? "is" : "are"}</b>
-        <span className="seg" role="radiogroup" aria-label="Kind">
+        <span className="seg seg-wide" role="radiogroup" aria-label="Kind">
           {(kinds?.kinds ?? []).map((x) => (
             <button key={x.id} type="button" role="radio" aria-checked={k === x.id} className={k === x.id ? "on" : ""}
               disabled={busy || (linked && notTree(x.id))} title={linked && notTree(x.id) ? "Linked to the family tree: unlink first" : undefined}
               onClick={() => setK(x.id)}>{x.label}</button>
           ))}
         </span>
+        <label className="ppl-select seg-select"><span className="sr-only">Kind</span>
+          <select value={k} onChange={(e) => setK(e.target.value)} disabled={busy} aria-label="Kind">
+            {(kinds?.kinds ?? []).map((x) => <option key={x.id} value={x.id} disabled={linked && notTree(x.id)}>{x.label || "Not said"}</option>)}
+          </select></label>
       </div>
       {k === "" && <p className="note">Not said yet. Family is who belongs in the family tree; friends and known figures are named in the photos but never put in the tree.</p>}
       {k === "family" && !linked && <p className="note">Of the family: link {first} to the family tree below, or add them to it.</p>}

@@ -25,6 +25,8 @@ services:
       - PHOTOINDEX_SCRUB_GB=15
       - PHOTOINDEX_PAUSE_AT=90
       - PHOTOINDEX_RESUME_AT=86
+      - PHOTOINDEX_PLAY_CACHE_GB=75
+      - PHOTOINDEX_PLAY_PREP_MINUTES=150
       - PHOTOINDEX_NOTIFY_TAG=alerts
       # The library as the laptop mounts it (the photos share), for Copy path on the page.
       - PHOTOINDEX_COPY_ROOT=${PHOTOS_COPY_ROOT:-/mnt/lab2/photos/library}

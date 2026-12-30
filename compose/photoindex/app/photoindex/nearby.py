@@ -296,3 +296,111 @@ def near(lat, lon, direction=None, archive=None, online=False, get=None, radius=
     for f in found:
         f.pop("rank", None)
     return {"found": found[:20], "problem": problem}
+
+
+# ---- a place searched by name on the map, round a point --------------------------------------------------------
+
+class _Every(dict):
+    """Every kind of the map's places: a name searched may be a shop, a mosque, a house."""
+
+    def __contains__(self, kind):
+        return True
+
+    def get(self, kind, default=None):
+        return KINDS_TEXT.get(kind, default)
+
+
+EVERY = _Every()
+# Words saying what a place is, in the languages typed here, and the map's kinds they mean.
+KIND_WORDS = {"mosque": "place_of_worship", "mosquee": "place_of_worship", "masjid": "place_of_worship",
+              "jamaa": "place_of_worship", "jamae": "place_of_worship", "مسجد": "place_of_worship", "جامع": "place_of_worship",
+              "church": "place_of_worship", "eglise": "place_of_worship", "school": "school", "ecole": "school",
+              "lycee": "school", "college": "school", "مدرسة": "school", "hospital": "hospital", "hopital": "hospital",
+              "clinique": "clinic", "clinic": "clinic", "park": "park", "parc": "park", "jardin": "garden",
+              "garden": "garden", "beach": "beach", "plage": "beach", "cafe": "cafe", "restaurant": "restaurant",
+              "hotel": "hotel", "pharmacie": "pharmacy", "pharmacy": "pharmacy", "stade": "stadium", "stadium": "stadium",
+              "marche": "marketplace", "souk": "marketplace", "market": "marketplace", "hammam": "hammam"}
+SKIP = {"maroc", "morocco", "al", "el", "de", "du", "la", "le", "les", "des", "the"}
+# Arabic letters as Latin consonants: Arabic writes no short vowels, so "nour" and النور are compared
+# on their consonants (n w r). Long vowels (ا ى) are left out like vowels.
+AR = {"ب": "b", "ت": "t", "ث": "t", "ج": "j", "ح": "h", "خ": "k", "د": "d", "ذ": "d", "ر": "r", "ز": "z", "س": "s",
+      "ش": "s", "ص": "s", "ض": "d", "ط": "t", "ظ": "d", "ع": "", "غ": "g", "ف": "f", "ق": "q", "ك": "k", "ل": "l",
+      "م": "m", "ن": "n", "ه": "h", "ة": "", "و": "w", "ي": "y", "ء": "", "أ": "", "إ": "", "آ": "", "ا": "", "ى": "", "ئ": "", "ؤ": ""}
+LATIN = {"q": "q", "k": "k", "c": "k", "x": "ks", "w": "w", "y": "y", "j": "j", "g": "g", "z": "z", "s": "s", "h": "h"}
+
+
+def _plain(text):
+    import unicodedata
+    text = unicodedata.normalize("NFKD", str(text or "").lower())
+    return "".join(c for c in text if not unicodedata.combining(c))
+
+
+def _bones(word):
+    """A word's consonants, Arabic or Latin, the same way: nour → nwr, النور → lnwr; ch, sh, kh, gh as one."""
+    word = _plain(word)
+    if any("\u0600" <= c <= "\u06ff" for c in word):
+        return "".join(AR.get(c, "") for c in word)
+    for pair, one in (("ch", "s"), ("sh", "s"), ("kh", "k"), ("gh", "g"), ("ou", "w"), ("dh", "d"), ("th", "t")):
+        word = word.replace(pair, one)
+    return "".join(c for c in word if c.isalpha() and c not in "aeiou")
+
+
+def _names(props):
+    return [str(v) for k, v in props.items() if k == "name" or k.startswith("name:")]
+
+
+def search_map(archive, text, lat, lon, radius=6000, limit=8):
+    """Places of the map named so within radius metres of a point (a town's middle, or the pin): every word
+    typed in one of its names (French, English, Arabic: Arabic compared on the consonants), words that say what
+    it is (mosque, école) as its kind. [{key, source: map, name, about, lat, lon, metres}], the closest names,
+    then the nearest, first. Nothing is asked of another server."""
+    words = [w for w in _plain(text).replace(",", " ").split() if w not in SKIP]
+    kinds = {KIND_WORDS[w] for w in words if w in KIND_WORDS}
+    words = [w for w in words if w not in KIND_WORDS]
+    if not words and not kinds:
+        return []
+    n = 2 ** ZOOM
+    dlat = radius / 111320
+    dlon = radius / (111320 * max(math.cos(math.radians(lat)), 0.01))
+    x0, y1 = _tile_of(lat - dlat, lon - dlon)
+    x1, y0 = _tile_of(lat + dlat, lon + dlon)
+    found, seen = [], set()
+    for tx in range(max(x0, 0), min(x1, n - 1) + 1):
+        for ty in range(max(y0, 0), min(y1, n - 1) + 1):
+            for place in _places(archive, tx, ty, EVERY):
+                props = place["props"]
+                names = _names(props)
+                plain = [_plain(x) for x in names]
+                bones = [" ".join(_bones(w) for w in x.split()) for x in names]
+                score = 0
+                for w in words:
+                    if any(w in p for p in plain):
+                        score += 2
+                    elif len(_bones(w)) >= 2 and any(_bones(w) in b.replace(" ", "") for b in bones):
+                        score += 1
+                    else:
+                        score = -1
+                        break
+                kind = str(props.get("kind") or "")
+                if score < 0 or (kinds and kind not in kinds and not words):
+                    continue
+                if kinds and kind in kinds:
+                    score += 1
+                metres = distance_m(lat, lon, place["lat"], place["lon"])
+                key = (round(place["lat"], 4), round(place["lon"], 4))
+                if metres > radius or key in seen or score <= 0:
+                    continue
+                seen.add(key)
+                name = _name(props)
+                arabic = props.get("name:ar") or (props.get("name") if any("\u0600" <= c <= "\u06ff" for c in str(props.get("name"))) else "")
+                found.append({"key": f"map:{place['lat']:.6f},{place['lon']:.6f}", "source": "map", "qid": "",
+                              "name": name if not arabic or arabic == name else f"{name} ({arabic})" if name != arabic else name,
+                              "about": KINDS_TEXT.get(kind, kind.replace("_", " ").capitalize() or "Place") + " on the map",
+                              "kind": kind, "picture": None, "lat": round(place["lat"], 6), "lon": round(place["lon"], 6),
+                              "url": f"https://www.openstreetmap.org/?mlat={place['lat']:.6f}&mlon={place['lon']:.6f}#map=18/"
+                                     f"{place['lat']:.6f}/{place['lon']:.6f}",
+                              "metres": round(metres), "score": score, "city": "", "country": ""})
+    found.sort(key=lambda p: (-p["score"], p["metres"]))
+    for p in found:
+        p.pop("score")
+    return found[:limit]

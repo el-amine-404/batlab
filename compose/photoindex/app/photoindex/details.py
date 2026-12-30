@@ -14,6 +14,7 @@ above the sea, and the page lets the height held at be set by hand to see where 
 
 import math
 import os
+import re
 import time
 
 DIAGONAL_35 = 43.27  # mm, a 35 mm frame's diagonal: what "35 mm equivalent" focal lengths are measured on
@@ -29,6 +30,18 @@ CODEC = {"hevc": "HEVC (H.265)", "h264": "H.264 (AVC)", "av1": "AV1", "vp9": "VP
          "mjpeg": "Motion JPEG", "prores": "Apple ProRes", "aac": "AAC", "alac": "Apple Lossless", "pcm_s16le": "PCM",
          "mp3": "MP3", "opus": "Opus", "ac3": "Dolby Digital", "eac3": "Dolby Digital Plus", "apac": "Apple spatial audio"}
 SIZE = (("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("kB", 1e3))
+
+
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def nice_date(text):
+    """2013:11:02 21:45:49 (as cameras write it) → 2 Nov 2013, 21:45:49; as it is when it isn't a date."""
+    match = re.match(r"(\d{4})\D(\d\d)\D(\d\d)(?:[T ](\d\d):(\d\d)(?::(\d\d))?)?", str(text or ""))
+    if not match or not 1 <= int(match[2]) <= 12:
+        return str(text or "")
+    day = f"{int(match[3])} {MONTHS[int(match[2]) - 1]} {match[1]}"
+    return f"{day}, {match[4]}:{match[5]}" + (f":{match[6]}" if match[6] else "") if match[4] else day
 
 
 def size_text(n):
@@ -124,8 +137,12 @@ def describe(kind, path, size, mtime, tags, probe=None, meta=None):
             _row("Kind", f"{ext} {'video' if kind == 'video' else 'photo'}" + (f" ({mime})" if mime else ""),
                  "The file's format: HEIC and MOV are what iPhones make; JPEG and MP4 open everywhere"),
             _row("Size on disk", size_text(size), f"{size:,} bytes".replace(",", " "))]
-    if meta.get("date_taken"):
-        rows.append(_row("Taken", meta["date_taken"].replace("T", " ") + (f" (UTC{meta['date_offset']})" if meta.get("date_offset") else ""),
+    if meta.get("set_taken"):
+        rows.append(_row("Taken", nice_date(meta["set_taken"]) + (f" (UTC{meta['set_zone']})" if meta.get("set_zone") else "") + ", set here",
+                         "Set in photoindex; written into the file in step 7" + (f". The file says {nice_date(meta['date_taken'])}"
+                                                                                  if meta.get("date_taken") else ". The file has no date")))
+    elif meta.get("date_taken"):
+        rows.append(_row("Taken", nice_date(meta["date_taken"]) + (f" (UTC{meta['date_offset']})" if meta.get("date_offset") else ""),
                          f"When it was taken, from the {meta.get('date_tag') or 'file'} tag" + ("" if meta.get("date_offset") else
                          "; no time zone is written, so it is the camera's clock")))
     rows.append(_row("File changed", time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime)),
@@ -133,6 +150,9 @@ def describe(kind, path, size, mtime, tags, probe=None, meta=None):
     if meta.get("live_id"):
         rows.append(_row("Live Photo", "yes: a photo and a short video, joined",
                          "An iPhone Live Photo: the photo and its 3-second video share an id, so they show as one"))
+    if meta.get("set_turn"):
+        rows.append(_row("Turned here", {1: "a quarter right", 2: "upside down", 3: "a quarter left"}[int(meta["set_turn"]) % 4],
+                         "Shown so here; the orientation tag is written into the file in step 7 (the pixels are never changed)"))
     sections.append({"title": "File", "rows": rows})
 
     # The picture
@@ -145,11 +165,14 @@ def describe(kind, path, size, mtime, tags, probe=None, meta=None):
         known = {4 / 3: "4:3", 3 / 4: "3:4", 16 / 9: "16:9", 9 / 16: "9:16", 1.0: "1:1", 3 / 2: "3:2", 2 / 3: "2:3"}
         shape = next((v for k, v in known.items() if abs(k - ratio) < 0.02), f"{ratio:.2f}:1")
         rows.append(_row("Shape", f"{shape}, {'portrait (taller than wide)' if seen_h > seen_w else 'landscape (wider than tall)' if seen_w > seen_h else 'square'}"))
-    if orientation != 1 and kind == "photo":
-        rows.append(_row("Stored", ORIENTATION.get(orientation, str(orientation)),
-                         "Cameras store the picture as the sensor saw it and say how to turn it (the Orientation tag); it is shown turned"))
-    if rotation and kind == "video":
-        rows.append(_row("Stored", f"turned {abs(rotation)}°", "The video is stored sideways and says how to turn it; players turn it"))
+    if kind == "photo":
+        rows.append(_row("Orientation tag", f"{orientation}: {ORIENTATION.get(orientation, str(orientation))}",
+                         "Cameras store the picture as the sensor saw it and say how to turn it (EXIF Orientation, 1 to 8): every "
+                         "page here, and photo apps, show it turned so. Turn changes this tag in step 7, never the pixels"))
+    if kind == "video":
+        rows.append(_row("Rotation tag", f"{abs(rotation)}° {'clockwise' if rotation < 0 else 'anticlockwise'}" if rotation else "none (shown as stored)",
+                         "Phones store a video as the sensor saw it and say how to turn it (the display matrix): browsers and "
+                         "players turn it so, and the copies made to play keep it"))
     depth = _first(tags, "BitsPerSample")
     profile = _first(tags, "ProfileDescription", "ColorSpaceData")
     if profile or depth:

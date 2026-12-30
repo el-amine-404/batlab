@@ -111,9 +111,10 @@ def ensure(connection):
                         if "duplicate column" not in str(error):
                             raise
         # The other parts of a change (photos' places, filters, GPS set here): their tables too.
-        from . import circles, filtered, links, shown, taken
+        from . import circles, filtered, fixes, links, shown, taken
         connection.executescript(shown.SCHEMA)
         filtered.ensure(connection)
+        fixes.ensure(connection)
         taken.ensure(connection)
         circles.ensure(connection)
         links.ensure(connection)
@@ -379,9 +380,17 @@ def in_photo(connection, file_id):
     width, height = (size["width"], size["height"]) if size and size["width"] and size["height"] else (None, None)
     if width and (size["orientation"] in (5, 6, 7, 8) or (row["kind"] == "video" and abs(size["rotation"] or 0) % 180 == 90)):
         width, height = height, width
-    from . import filtered, taken
+    from . import filtered, fixes, taken
     at = taken.position(connection, row["id"])
+    # Turned here: the page shows the picture turned (and the boxes with it); its shape follows.
+    turn = fixes.turns(connection, [row["id"]]).get(row["id"], 0)
+    if width and turn % 2:
+        width, height = height, width
+    said = [{"key": f"p{r[0]}", "name": r[1] or ""} for r in connection.execute(
+        "SELECT p.id, p.name FROM photo_people x JOIN people p ON p.id = x.person_id WHERE x.file_id = ? ORDER BY x.at",
+        (row["id"],))]
     return {"file_id": row["id"], "path": row["path"], "kind": row["kind"], "faces": out, "width": width, "height": height,
+            "turn": turn, "said": said,
             "duration": size["duration_s"] if size else None,
             "filter": filtered.of_photo(connection, row["id"]),
             "gps": {"from": at["from"], "error_m": at["error_m"]} if at else None}
@@ -538,8 +547,8 @@ def _snap(connection, people, faces, files=None, places=None):
 def _parts():
     """What else a change can touch, besides people and faces (photos' places, filters, GPS): each module has
     snap(), put_back() and SAME, the rows compared (on their first n columns) to tell whether undo is safe."""
-    from . import filtered, shown, taken
-    return (shown, filtered, taken)
+    from . import filtered, fixes, shown, taken
+    return (shown, filtered, taken, fixes)
 
 
 def _person_parts():
@@ -1026,7 +1035,8 @@ def not_family(connection, key, face_ids, by):
         return _record(connection, f"Marked {n} not family (someone in the background)", by, people, faces, before, key=key)
 
 
-SOURCES = {"hand": "a face drawn by hand", "maybe": "a face from the maybe list", "unseen": "someone whose face can't be seen"}
+SOURCES = {"hand": "a face drawn by hand", "maybe": "a face from the maybe list", "unseen": "someone whose face can't be seen",
+           "box": "a face kept as drawn (the finder can't see it)"}
 
 
 def add_face(connection, file_id, face, source, by, person=None):

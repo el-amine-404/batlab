@@ -41,6 +41,24 @@ export function CopyPath({ path, root }: { path: string; root: string }) {
   );
 }
 
+/** A small button that copies a value (48.858370, 2.294481) to the clipboard. */
+export function CopyValue({ text, label }: { text: string; label?: string }) {
+  const [state, setState] = useState<"idle" | "done" | "failed">("idle");
+  const copy = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try { await copyText(text); setState("done"); } catch { setState("failed"); }
+    window.setTimeout(() => setState("idle"), 1600);
+  };
+  return (
+    <button type="button" className="icon-btn copy-value" onClick={copy} title={state === "done" ? "Copied" : state === "failed" ? "Couldn't copy" : `Copy: ${text}`}
+      aria-label={`Copy ${label ?? text}`}>
+      {state === "done" ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+      <span className="visually-hidden" role="status">{state === "done" ? "Copied" : ""}</span>
+    </button>
+  );
+}
+
 export type DownloadChoice = { href: string; label: string; about: string; icon?: ReactNode };
 
 /** One Download button; its menu lists the formats, so a new one is a line in the list. */

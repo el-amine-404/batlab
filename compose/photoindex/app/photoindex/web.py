@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import addfaces, borders, browse, circles, details, exif, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
+from . import addfaces, borders, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treefile, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -227,10 +227,12 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @api.get("/library/files", tags=["Library"])
     def library_files(request: Request, folder: str = "", deep: bool = True, q: str = "", people_keys: str = Query("", alias="people"),
-                      year: int | None = None, sort: str = "date", offset: int = 0, limit: int = 120):
+                      year: int | None = None, sort: str = "date", offset: int = 0, limit: int = 120, camera: str = "",
+                      ids: str = ""):
         """Every photo and video with what is known of it, filtered: facets as params, values comma separated
         (place=none,5km&faces=to_name; see browse.FACETS), a folder (and the ones in it, unless deep=false),
-        words of the path, people who are all in it (p1,p7), a year. Each facet value comes with its count."""
+        words of the path, people who are all in it (p1,p7), a year. Each facet value comes with its count.
+        limit=0: only {total, ids} of them all, to pick them all."""
         if sort not in browse.SORTS:
             raise HTTPException(422, f"sort is one of {', '.join(browse.SORTS)}.")
         s = snap()
@@ -240,8 +242,81 @@ def create_app(settings, schedule=True) -> FastAPI:
         finally:
             c.close()
         out = browse.find(s, x, browse.parse(request.query_params), folder, deep, q[:200],
-                          [k for k in people_keys.split(",") if k][:10], year, sort, max(offset, 0), min(max(limit, 1), 500))
+                          [k for k in people_keys.split(",") if k][:10], year, sort, max(offset, 0), 0 if limit == 0 else min(max(limit, 1), 500),
+                          camera[:120], {int(i) for i in ids.split(",") if i.isdigit()} if ids else None)
         return Response(dashboard.dumps(out).encode(), media_type="application/json")
+
+    @api.get("/devices/{camera:path}", tags=["Library"])
+    def device_page(camera: str):
+        """A camera or phone as the files name it (samsung SM-A505F): its name as sold, picture and specs (Google's
+        list of Android devices, then Wikipedia: only its name is sent; kept once found), and what it took here."""
+        camera = " ".join(camera.split())[:120]
+        def same(text):  # Canon Canon EOS 5DS R, as the files say it, is Canon EOS 5DS R
+            words = str(text or "").lower().split()
+            return " ".join(w for k, w in enumerate(words) if not k or w != words[k - 1])
+        mine = [i for i in snap().items if i.camera and same(i.camera) == same(camera)]
+        if not mine:
+            raise HTTPException(404, "No photo or video here was taken with that.")
+        years = sorted(i.date[0] for i in mine if i.date)
+        took = {"photos": sum(i.kind == "photo" for i in mine), "videos": sum(i.kind == "video" for i in mine),
+                "first": years[0] if years else None, "last": years[-1] if years else None, "camera": mine[0].camera}
+        try:
+            about = people_call(lambda c: devices.device(c, mine[0].camera, os.path.join(os.path.dirname(settings.thumb_cache), "devices")))
+            problem = ""
+        except lookup.Unreachable as error:
+            about, problem = {"name": mine[0].camera, "specs": [], "found": False}, str(error)
+        return {**about, **took, "problem": problem}
+
+    @api.get("/library/folders", tags=["Library"])
+    def library_folders(under: str = ""):
+        """The folders in one (the top when none): [{name, path, files, folders}], to browse them."""
+        return browse.folders(snap(), under[:500])
+
+    def picked(body):
+        files = body.get("files")
+        if not isinstance(files, list) or not files or not all(isinstance(f, int) for f in files):
+            raise HTTPException(422, "files: the ids of the photos, [12, 40].")
+        return files
+
+    @api.post("/files/place", tags=["Where taken"])
+    def files_place(body: dict, who=Depends(gate.principal)):
+        """{files, lat, lon, error_m, how: map | place, label}: where these were taken (each kept here until
+        written into the file; the places they had are kept in the history)."""
+        files = picked(body)
+        how = str(body.get("how") or "map")
+        return done(people_call(lambda c: taken.set_place(c, files, body.get("lat"), body.get("lon"),
+                                                          body.get("error_m", taken.EXACT_M), how if how in taken.HOW else "map",
+                                                          str(body.get("label") or ""), who.name)))
+
+    @api.post("/files/date", tags=["Library"])
+    def files_date(body: dict, who=Depends(gate.principal)):
+        """{files, taken: 2013-11-02 21:45, zone: +01:00} the same date for all; or {files, shift_s: 3600} each
+        moved from its own (a camera clock that was wrong). Kept here until written into the files (step 7)."""
+        files = picked(body)
+        shift = body.get("shift_s")
+        return done(people_call(lambda c: fixes.set_date(c, files, body.get("taken"), body.get("zone", ""), who.name,
+                                                         int(shift) if isinstance(shift, (int, float)) else None)))
+
+    @api.post("/files/turn", tags=["Library"])
+    def files_turn(body: dict, who=Depends(gate.principal)):
+        """{files, quarters: 1 (right) | 2 | 3 (left), relative: true}: turns them to stand upright; shown so at
+        once, the orientation tag written in step 7. relative false: from how the file has it (0: as it is)."""
+        files = picked(body)
+        return done(people_call(lambda c: fixes.set_turn(c, files, body.get("quarters"), who.name, body.get("relative", True) is not False)))
+
+    @api.post("/files/people", tags=["People"])
+    def files_people(body: dict, who=Depends(gate.principal)):
+        """{files, people: [p12], remove: false}: who is in them, said without a box round their face."""
+        files = picked(body)
+        keys = body.get("people")
+        if not isinstance(keys, list):
+            raise HTTPException(422, "people: [p12, p40].")
+        return done(people_call(lambda c: fixes.add_people(c, files, [str(k) for k in keys], who.name, bool(body.get("remove")))))
+
+    @api.get("/fixes-to-write", tags=["Library"])
+    def fixes_to_write():
+        """The dates and turns set here not yet in their files: for the photo tools (step 7)."""
+        return people_call(fixes.pending)
 
     @api.get("/settings", tags=["Library"])
     def page_settings():
@@ -254,15 +329,27 @@ def create_app(settings, schedule=True) -> FastAPI:
         c = connection()
         try:
             data = faces.thumbnail(c, settings.library, settings.thumb_cache, file_id, "huge" if huge else big)
+            quarters = fixes.turns(c, [file_id]).get(int(file_id), 0) if data is not None else 0
         finally:
             c.close()
         if data is None:
             raise HTTPException(404, "No such photo or video.")
+        if quarters:
+            # Turned here (step 7 writes the orientation tag): the picture shown turned, the page asks with
+            # ?turn= so a turn is never served from the browser's cache.
+            from PIL import Image
+            picture = Image.open(io.BytesIO(data))
+            out = io.BytesIO()
+            picture.rotate(-90 * quarters, expand=True).save(out, "JPEG", quality=88)
+            data = out.getvalue()
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
     def _file(c, file_id):
-        row = c.execute("SELECT f.id, f.path, f.kind, f.size, f.mtime_ns, m.date_taken, m.date_offset, m.date_tag, m.live_id "
-                        "FROM files f LEFT JOIN meta m ON m.file_id = f.id WHERE f.id = ? AND f.present = 1 "
+        fixes.ensure(c)
+        row = c.execute("SELECT f.id, f.path, f.kind, f.size, f.mtime_ns, m.date_taken, m.date_offset, m.date_tag, m.live_id, "
+                        "d.taken AS set_taken, d.zone AS set_zone, t.quarters AS set_turn "
+                        "FROM files f LEFT JOIN meta m ON m.file_id = f.id LEFT JOIN date_set d ON d.file_id = f.id "
+                        "LEFT JOIN turn_set t ON t.file_id = f.id WHERE f.id = ? AND f.present = 1 "
                         "AND f.kind IN ('photo', 'video')", (int(file_id),)).fetchone()
         if not row:
             raise HTTPException(404, "No such photo or video.")
@@ -918,6 +1005,73 @@ def create_app(settings, schedule=True) -> FastAPI:
             return found
         return place_call(mark)
 
+    @api.get("/where/search", tags=["Where taken"])
+    def where_search(q: str, lat: float | None = None, lon: float | None = None, online: str = "auto"):
+        """What was typed or pasted to set where a photo was taken: coordinates or a map site's link (a short
+        link is opened once at the site); one's saved places; places of the map on lab2 named so, round the
+        town typed (… testville) or the point given; then Wikipedia and OpenStreetMap (only the words typed, and
+        the town, are sent), only when nothing was found here (online=auto) or when asked (online=yes): a saved
+        place's name (House …) never leaves lab2 unless asked. {point, saved, map, online, town, problem, asked}."""
+        text = " ".join(q.split())[:300]
+        out = {"point": None, "saved": [], "map": [], "online": [], "town": "", "problem": "", "asked": False}
+        if not text:
+            return out
+        point = myplaces.from_text(text)
+        if point is None and myplaces.SHORT.match(text):
+            try:
+                lat_, lon_, led = myplaces.resolve(text)
+            except myplaces.Problem as error:
+                raise HTTPException(422, str(error)) from None
+            point = (lat_, lon_)
+        if point is not None:
+            out["point"] = {"lat": point[0], "lon": point[1]}
+            return out
+        if "://" in text:
+            raise HTTPException(422, "No point found in that link: paste a map site's link of a place (Share, then Copy link), or its coordinates.")
+        out["saved"] = people_call(lambda c: myplaces.search(c, text))
+        words = text.split()
+        towns = dashboard.towns()
+        town, rest = None, text
+        for take in (3, 2, 1):  # the town at the end of what was typed: … testville, … ain test
+            if len(words) > take and towns.named(" ".join(words[-take:])):
+                town, rest = towns.named(" ".join(words[-take:])), " ".join(words[:-take])
+                break
+        if town is None and len(words) > 1 and towns.named(words[0]):  # or at the start: testville mosque …
+            town, rest = towns.named(words[0]), " ".join(words[1:])
+        archive = maps.get("detail")
+        centre = (town[0], town[1]) if town else (lat, lon) if lat is not None and lon is not None else None
+        if town:
+            out["town"] = f"{town[2]}, {town[3]}"
+        if archive is not None and centre:
+            out["map"] = nearby.search_map(archive, rest, *centre, radius=8000 if town else 5000)
+        if online == "yes" or (online == "auto" and not out["saved"] and not out["map"]):
+            out["asked"] = True
+            try:
+                out["online"] = lookup.search(rest if town else text, town[2] if town else "", town[3] if town else "")["found"]
+            except lookup.Unreachable as error:
+                out["problem"] = f"Wikipedia and OpenStreetMap couldn't be asked (is the internet down on lab2?): {error}"
+        return out
+
+    @api.get("/saved-places", tags=["Where taken"])
+    def saved_places(q: str = ""):
+        """One's own places (home, a family house), the most used first."""
+        return people_call(lambda c: myplaces.search(c, q[:80], 50))
+
+    @api.post("/saved-places", tags=["Where taken"])
+    def saved_place_add(body: dict, who=Depends(gate.principal)):
+        """{name, lat, lon, error_m}: a place of one's own, to find by its name next time."""
+        return people_call(lambda c: myplaces.save(c, body.get("name"), body.get("lat"), body.get("lon"), body.get("error_m", 10), who.name))
+
+    @api.post("/saved-places/{place_id}/used", tags=["Where taken"])
+    def saved_place_used(place_id: int):
+        people_call(lambda c: myplaces.used(c, place_id))
+        return {"ok": True}
+
+    @api.post("/saved-places/{place_id}/delete", tags=["Where taken"])
+    def saved_place_delete(place_id: int):
+        people_call(lambda c: myplaces.delete(c, place_id))
+        return {"ok": True}
+
     @api.get("/shown/lookup/{qid}", tags=["Places shown"])
     def place_known(qid: str):
         """One known place: its name as known, town, country and point (Wikidata)."""
@@ -1132,8 +1286,8 @@ def create_app(settings, schedule=True) -> FastAPI:
         if not isinstance(box, list) or len(box) != 4:
             raise HTTPException(422, "box: [x1, y1, x2, y2], 0-1 of the photo.")
         kind = body.get("kind") or "face"
-        if kind not in ("face", "unseen"):
-            raise HTTPException(422, "kind: face or unseen.")
+        if kind not in ("face", "unseen", "box"):
+            raise HTTPException(422, "kind: face, unseen or box.")
         return box, kind
 
     @api.post("/photos/{file_id}/faces/look", tags=["People"])
@@ -1148,6 +1302,12 @@ def create_app(settings, schedule=True) -> FastAPI:
             out["like"] = people.look_alike(c, found["face"]["vector"]) if found["face"] and not found["same"] else []
             return out
         return people_call(work)
+
+    @api.post("/photos/{file_id}/faces/more", tags=["People"])
+    def photo_faces_more(file_id: int):
+        """Faces the finder may have missed in the whole photo (less sure ones, small ones at the back), to add
+        one by one or all: [{box, score, picture}]. Changes nothing."""
+        return people_call(lambda c: addfaces.more(c, settings.library, finder, file_id))
 
     @api.post("/photos/{file_id}/faces", tags=["People"])
     def photo_face_add(file_id: int, body: dict, who=Depends(gate.principal)):
@@ -1169,6 +1329,8 @@ def create_app(settings, schedule=True) -> FastAPI:
                 if found["same"]:
                     raise people.Refused(f"That face is there already ({found['same']['name'] or 'not named yet'}).")
                 face, source = found["face"], "hand"
+            elif kind == "box":
+                face, source = addfaces.boxed(c, settings.library, file_id, box), "box"
             else:
                 face, source = addfaces.unseen(c, settings.library, file_id, box), "unseen"
             key = people.add_face(c, file_id, face, source, who.name, person or None)

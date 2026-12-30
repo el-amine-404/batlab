@@ -278,6 +278,37 @@ picture once zoomed). All of it in the history.
   sheet from the bottom, with Clear all and Show N files. The filters on are chips over the photos, each
   taken away with its ×. A computer has pages; a phone has Load more under the photos.
 
+### Fixing many at once, turning, folders, devices
+
+- **Picking** (Photos page): the box on a photo picks it, Shift picks every one between, X picks the one under the
+  pointer; "Pick these" / "Pick all N" (every page: `/library/files?limit=0` gives only the ids). Picked ones are
+  kept in the browser (`photos:picked`), through pages, filters, back and reload. The bar at the bottom sets
+  for all of them: the place (`POST /files/place`), the date, one for all or each moved (`/files/date`), a turn
+  (`/files/turn`), people said to be in them with no box round a face (`/files/people`); "Only these" shows them
+  alone. Each is one change in the History. Dates, turns and people are kept in `date_set`, `turn_set` and
+  `photo_people` and written into the files in step 7 (`GET /fixes-to-write`).
+- **Turning**: ↺ ↻ on each photo (R, Shift+R), or Turn in the photo view, which shows the four ways. Shown at once
+  (the thumbnail is turned, `?turn=`), the faces' boxes too; only the orientation tag changes, in step 7. Details
+  shows a photo's orientation tag and a video's rotation tag.
+- **Folders**: the folder tree in the Photos sidebar (`/library/folders?under=`); the folder in the photo view
+  opens it.
+- **Devices** (`#/devices/<camera>`): the name as sold from Google's list of Android devices
+  (supported_devices.csv, fetched once a month), the picture and specs from its Wikipedia page; only the device's
+  name is sent, and the answer is kept 90 days (`devices`). GSMArena was tried: it refuses automatic requests.
+- **Where**: the search box takes a place, a town, one of your places, coordinates (decimal or degrees minutes
+  seconds) or a map link (Google `@`/`!3d!4d`/`q=`, OpenStreetMap, Apple, `geo:`). A short link
+  (maps.app.goo.gl) is opened once at Google, and says so when it can't be read or there is no internet. Your
+  places (`saved_places`, "Save as one of my places") and the map on lab2 (names in French, English and
+  Arabic, Arabic compared on its consonants: nour finds النور) are searched first, round the town typed
+  last; Wikipedia and OpenStreetMap only when nothing is found here, or when asked, so a saved place's name
+  never leaves lab2.
+- **Video copies ahead**: each night the videos no browser can play as stored (HEVC, 10-bit, MOV, AVI: about
+  1,270, 11.6 h) get their copy, newest first, 150 minutes a night (`PHOTOINDEX_PLAY_PREP_MINUTES`), in
+  cache/play (75 GB at most, `PHOTOINDEX_PLAY_CACHE_GB`), never in the library; stopped at 85% of that space.
+- **Faces**: when the box finds no face, it is tried again larger and less strictly; "Keep my box as the face"
+  keeps it anyway (source `box`). Draw several boxes, then name each; "Find more faces" lists the less sure ones
+  in the whole photo (and its quarters) to add one by one or all.
+
 ### Where someone is known from (organizations)
 
 - `circles.py`, tables `circles`, `circle_members`, `circle_different`: organizations, as circles: a school

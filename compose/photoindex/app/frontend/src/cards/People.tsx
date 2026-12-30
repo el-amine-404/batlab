@@ -223,13 +223,17 @@ function Everyone() {
             return (<>
               <div className="ppl-h-row">
                 <h2 className="ppl-h">Named <span className="sub">{fmt(data.people.length)} {data.people.length === 1 ? "person" : "people"}</span></h2>
-                <span className="seg" role="radiogroup" aria-label="Show">
+                <span className="seg seg-wide" role="radiogroup" aria-label="Show">
                   {SHOW.map(([v, label]) => {
                     const n = kept.filter((c) => shows(v, c)).length;
                     return <button key={v} type="button" role="radio" aria-checked={show === v} onClick={() => setShow(v)} disabled={v !== "all" && n === 0 && show !== v}
                       title={v === "all" ? "Everyone named" : KIND_BADGE[v]?.hint}>{label} <span className="sub">{fmt(n)}</span></button>;
                   })}
                 </span>
+                <label className="ppl-select seg-select"><span className="sr-only">Show</span>
+                  <select value={show} onChange={(e) => setShow(e.target.value as typeof show)} aria-label="Show">
+                    {SHOW.map(([v, label]) => <option key={v} value={v}>{label} ({fmt(kept.filter((c) => shows(v, c)).length)})</option>)}
+                  </select></label>
               </div>
               <div className="ppl-tools" role="search">
                 <label className="tree-search-box ppl-search"><Search size={16} aria-hidden />

@@ -26,9 +26,12 @@ SELECT f.id, f.path, f.kind, f.ext, f.size, f.data_md5, f.hash_error, f.meta_err
        m.width, m.height, p.width AS pic_width, p.height AS pic_height,
        s.date_taken AS side_date, s.gps_lat AS side_lat, s.gps_lon AS side_lon, s.gps_error_m AS side_error,
        p.data_md5 AS pic_md5, p.error AS pic_error, p.faces AS pic_faces,
-       g.lat AS set_lat, g.lon AS set_lon, g.error_m AS set_error
+       g.lat AS set_lat, g.lon AS set_lon, g.error_m AS set_error, d.taken AS set_date, d.zone AS set_zone,
+       t.quarters AS set_turn
 FROM files f
 LEFT JOIN gps_set g ON g.file_id = f.id
+LEFT JOIN date_set d ON d.file_id = f.id
+LEFT JOIN turn_set t ON t.file_id = f.id
 LEFT JOIN meta m ON m.file_id = f.id
 LEFT JOIN (SELECT sidecar_of, MAX(id) AS id FROM files
            WHERE present = 1 AND lower(ext) = 'xmp' AND sidecar_of IS NOT NULL GROUP BY sidecar_of) x
@@ -68,7 +71,7 @@ def parse_date(text):
 
 class Item:
     __slots__ = ("id", "path", "folder", "theme", "kind", "ext", "size", "md5", "hash_error", "verified_at",
-                 "lat", "lon", "error_m", "place_by_hand", "place_from", "date", "zone", "date_by_hand", "camera", "duration",
+                 "lat", "lon", "error_m", "place_by_hand", "place_from", "date", "zone", "date_by_hand", "camera", "duration", "turn",
                  "vision", "faces", "maker", "pixels")
 
     def __init__(self, row):
@@ -89,10 +92,11 @@ class Item:
         else:
             self.lat, self.lon, self.error_m, self.place_by_hand = row["gps_lat"], row["gps_lon"], row["gps_error_m"], False
             self.place_from = "file" if self.lat is not None else None
-        text = row["side_date"] or row["date_taken"]
+        text = row["set_date"] or row["side_date"] or row["date_taken"]
         self.date = parse_date(text)
-        self.date_by_hand = bool(row["side_date"] and self.date)
-        self.zone = bool(row["date_offset"] or (text and ZONE.search(str(text).strip())))
+        self.date_by_hand = bool((row["set_date"] or row["side_date"]) and self.date)
+        self.zone = bool(row["set_zone"] if row["set_date"] else (row["date_offset"] or (text and ZONE.search(str(text).strip()))))
+        self.turn = row["set_turn"] or 0
         make, model = (row["make"] or "").strip(), (row["model"] or "").strip()
         # One spelling per maker: phones write "samsung", "SAMSUNG" or "Samsung".
         make = MAKERS.get(make.lower(), make)
@@ -113,17 +117,33 @@ class Item:
         self.faces = row["pic_faces"] or 0
 
 
+def plain_name(text):
+    """Fès, fes, FES → fes."""
+    import unicodedata
+    text = unicodedata.normalize("NFKD", str(text or "").lower())
+    return " ".join("".join(c for c in text if not unicodedata.combining(c)).replace("-", " ").split())
+
+
 class Towns:
     """The nearest town of 15,000 people or more (GeoNames, CC BY 4.0), in a 1° grid."""
 
     def __init__(self, path=os.path.join(os.path.dirname(__file__), "data", "cities.tsv.gz")):
         self.grid = collections.defaultdict(list)
+        self.names = {}
         with gzip.open(path, "rt", encoding="utf-8") as file:
             for line in file:
                 name, country, lat, lon, population = line.rstrip("\n").split("\t")
                 lat, lon = float(lat), float(lon)
                 # Population in thousands.
                 self.grid[(math.floor(lat), math.floor(lon))].append((lat, lon, name, country, int(population) * 1000))
+                key = plain_name(name)
+                if key not in self.names or self.names[key][4] < int(population) * 1000:
+                    self.names[key] = (lat, lon, name, country, int(population) * 1000)
+
+    def named(self, text):
+        """A town of that name (the biggest of the name): (lat, lon, name, country) or None."""
+        town = self.names.get(plain_name(text))
+        return town[:4] if town else None
 
     def near(self, lat, lon, within_km=40):
         best, best_km = None, within_km
@@ -185,8 +205,9 @@ class Snapshot:
     """Everything the page shows, worked out once from the index."""
 
     def __init__(self, connection, today=None):
-        from . import taken
+        from . import fixes, taken
         taken.ensure(connection)
+        fixes.ensure(connection)
         self.items = [Item(row) for row in connection.execute(ROWS)]
         self.today = today or datetime.date.today()
         one = lambda sql, *a: connection.execute(sql, a).fetchone()[0]  # noqa: E731
@@ -535,7 +556,7 @@ class Cache:
 
 STEPS = [("scan", "Finding new and changed files"), ("tags", "Reading tags"), ("hash", "Hashing"),
          ("vision", "Fingerprints and faces"), ("similar", "Listing duplicates"), ("people", "Grouping faces"), ("faces", "Face pictures"),
-         ("thumbs", "Thumbnails"), ("filters", "Filtered photos"),
+         ("thumbs", "Thumbnails"), ("filters", "Filtered photos"), ("play", "Video copies to play"),
          ("scrub", "Damage check"),
          ("backup", "Saving a copy of the index")]
 
@@ -551,6 +572,9 @@ STEP_ABOUT = {
               "minute. Names you give on the People page are kept and win over the guess.",
     "faces": "Cuts each grouped face out of its full-size photo once (a thumbnail is too small for a face), so the "
              "People page shows them at once. Each photo is read once for all its faces.",
+    "play": "Makes a copy every browser can play (H.264 in MP4) of each video that isn't one already (iPhone videos "
+            "are HEVC): on lab2's graphics chip, newest first, at most 150 minutes a night, paused when hot. Kept with the "
+            "thumbnails, never in the library.",
     "thumbs": "Makes the small preview of each photo and video (360 px) once, so the map and the Duplicates page "
               "show them at once instead of reading the big file from the USB disk while you wait.",
     "filters": "Looks at each new photo's small preview for a filter or effect (outlines on black): their faces are "

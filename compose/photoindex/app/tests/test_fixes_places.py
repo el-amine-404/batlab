@@ -1,0 +1,219 @@
+"""Many photos fixed at once (date, turn, people), picked by all their ids; folders; a camera's photos; points
+read from pasted links; saved places; a device's specs; which videos get a copy made ahead. Made-up data only."""
+import io
+import json
+import os
+import shutil
+import tempfile
+import unittest
+import urllib.error
+
+from photoindex import browse, dashboard, db, details, devices, fixes, myplaces, nearby, people, play
+from tests.test_dashboard import add
+
+
+class FixesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.c = db.connect(os.path.join(self.tmp, "index.db"))
+        people.ensure(self.c)
+        self.a = add(self.c, "01 Family/a/1.jpg", taken="2020:01:02 10:00:00", make="Testco", model="T1")
+        self.b = add(self.c, "01 Family/a/2.jpg", make="Testco", model="T1")
+        self.v = add(self.c, "02 Trips/x/3.mp4", kind="video", taken="2019:01:01 00:00:00")
+        now = db.now()
+        self.anna = self.c.execute("INSERT INTO people (name, created, changed) VALUES ('Anna Test', ?, ?)", (now, now)).lastrowid
+
+    def tearDown(self):
+        self.c.close()
+        shutil.rmtree(self.tmp)
+
+    def snap(self):
+        dashboard.forget()
+        return dashboard.Snapshot(self.c)
+
+    def find(self, **kw):
+        s = self.snap()
+        return browse.find(s, browse.extras(self.c, s), **kw)
+
+    def test_a_date_set_for_all_or_each_moved(self):
+        fixes.set_date(self.c, [self.a, self.b], "2013-11-02 21:45:49", "+01:00", "t")
+        rows = {f["id"]: f["date"] for f in self.find()["files"]}
+        self.assertEqual((rows[self.a], rows[self.b]), ("2013-11-02", "2013-11-02"))
+        fixes.set_date(self.c, [self.a], None, "", "t", shift_s=86400)
+        self.assertEqual({f["id"]: f["date"] for f in self.find()["files"]}[self.a], "2013-11-03")
+        self.assertEqual(sorted(d["taken"][:10] for d in fixes.pending(self.c)["dates"]), ["2013-11-02", "2013-11-03"])
+
+    def test_turns_add_up_and_four_quarters_are_none(self):
+        fixes.set_turn(self.c, [self.a], 1, "t")
+        fixes.set_turn(self.c, [self.a, self.b], 3, "t")
+        self.assertEqual(fixes.turns(self.c), {self.b: 3})  # 1 + 3 = upright again: nothing kept
+        self.assertEqual({f["id"]: f["turn"] for f in self.find()["files"]}[self.b], 3)
+
+    def test_people_said_without_a_face_and_taken_out(self):
+        key = f"p{self.anna}"
+        fixes.add_people(self.c, [self.a, self.b], [key], "t")
+        self.assertEqual(sorted(f["name"] for f in self.find(people=[key])["files"]), ["1.jpg", "2.jpg"])
+        fixes.add_people(self.c, [self.b], [key], "t", remove=True)
+        self.assertEqual([f["name"] for f in self.find(people=[key])["files"]], ["1.jpg"])
+
+    def test_all_ids_folders_camera_and_only_some(self):
+        everything = self.find(limit=0)
+        self.assertEqual((everything["total"], sorted(everything["ids"])), (3, sorted([self.a, self.b, self.v])))
+        self.assertEqual(browse.folders(self.snap()), [
+            {"name": "01 Family", "path": "01 Family", "files": 2, "folders": 1},
+            {"name": "02 Trips", "path": "02 Trips", "files": 1, "folders": 1}])
+        self.assertEqual(browse.folders(self.snap(), "01 Family"), [{"name": "a", "path": "01 Family/a", "files": 2, "folders": 0}])
+        self.assertEqual(self.find(camera="testco t1")["total"], 2)
+        self.assertEqual([f["id"] for f in self.find(ids={self.b})["files"]], [self.b])
+
+    def test_saved_places_found_by_their_words(self):
+        myplaces.save(self.c, "House Testville", 45.5, -7.25, 10, "t")
+        myplaces.save(self.c, "house testville", 45.6, -7.2, 10, "t")  # the same name: moved, not added
+        found = myplaces.search(self.c, "testville hou")
+        self.assertEqual([(p["name"], p["lat"]) for p in found], [("House Testville", 45.6)])
+        myplaces.used(self.c, found[0]["id"])
+        self.assertEqual(myplaces.search(self.c)[0]["used"], 1)
+        with self.assertRaises(people.Refused):
+            myplaces.save(self.c, "", 1, 1, 10, "t")
+        myplaces.delete(self.c, found[0]["id"])
+        self.assertEqual(myplaces.search(self.c), [])
+
+
+class PointsTest(unittest.TestCase):
+    def test_points_in_what_was_pasted(self):
+        cases = {
+            "45.5, -7.25": (45.5, -7.25),
+            "48.858370 2.294481": (48.85837, 2.294481),
+            "https://www.google.com/maps/place/X/@45.5012,-7.2501,17z/data=!3m1!4b1!4m6!8m2!3d45.501!4d-7.2499": (45.501, -7.2499),
+            "https://www.google.com/maps?q=45.5,-7.25": (45.5, -7.25),
+            "https://www.openstreetmap.org/?mlat=45.5&mlon=-7.25#map=17/45.5/-7.25": (45.5, -7.25),
+            "https://www.openstreetmap.org/#map=17/45.5/-7.25": (45.5, -7.25),
+            "https://maps.apple.com/?ll=45.5,-7.25&q=X": (45.5, -7.25),
+            "geo:45.5,-7.25?z=17": (45.5, -7.25),
+            "45°30'00.0\"N 7°15'00.0\"W": (45.5, -7.25),
+        }
+        for text, point in cases.items():
+            self.assertEqual(myplaces.from_text(text), point, text)
+        for text in ("House 12", "https://maps.app.goo.gl/abc", "0, 0", "120.5, 10.1", "2019 2020"):
+            self.assertIsNone(myplaces.from_text(text), text)
+
+    def test_a_short_link_opened_once(self):
+        class Answer(io.BytesIO):
+            def __init__(self, url, body=b""):
+                super().__init__(body)
+                self.url = url
+
+            def geturl(self):
+                return self.url
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        led = "https://www.google.com/maps/place/X/@45.5,-7.25,17z/data=!3d45.5001!4d-7.2501"
+        self.assertEqual(myplaces.resolve("https://maps.app.goo.gl/x", opener=lambda r, timeout: Answer(led))[:2], (45.5001, -7.2501))
+        consent = "https://consent.google.com/m?continue=" + led.replace("/", "%2F").replace("@", "%40").replace(",", "%2C").replace("!", "%21")
+        self.assertEqual(myplaces.resolve("https://maps.app.goo.gl/x", opener=lambda r, timeout: Answer(consent))[:2], (45.5001, -7.2501))
+        with self.assertRaisesRegex(myplaces.Problem, "no point was found"):
+            myplaces.resolve("https://maps.app.goo.gl/x", opener=lambda r, timeout: Answer("https://www.google.com/maps", b"<html>"))
+
+        def down(r, timeout):
+            raise urllib.error.URLError("no route")
+        with self.assertRaisesRegex(myplaces.Problem, "internet"):
+            myplaces.resolve("https://maps.app.goo.gl/x", opener=down)
+        with self.assertRaisesRegex(myplaces.Problem, "isn't a map link"):
+            myplaces.resolve("https://example.com/x")
+
+    def test_arabic_and_latin_names_compared_on_their_consonants(self):
+        self.assertEqual(nearby._bones("nour"), "nwr")
+        self.assertIn(nearby._bones("nour"), nearby._bones("النور"))
+        self.assertEqual(nearby._bones("Chorfa"), nearby._bones("Shorfa"))
+
+
+class DevicesTest(unittest.TestCase):
+    def test_the_name_as_sold_from_the_list(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            csv = 'Retail Branding,Marketing Name,Device,Model\n"Testco","Galaxy T1","t1","TC-T100F"\n'.encode("utf-16")
+            devices._names.update(at=0.0, by={})
+            self.assertEqual(devices.sold_as("testco TC-T100F", tmp, fetch=lambda url: csv), ("Testco", "Galaxy T1"))
+            self.assertEqual(devices.sold_as("Canon Canon EOS 9", tmp, fetch=lambda url: csv), ("Canon", "EOS 9"))
+        finally:
+            devices._names.update(at=0.0, by={})
+            shutil.rmtree(tmp)
+
+    def test_the_infobox_as_plain_words(self):
+        text = ("{{Infobox mobile phone\n| name = Galaxy T1\n| released = {{Start date and age|2019|02|25}}\n"
+                "| soc = Exynos 9610<ref>x</ref>\n| memory = 4&nbsp;GB, 6&nbsp;GB\n"
+                "| weight = {{convert|166|g|oz|abbr=on}}\n| os = '''Original:''' [[Android (operating system)|Android]] 9<br>Current: [[Android 11]]\n"
+                "| website = {{URL|https://example.com}}\n}}\nThe '''Galaxy T1''' is…")
+        self.assertEqual(devices.specs(text), [
+            {"label": "Released", "value": "2019-02-25"}, {"label": "Software", "value": "Original: Android 9; Current: Android 11"},
+            {"label": "Chip", "value": "Exynos 9610"}, {"label": "Memory", "value": "4 GB, 6 GB"}, {"label": "Weight", "value": "166 g"}])
+
+
+class PlayAheadTest(unittest.TestCase):
+    def test_which_videos_get_a_copy(self):
+        def info(v, a="aac", pix="yuv420p"):
+            streams = [{"codec_type": "video", "codec_name": v, "pix_fmt": pix}] + ([{"codec_type": "audio", "codec_name": a}] if a else [])
+            return {"streams": streams}
+        self.assertTrue(play.plays_as_stored(info("h264"), "a.mp4"))
+        self.assertTrue(play.plays_as_stored(info("h264", None), "a.MP4"))
+        self.assertFalse(play.plays_as_stored(info("hevc"), "a.mp4"))
+        self.assertFalse(play.plays_as_stored(info("h264"), "a.mov"))
+        self.assertFalse(play.plays_as_stored(info("h264", pix="yuv420p10le"), "a.mp4"))
+        self.assertFalse(play.plays_as_stored(info("mpeg4"), "a.mp4"))
+
+    def test_made_ahead_newest_first_once(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            c = db.connect(os.path.join(tmp, "index.db"))
+            old = add(c, "v/old.mov", kind="video", taken="2015:01:01 00:00:00")
+            new = add(c, "v/new.mov", kind="video", taken="2024:01:01 00:00:00")
+            add(c, "v/fine.mp4", kind="video", taken="2023:01:01 00:00:00")
+            made = []
+
+            class FakeCopies(play.Copies):
+                def _make(self, file_id, stamp, path, info):
+                    made.append(file_id)
+                    with open(self.name(file_id, stamp), "wb") as f:
+                        f.write(b"x")
+
+            def probe(path):
+                return {"streams": [{"codec_type": "video", "codec_name": "hevc" if path.endswith(".mov") else "h264"}]}
+
+            class Gate:
+                def wait(self, should_stop=None):
+                    pass
+
+            class Progress:
+                def phase(self, *a):
+                    pass
+
+                def __call__(self, *a, **k):
+                    pass
+
+            copies = FakeCopies(os.path.join(tmp, "play"))
+            out = play.prepare(c, tmp, copies, Gate(), Progress(), None, probe_=probe)
+            self.assertEqual((made, out["made"], out["left"]), ([new, old], 2, 0))
+            again = play.prepare(c, tmp, copies, Gate(), Progress(), None, probe_=lambda p: self.fail("probed again"))
+            self.assertEqual((made, again["made"], again["checked"]), ([new, old], 0, 0))
+            with open(os.path.join(tmp, "play", "needs.json")) as f:
+                self.assertEqual(len(json.load(f)), 3)
+            c.close()
+        finally:
+            shutil.rmtree(tmp)
+
+
+class DateTextTest(unittest.TestCase):
+    def test_dates_as_people_write_them(self):
+        self.assertEqual(details.nice_date("2013:11:02 21:45:49"), "2 Nov 2013, 21:45:49")
+        self.assertEqual(details.nice_date("2026-11-22T08:43"), "22 Nov 2026, 08:43")
+        self.assertEqual(details.nice_date("2013:11:02"), "2 Nov 2013")
+        self.assertEqual(details.nice_date("sometime"), "sometime")
+
+
+if __name__ == "__main__":
+    unittest.main()

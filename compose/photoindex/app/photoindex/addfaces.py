@@ -6,7 +6,9 @@
   - The maybe list: the faces the finder saw but wasn't sure enough of (under its 0.5), kept aside in
     face_maybes with a small picture each, for people to say face or not. Tried on one folder at a time.
   - Someone whose face can't be seen (back turned, too blurred): a box with a name, no face description, so
-    never grouped.
+    never grouped. A face the finder can't see even looked at closely: kept as the box drawn, the same way.
+  - Find more faces: the whole photo looked at again with less sure faces taken (and a big one in quarters),
+    the ones found shown to be added one by one or all.
 
 Nothing here writes to a photo.
 """
@@ -41,6 +43,8 @@ CREATE INDEX IF NOT EXISTS face_maybes_file ON face_maybes(file_id);
 """
 
 LOOSE = 0.2       # a drawn box: the finder takes faces this sure
+LOOSEST = 0.08    # ... and, found nothing, this sure, shrunk on a wider canvas (a face filling the photo)
+MORE = 0.25       # Find more faces: the whole photo looked at again, from this sure
 MAYBE = 0.3       # the maybe list: from this sure ...
 SURE = 0.5        # ... to what the finder keeps by itself (models.Faces)
 MAYBE_MIN_PX = 30
@@ -133,13 +137,17 @@ def look(connection, library, finder, file_id, box):
     crop = bgr[cy1:cy2, cx1:cx2].copy()
     with finder.lock:
         faces = finder.get()
-        found = faces._detect(crop, threshold=LOOSE)
-        best = None
         mx, my = (x1 + x2) / 2 * width, (y1 + y2) / 2 * height
+        found = faces._detect(crop, threshold=LOOSE)
+        if not any(_inside(b, cx1, cy1, x1, y1, x2, y2, width, height) for b, _, _ in found):
+            # Nothing: a face that fills the photo, cut by its edges, or very blurred. Looked at again shrunk in
+            # the middle of a grey canvas twice as big (the finder sees whole heads best), less sure faces taken.
+            found = _on_canvas(faces, crop, LOOSEST) + faces._detect(crop, threshold=LOOSEST)
+        best = None
         for b, points, score in found:
             fx, fy = cx1 + (b[0] + b[2]) / 2, cy1 + (b[1] + b[3]) / 2
             # The face's middle must be in the drawn box; of those, the nearest the box's middle, then the surest.
-            if not (x1 * width <= fx <= x2 * width and y1 * height <= fy <= y2 * height):
+            if not _inside(b, cx1, cy1, x1, y1, x2, y2, width, height):
                 continue
             far = ((fx - mx) ** 2 + (fy - my) ** 2) ** 0.5 / max(bw, bh)
             rank = score - far
@@ -156,6 +164,60 @@ def look(connection, library, finder, file_id, box):
             "size_px": int(min(b[2] - b[0], b[3] - b[1])), "vector": vector, "picture": _picture(image, fb)}
     same = next(({"id": i, "name": n} for i, bx, n in _visible(connection, file_id) if iou(bx, fb) >= SAME), None)
     return {"face": face, "same": same}
+
+
+def _inside(b, cx1, cy1, x1, y1, x2, y2, width, height):
+    fx, fy = cx1 + (b[0] + b[2]) / 2, cy1 + (b[1] + b[3]) / 2
+    return x1 * width <= fx <= x2 * width and y1 * height <= fy <= y2 * height
+
+
+def _on_canvas(faces, crop, threshold):
+    """Faces found in a crop put in the middle of a grey canvas twice its size: [(box, points, score)] in the
+    crop's own pixels."""
+    h, w = crop.shape[:2]
+    canvas = np.full((h * 2, w * 2, 3), 127, np.uint8)
+    canvas[h // 2:h // 2 + h, w // 2:w // 2 + w] = crop
+    shift = np.array([w // 2, h // 2], np.float32)
+    return [(np.array([b[0] - shift[0], b[1] - shift[1], b[2] - shift[0], b[3] - shift[1]]), points - shift, score)
+            for b, points, score in faces._detect(canvas, threshold=threshold)]
+
+
+def more(connection, library, finder, file_id, limit=20):
+    """Faces the finder may have missed in a whole photo: looked at again, less sure ones taken, a big photo
+    in four overlapping quarters too (small faces at the back). Those where a face is (or was, taken away)
+    are left out. [{box, score, picture}], the surest first. Changes nothing."""
+    image = _open(connection, library, file_id)
+    width, height = image.size
+    bgr = np.asarray(image)[:, :, ::-1].copy()
+    parts = [(0, 0, width, height)]
+    if max(width, height) > 1400:
+        hw, hh = int(width * 0.6), int(height * 0.6)
+        parts += [(0, 0, hw, hh), (width - hw, 0, width, hh), (0, height - hh, hw, height), (width - hw, height - hh, width, height)]
+    found = []
+    with finder.lock:
+        faces = finder.get()
+        for px1, py1, px2, py2 in parts:
+            for b, _, score in faces._detect(bgr[py1:py2, px1:px2].copy(), threshold=MORE):
+                found.append(([float((b[0] + px1) / width), float((b[1] + py1) / height), float((b[2] + px1) / width),
+                               float((b[3] + py1) / height)], float(score)))
+    there = [(r["x1"], r["y1"], r["x2"], r["y2"]) for r in connection.execute(
+        "SELECT x1, y1, x2, y2 FROM faces WHERE file_id = ? AND t = -1", (int(file_id),))]
+    out = []
+    for box, score in sorted(found, key=lambda f: -f[1]):
+        if box[2] - box[0] < 0.004 or any(iou(box, t) >= 0.3 for t in there) or any(iou(box, o["box"]) >= 0.3 for o in out):
+            continue
+        out.append({"box": [round(v, 4) for v in box], "score": round(score, 2)})
+        if len(out) >= limit:
+            break
+    for o in out:
+        o["picture"] = "data:image/jpeg;base64," + base64.b64encode(_picture(image, o["box"], 96)).decode()
+    return out
+
+
+def boxed(connection, library, file_id, box):
+    """A face the finder can't see (too blurred, half hidden) kept as drawn: the box, no description, so named
+    but never grouped by looks."""
+    return unseen(connection, library, file_id, box)
 
 
 def unseen(connection, library, file_id, box):

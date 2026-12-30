@@ -257,3 +257,87 @@ class Copies:
                 total -= size
             except OSError:
                 pass
+
+
+# ---- made ahead, in the nightly run ----------------------------------------------------------------------------
+
+PREP_SECONDS = float(os.environ.get("PHOTOINDEX_PLAY_PREP_MINUTES", "90")) * 60
+FULL = 0.85  # made ahead only while the copies take less than this share of most_bytes
+
+
+def plays_as_stored(info, path):
+    """True when every browser plays the file itself: H.264 (8-bit 4:2:0) in MP4 with AAC or MP3 sound (or
+    none). HEVC (iPhones), 10-bit, MOV and AVI files get a copy: Firefox and Chrome on a laptop don't play them."""
+    video, audio = _streams(info)
+    if not video:
+        return True  # nothing to play
+    if os.path.splitext(path)[1].lower() not in (".mp4", ".m4v"):
+        return False
+    if video.get("codec_name") != "h264" or (video.get("pix_fmt") or "yuv420p") not in ("yuv420p", "yuvj420p"):
+        return False
+    return audio is None or audio.get("codec_name") in ("aac", "mp3")
+
+
+def _used(folder):
+    try:
+        return sum(os.path.getsize(os.path.join(folder, n)) for n in os.listdir(folder) if n.endswith(".mp4"))
+    except OSError:
+        return 0
+
+
+def prepare(connection, library, copies, gate, progress, should_stop, log=log, seconds=PREP_SECONDS, probe_=probe):
+    """Makes the copies of the videos that need one, newest first, for at most `seconds` of work a night (the
+    rest in the next nights), while the copies take less than FULL of the space they may take; each paused
+    while lab2 is too hot. What each video needs is noted once (needs.json, by its size and time)."""
+    rows = connection.execute("SELECT f.id, f.path, f.size, f.mtime_ns FROM files f LEFT JOIN meta m ON m.file_id = f.id "
+                              "WHERE f.present = 1 AND f.kind = 'video' ORDER BY COALESCE(m.date_taken, '') DESC, f.id DESC").fetchall()
+    if not rows:
+        return {"made": 0, "failed": 0, "left": 0, "checked": 0, "full": False}
+    os.makedirs(copies.folder, exist_ok=True)
+    notes_path = os.path.join(copies.folder, "needs.json")
+    try:
+        with open(notes_path) as f:
+            notes = json.load(f)
+    except (OSError, ValueError):
+        notes = {}
+    progress.phase("play", len(rows))
+    started, made, failed, checked, full = time.monotonic(), 0, 0, 0, False
+    waiting = []
+    for i, row in enumerate(rows):
+        if should_stop and should_stop():
+            break
+        stamp = f"{row['size']}-{row['mtime_ns']}"
+        key = f"{row['id']}:{stamp}"
+        if key not in notes:
+            path = os.path.join(library, row["path"])
+            try:
+                notes[key] = not plays_as_stored(probe_(path), path)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            checked += 1
+        if notes[key] and not os.path.exists(copies.name(row["id"], stamp)):
+            waiting.append((row, stamp))
+        progress(i + 1, len(rows))
+    with open(notes_path + ".new", "w") as f:
+        json.dump(notes, f)
+    os.replace(notes_path + ".new", notes_path)
+    progress.phase("play", len(waiting))
+    for n, (row, stamp) in enumerate(waiting):
+        if should_stop and should_stop() or time.monotonic() - started > seconds:
+            break
+        if _used(copies.folder) > FULL * copies.most_bytes:
+            full = True
+            break
+        gate.wait(should_stop)
+        path = os.path.join(library, row["path"])
+        try:
+            copies._make(row["id"], stamp, path, probe_(path))
+            made += 1
+        except Exception as error:  # noqa: BLE001 - one video that can't be copied doesn't stop the others
+            failed += 1
+            log.warning("play copy of %s ahead: %s", row["id"], str(error)[:200])
+        progress(n + 1, len(waiting), force=True)
+    left = len(waiting) - made - failed
+    if full:
+        log.info("play copies: the space for them is nearly full (%.0f GB): %d left", copies.most_bytes / 1e9, left)
+    return {"made": made, "failed": failed, "left": max(0, left), "checked": checked, "full": full}

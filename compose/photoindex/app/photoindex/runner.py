@@ -8,7 +8,7 @@ import logging
 import os
 import time
 
-from . import changes, db, exif, faces, hashing, metadata, models, notices, people, scan, scrub, similar, thermal, vision, filtered, taken
+from . import changes, db, exif, faces, hashing, metadata, models, notices, people, play, scan, scrub, similar, thermal, vision, filtered, taken
 
 log = logging.getLogger("photoindex")
 
@@ -19,7 +19,7 @@ class Busy(RuntimeError):
 
 STEP_LABELS = {"scan": "Finding new and changed files", "tags": "Reading tags", "hash": "Hashing",
                "vision": "Fingerprints and faces", "similar": "Listing duplicates", "people": "Grouping faces", "faces": "Face pictures", "scrub": "Damage check",
-               "thumbs": "Thumbnails", "backup": "Saving a copy of the index"}
+               "thumbs": "Thumbnails", "play": "Video copies to play", "backup": "Saving a copy of the index"}
 
 
 class Progress:
@@ -130,6 +130,10 @@ def run(settings, should_stop=None, notify=notices.send):
             progress.phase("filters")
             detail["filters"] = filtered.detect(connection, settings.thumb_cache, gate, should_stop)
             detail["places_written"] = taken.check_written(connection)
+        if not (should_stop and should_stop()):
+            copies = play.Copies(os.path.join(os.path.dirname(settings.thumb_cache), "play"), temperature=gate.temperature,
+                                 pause_at=settings.pause_at, resume_at=settings.resume_at)
+            detail["play"] = play.prepare(connection, settings.library, copies, gate, progress, should_stop, log)
         vision_done = "skipped" in detail.get("vision", {}) or not vision.pending(connection)
         complete = not hashing.pending(connection) and not metadata.pending(connection) and vision_done
         if complete and not (should_stop and should_stop()):

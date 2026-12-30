@@ -1,8 +1,10 @@
 import { Building2, CalendarDays, Copy, FileJson, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, LogOut, Map as MapIcon, MapPin, Menu, Network, User, Users, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { CalendarCard, CamerasCard, catHeight, categorical, FoldersCard, FormatsCard, TimelineCard } from "@/cards/Charts";
 import { PhotosPage } from "@/cards/Photos";
+import { DevicePage } from "@/components/Device";
 import { PeoplePage } from "@/cards/People";
 import { PlacesPage } from "@/components/Shown";
 import { CirclePage, OrganizationsPage } from "@/components/Orgs";
@@ -34,7 +36,13 @@ const SECTIONS = [
   { href: "#health", label: "Health", icon: HeartPulse, hint: "Damaged, moved or unreadable files" },
   { href: "#/duplicates", label: "Duplicates", icon: Copy, hint: "Copies of the same photo" },
 ];
-const sectionOf = (hash: string) => SECTIONS.find((x) => x.href.startsWith("#/") && (hash === x.href || hash.startsWith(`${x.href}/`) || hash.startsWith(`${x.href}?`)))
+// The phone menu's groups.
+const GROUPS: { title: string; hrefs: string[] }[] = [
+  { title: "The library", hrefs: ["#overview", "#/photos", "#map", "#time"] },
+  { title: "Who and where", hrefs: ["#/people", "#/tree", "#/circles", "#/places"] },
+  { title: "Care", hrefs: ["#/duplicates", "#health"] },
+];
+const sectionOf = (hash: string) => (hash.startsWith("#/devices/") ? SECTIONS.find((x) => x.href === "#/photos") : null) ?? SECTIONS.find((x) => x.href.startsWith("#/") && (hash === x.href || hash.startsWith(`${x.href}/`) || hash.startsWith(`${x.href}?`)))
   ?? SECTIONS.find((x) => x.href === hash) ?? null;
 
 /** The pages: a row of links on a wide screen; on a phone, one button with the page's name that opens them all. */
@@ -60,23 +68,31 @@ function Sections() {
       <nav className="sections" aria-label="Sections">
         {SECTIONS.map((x) => <a key={x.href} href={x.href} aria-current={current(x)} title={x.hint}>{x.label}</a>)}
       </nav>
-      <button className="sections-btn" aria-expanded={open} aria-controls="sections-sheet" onClick={() => setOpen(!open)}>
-        {open ? <X size={18} aria-hidden /> : <Menu size={18} aria-hidden />}<Now size={16} aria-hidden /><span>{now?.label ?? "Overview"}</span>
+      <button className="sections-btn" aria-expanded={open} aria-controls="sections-sheet" onClick={() => setOpen(!open)}
+        aria-label={open ? "Close the menu" : `Menu (now: ${now?.label ?? "Overview"})`} title="Menu">
+        {open ? <X size={20} aria-hidden /> : <Menu size={20} aria-hidden />}
       </button>
-      {open && (
+      {open && createPortal(
         <>
           <div className="sections-shade" onClick={() => setOpen(false)} aria-hidden />
           <nav id="sections-sheet" className="sections-sheet" aria-label="Sections">
-            {SECTIONS.map((x) => {
-              const Icon = x.icon;
-              return (
-                <a key={x.href} href={x.href} aria-current={current(x)} onClick={() => setOpen(false)}>
-                  <Icon size={20} aria-hidden /><span><b>{x.label}</b><small>{x.hint}</small></span>
-                </a>
-              );
-            })}
+            <div className="sheet-head"><Now size={18} aria-hidden /><b>{now?.label ?? "Overview"}</b>
+              <button type="button" className="icon-btn" onClick={() => setOpen(false)} aria-label="Close the menu"><X size={20} /></button></div>
+            {GROUPS.map((g) => (
+              <div key={g.title} className="sheet-group">
+                <span className="sheet-title">{g.title}</span>
+                {g.hrefs.map((h) => SECTIONS.find((x) => x.href === h)!).map((x) => {
+                  const Icon = x.icon;
+                  return (
+                    <a key={x.href} href={x.href} aria-current={current(x)} onClick={() => setOpen(false)}>
+                      <Icon size={20} aria-hidden /><span><b>{x.label}</b><small>{x.hint}</small></span>
+                    </a>
+                  );
+                })}
+              </div>
+            ))}
           </nav>
-        </>
+        </>, document.body,
       )}
     </>
   );
@@ -360,6 +376,14 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
         <PhotosPage path={hash} />
+      </>
+    );
+  }
+  if (hash.startsWith("#/devices/")) {
+    return (
+      <>
+        <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
+        <DevicePage path={hash} />
       </>
     );
   }

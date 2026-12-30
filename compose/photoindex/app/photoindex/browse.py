@@ -72,6 +72,12 @@ class Extras:
         self.filtered = {r[0] for r in connection.execute(
             "SELECT file_id FROM photo_filter WHERE COALESCE(by_hand, found) = 1")}
         self.shown = {r[0] for r in connection.execute("SELECT DISTINCT file_id FROM photo_places")}
+        # Someone said to be in a photo without a box round their face counts with its people.
+        from . import fixes
+        for file_id, persons in fixes.people_in(connection).items():
+            for person in persons:
+                if person in names and person not in self.people[file_id]:
+                    self.people[file_id].append(person)
 
 
 _lock = threading.Lock()
@@ -79,13 +85,15 @@ _extras = {"key": None, "value": None}
 
 STAMP = """SELECT (SELECT COUNT(*) FROM faces), (SELECT COALESCE(MAX(id), 0) FROM faces),
                   (SELECT COALESCE(MAX(id), 0) FROM people_changes), (SELECT COUNT(*) FROM face_marks),
-                  (SELECT COUNT(*) FROM photo_filter), (SELECT COUNT(*) FROM photo_places)"""
+                  (SELECT COUNT(*) FROM photo_filter), (SELECT COUNT(*) FROM photo_places),
+                  (SELECT COUNT(*) FROM photo_people), (SELECT COALESCE(MAX(rowid), 0) FROM photo_people)"""
 
 
 def extras(connection, snap):
     """Extras, made again only when the faces, the names, the marks, the filters or the places shown changed."""
-    from . import filtered, people, shown
+    from . import filtered, fixes, people, shown
     people.ensure(connection)
+    fixes.ensure(connection)
     filtered.ensure(connection)
     shown.ensure(connection)
     key = (id(snap), tuple(connection.execute(STAMP).fetchone()))
@@ -112,14 +120,17 @@ def _row(item, values, x):
             "kind": item.kind, "date": "%04d-%02d-%02d" % item.date if item.date else None, "is": values,
             "error_m": item.error_m, "faces_n": x.faces[item.id], "to_name": x.to_name[item.id],
             "people": [{"key": f"p{p}", "name": x.names[p]} for p in x.people[item.id]],
-            "size": item.size, "duration": round(item.duration) if item.duration else None, "camera": item.camera}
+            "size": item.size, "duration": round(item.duration) if item.duration else None, "camera": item.camera,
+            "turn": item.turn}
 
 
-def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=None, sort="date", offset=0, limit=120):
+def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=None, sort="date", offset=0, limit=120,
+         camera="", ids=None):
     """The files that pass every filter, a page of them, and each facet value's count among the files the other
     facets (and the folder, the words, the people, the year) leave."""
     wanted = {k: set(v) for k, v in (wanted or {}).items() if k in FACETS and v}
     folder = folder.strip("/")
+    camera = " ".join(str(camera or "").split()).lower()
     words = [w for w in words.lower().split() if w]
     people = [int(p[1:]) for p in people if p[1:].isdigit()]
     counts = {k: collections.Counter() for k in FACETS}
@@ -132,6 +143,10 @@ def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=N
         if year and (not item.date or item.date[0] != year):
             continue
         if people and not all(p in x.people[item.id] for p in people):
+            continue
+        if camera and item.camera.lower() != camera:
+            continue
+        if ids is not None and item.id not in ids:
             continue
         values = _values(item, x)
         missed = [k for k, v in wanted.items() if values[k] not in v]
@@ -151,10 +166,28 @@ def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=N
         # Undated last either way: they are found with the Date filter.
         kept.sort(key=lambda r: (r[0].date or (0, 0, 0), r[0].path), reverse=sort == "date_desc")
         kept.sort(key=lambda r: r[0].date is None)
+    if limit == 0:  # only which ones: to pick them all
+        return {"total": len(kept), "ids": [item.id for item, _ in kept]}
     return {"total": len(kept), "offset": offset,
             "facets": [{"key": k, "values": [{"id": v, "label": label, "hint": hint, "count": counts[k][v]}
                                              for v, label, hint in FACETS[k]]} for k in FACETS],
             "files": [_row(item, values, x) for item, values in kept[offset:offset + limit]]}
+
+
+def folders(snap, under=""):
+    """The folders in one (the library's top when ''): [{name, path, files, folders}], by name; files counts the
+    ones in it and below, folders how many it holds."""
+    under = under.strip("/")
+    prefix = under + "/" if under else ""
+    files, inner = collections.Counter(), collections.defaultdict(set)
+    for item in snap.items:
+        if not item.folder or not (item.folder + "/").startswith(prefix) or item.folder == under:
+            continue
+        rest = item.folder[len(prefix):].split("/")
+        files[rest[0]] += 1
+        if len(rest) > 1:
+            inner[rest[0]].add(rest[1])
+    return [{"name": n, "path": prefix + n, "files": files[n], "folders": len(inner[n])} for n in sorted(files)]
 
 
 def parse(query):

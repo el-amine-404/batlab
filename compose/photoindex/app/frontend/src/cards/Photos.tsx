@@ -1,12 +1,13 @@
-import { ArrowDownUp, Calendar, ChevronDown, CircleHelp, Columns3, FolderOpen, SlidersHorizontal, Image as ImageIcon, LayoutGrid, Landmark, List, MapPin, RotateCw, ScanFace, Search, Sparkles, UserRound, Users, X } from "lucide-react";
+import { Maximize2, ArrowDownUp, Calendar, Camera, CheckSquare, ChevronDown, ChevronRight, Folder, RotateCcw, Square, CircleHelp, Columns3, FolderOpen, SlidersHorizontal, Image as ImageIcon, LayoutGrid, Landmark, List, MapPin, RotateCw, ScanFace, Search, Sparkles, UserRound, Users, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { BulkBar, usePicked } from "@/components/Bulk";
 import { Crumbs } from "@/components/Crumbs";
 import { Pager } from "@/components/Pager";
 import { PhotoView } from "@/components/PhotoView";
 import { Problem, Skeleton } from "@/components/ui";
 import { Tip } from "@/components/Tip";
-import { request } from "@/lib/api";
+import { post, request } from "@/lib/api";
 import { fmt, useData, useDismiss, usePersisted } from "@/lib/hooks";
 
 type Value = { id: string; label: string; hint: string; count: number };
@@ -16,6 +17,8 @@ type File = {
   /** Each facet's value: place, from, date, faces, filter, turn, shown (browse.FACETS). */
   is: Record<string, string>; error_m: number | null; faces_n: number; to_name: number;
   people: { key: string; name: string }[]; size: number; duration: number | null; camera: string;
+  /** Quarters turned right here (step 7 writes it). */
+  turn: number;
 };
 type Found = { total: number; offset: number; facets: Facet[]; files: File[] };
 type Person = { key: string; name: string; faces: number[] };
@@ -62,8 +65,12 @@ export function PhotosPage({ path }: { path: string }) {
   const [labelsText, setLabelsText] = useState(() => localStorage.getItem("photos:photos:labels") ?? DEFAULT_LABELS.join(","));
   const labels = new Set(labelsText.split(",").filter(Boolean) as Label[]);
   const setLabels = (next: Set<Label>) => { const t = LABELS.map(([k]) => k).filter((k) => next.has(k)).join(","); localStorage.setItem("photos:photos:labels", t); setLabelsText(t); };
+  const [picked, setPicked] = usePicked();
+  const onlyPicked = q.get("picked") === "1";
   const api = new URLSearchParams(q);
   api.delete("page");
+  api.delete("picked");
+  if (onlyPicked) api.set("ids", [...picked].join(",") || "0");
   api.set("offset", String(page * size));
   api.set("limit", String(size));
   const { data, error, reload } = useData<Found>(`/library/files?${api.toString()}`, 300_000);
@@ -112,10 +119,60 @@ export function PhotosPage({ path }: { path: string }) {
   const nameOf = (k: string) => everyone.find((p) => p.key === k)?.name ?? k;
   const chosen = (data?.facets ?? []).flatMap((f) => (q.get(f.key) ?? "").split(",").filter(Boolean).map((v) => ({ facet: f.key, value: f.values.find((x) => x.id === v) })))
     .filter((c): c is { facet: string; value: Value } => !!c.value);
-  const any = chosen.length > 0 || !!folder || people.length > 0 || !!q.get("q") || !!q.get("year");
+  const camera = q.get("camera") ?? "";
+  const any = chosen.length > 0 || !!folder || people.length > 0 || !!q.get("q") || !!q.get("year") || !!camera || onlyPicked;
   const files = useMemo(() => [...(data?.files ?? []), ...added], [data, added]);
   const steps = useMemo(() => files.map((f) => ({ file_id: f.id })), [files]);
   const top = useRef<HTMLDivElement>(null);
+  // Picking: a click on the box picks one, Shift+click every one between; once some are picked a click on a
+  // photo picks it too (open it with its ⤢). R / Shift+R turn the one under the pointer (or the picked ones).
+  const last = useRef<number | null>(null);
+  const hover = useRef<number | null>(null);
+  const [note, setNote] = useState("");
+  const [turned, setTurned] = useState<Record<number, number>>({});
+  const turnOf = (f: File) => turned[f.id] ?? f.turn ?? 0;
+  const thumb = (f: File) => `/api/v1/files/${f.id}/thumb.jpg${turnOf(f) ? `?turn=${turnOf(f)}` : ""}`;
+  const pickOne = (id: number, shift: boolean) => {
+    const next = new Set(picked);
+    if (shift && last.current !== null) {
+      const a = files.findIndex((f) => f.id === last.current), b = files.findIndex((f) => f.id === id);
+      if (a >= 0 && b >= 0) {
+        const on = !picked.has(id);
+        for (const f of files.slice(Math.min(a, b), Math.max(a, b) + 1)) { if (on) next.add(f.id); else next.delete(f.id); }
+        setPicked(next); last.current = id; return;
+      }
+    }
+    if (next.has(id)) next.delete(id); else next.add(id);
+    setPicked(next); last.current = id;
+  };
+  const [picking, setPicking] = useState(false);
+  const pickAll = async () => {
+    const all = new URLSearchParams(api); all.set("limit", "0"); all.delete("offset");
+    setPicking(true);
+    try {
+      const r = await request<{ ids: number[] }>(`/library/files?${all.toString()}`);
+      setPicked(new Set([...picked, ...r.ids]));
+    } finally { setPicking(false); }
+  };
+  const turnFiles = async (ids: number[], quarters: number) => {
+    setTurned((t) => { const n = { ...t }; for (const id of ids) { const f = files.find((x) => x.id === id); n[id] = (((f ? turnOf(f) : 0) + quarters) % 4 + 4) % 4; } return n; });
+    try { const out = await post<{ what: string }>("/files/turn", { files: ids, quarters, relative: true }); setNote(`${out.what}. History can undo it.`); }
+    catch { setTurned({}); setNote("The turn was not saved."); }
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (open !== null || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement)?.closest("input, textarea, select, [contenteditable]")) return;
+      const k = e.key.toLowerCase();
+      if (k === "r") {
+        const h = hover.current;
+        const ids = h !== null && !picked.has(h) ? [h] : picked.size ? [...picked] : h !== null ? [h] : [];
+        if (ids.length) { e.preventDefault(); turnFiles(ids, e.shiftKey ? 3 : 1); }
+      } else if (k === "x" && hover.current !== null) { e.preventDefault(); pickOne(hover.current, e.shiftKey); }
+      else if (k === "escape" && picked.size && !sheet) setPicked(new Set());
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
   const turn = (n: number) => { set({ page: n ? String(n + 1) : null }, true); top.current?.scrollIntoView({ block: "start" }); };
   const folderParts = folder ? folder.split("/") : [];
   const facetGroups = data && <Facets facets={data.facets} q={q} onToggle={toggle} />;
@@ -135,6 +192,7 @@ export function PhotosPage({ path }: { path: string }) {
             <div className="photos-side-head"><b><SlidersHorizontal size={16} aria-hidden />Filters</b>
               {any && <button type="button" className="link-btn" onClick={() => { setWords(""); writeQuery(new URLSearchParams()); }}>Clear all</button>}</div>
             {error ? null : !data ? <Skeleton height={300} /> : facetGroups}
+            <FolderTree current={folder} />
           </aside>
           <div className="photos-main">
         <div className="photos-tools" role="search">
@@ -149,6 +207,10 @@ export function PhotosPage({ path }: { path: string }) {
           <button type="button" className="btn photos-filters-btn" onClick={() => setSheet(true)} aria-haspopup="dialog">
             <SlidersHorizontal size={16} aria-hidden />Filters{chosen.length ? <span className="count-badge">{chosen.length}</span> : null}</button>
           <span className="photos-count" aria-live="polite">{data ? <><b>{fmt(data.total)}</b> {data.total === 1 ? "file" : "files"}{any ? " match" : ""}</> : "…"}</span>
+          {data && data.total > 0 && <span className="photos-pick">
+            <button type="button" className="link-btn" onClick={() => setPicked(new Set([...picked, ...files.map((f) => f.id)]))} title="Pick every one shown here">Pick these {fmt(files.length)}</button>
+            {data.total > files.length && <button type="button" className="link-btn" onClick={pickAll} disabled={picking} title="Pick every one that matches, on every page">{picking ? "Picking…" : `Pick all ${fmt(data.total)}`}</button>}
+          </span>}
           <label className="ppl-select photos-sort" title="The order of the photos"><ArrowDownUp size={16} aria-hidden /><span className="sr-only">Sort</span>
             <select value={q.get("sort") ?? "date"} onChange={(e) => set({ sort: e.target.value === "date" ? null : e.target.value })} aria-label="Sort">
               {SORTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
@@ -161,12 +223,16 @@ export function PhotosPage({ path }: { path: string }) {
             </span>
           </span>
         </div>
-        {(chosen.length > 0 || people.length > 0 || folder || q.get("q")) && (
+        {(chosen.length > 0 || people.length > 0 || folder || q.get("q") || camera || onlyPicked) && (
           <ul className="photos-chosen" aria-label="Filters on">
             {q.get("q") && <li className="chosen-chip"><Search size={14} aria-hidden />“{q.get("q")}”
               <button type="button" className="icon-btn" onClick={() => setWords("")} aria-label="Clear the search"><X size={14} /></button></li>}
             {folder && <li className="chosen-chip" title={folder}><FolderOpen size={14} aria-hidden />in {folderParts[folderParts.length - 1]}
               <button type="button" className="icon-btn" onClick={() => set({ folder: null })} aria-label="Every folder" title="Every folder"><X size={14} /></button></li>}
+            {onlyPicked && <li className="chosen-chip"><CheckSquare size={14} aria-hidden />Only the {fmt(picked.size)} picked
+              <button type="button" className="icon-btn" onClick={() => set({ picked: null })} aria-label="Show them all"><X size={14} /></button></li>}
+            {camera && <li className="chosen-chip"><Camera size={14} aria-hidden /><a href={`#/devices/${encodeURIComponent(camera)}`} title="What this camera or phone is">{camera}</a>
+              <button type="button" className="icon-btn" onClick={() => set({ camera: null })} aria-label="Every camera"><X size={14} /></button></li>}
             {people.map((k) => <li key={k} className="chosen-chip"><UserRound size={14} aria-hidden />{nameOf(k)}
               <button type="button" className="icon-btn" onClick={() => set({ people: people.filter((x) => x !== k).join(",") })} aria-label={`Not only with ${nameOf(k)}`} title={`Not only with ${nameOf(k)}`}><X size={14} /></button></li>)}
             {chosen.map((c) => <li key={`${c.facet}:${c.value.id}`} className="chosen-chip" title={c.value.hint}><span className="sub">{FACET[c.facet]?.label}:</span> {c.value.label}
@@ -181,11 +247,19 @@ export function PhotosPage({ path }: { path: string }) {
         {data && view === "grid" && (
           <ul className="photo-grid">
             {files.map((f) => (
-              <li key={f.id}>
-                <button type="button" className="photo-cell" onClick={() => setOpen(f.id)} title={`${f.path}\nClick to see it whole, and fix it`}>
-                  <img src={`/api/v1/files/${f.id}/thumb.jpg`} alt="" loading="lazy" decoding="async" width={180} height={180} />
+              <li key={f.id} className={picked.has(f.id) ? "picked" : undefined} onPointerEnter={() => { hover.current = f.id; }} onPointerLeave={() => { if (hover.current === f.id) hover.current = null; }}>
+                <button type="button" className="photo-cell" onClick={(e) => (picked.size ? pickOne(f.id, e.shiftKey) : e.shiftKey ? pickOne(f.id, true) : setOpen(f.id))}
+                  title={`${f.path}\n${picked.size ? "Click to pick it (Shift: every one between)" : "Click to see it whole, and fix it"}\nR: turn right, Shift+R: left, X: pick`}>
+                  <img src={thumb(f)} alt="" loading="lazy" decoding="async" width={180} height={180} />
                   {f.kind === "video" && <span className="photo-video" aria-label="Video">▶{f.duration ? ` ${Math.floor(f.duration / 60)}:${String(f.duration % 60).padStart(2, "0")}` : ""}</span>}
                 </button>
+                <button type="button" className="pick-box" role="checkbox" aria-checked={picked.has(f.id)} onClick={(e) => pickOne(f.id, e.shiftKey)}
+                  aria-label={`Pick ${f.name}`} title="Pick it (Shift: every one between)">{picked.has(f.id) ? <CheckSquare size={18} /> : <Square size={18} />}</button>
+                {picked.size > 0 && <button type="button" className="open-box" onClick={() => setOpen(f.id)} aria-label={`Open ${f.name}`} title="See it whole"><Maximize2 size={15} /></button>}
+                {f.kind === "photo" && <span className="turn-box">
+                  <button type="button" onClick={() => turnFiles([f.id], 3)} aria-label={`Turn ${f.name} left`} title="Turn left (Shift+R)"><RotateCcw size={14} /></button>
+                  <button type="button" onClick={() => turnFiles([f.id], 1)} aria-label={`Turn ${f.name} right`} title="Turn right (R)"><RotateCw size={14} /></button>
+                </span>}
                 <span className="photo-name" title={f.path}>{f.name}</span>
                 <Marks f={f} labels={labels} />
               </li>
@@ -195,11 +269,16 @@ export function PhotosPage({ path }: { path: string }) {
         {data && view === "list" && files.length > 0 && (
           <div className="photo-table-wrap">
             <table className="photo-table">
-              <thead><tr><th aria-label="Picture" /><th>Name</th>{LABELS.filter(([k]) => labels.has(k)).map(([k, label]) => <th key={k}>{label}</th>)}</tr></thead>
+              <thead><tr><th aria-label="Pick" /><th aria-label="Picture" /><th>Name</th>{LABELS.filter(([k]) => labels.has(k)).map(([k, label]) => <th key={k}>{label}</th>)}</tr></thead>
               <tbody>
                 {files.map((f) => (
-                  <tr key={f.id} onClick={() => setOpen(f.id)} className="photo-row" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") setOpen(f.id); }}>
-                    <td><img src={`/api/v1/files/${f.id}/thumb.jpg`} alt="" loading="lazy" decoding="async" width={44} height={44} /></td>
+                  <tr key={f.id} onClick={(e) => (picked.size || e.shiftKey ? pickOne(f.id, e.shiftKey) : setOpen(f.id))} className={`photo-row${picked.has(f.id) ? " picked" : ""}`} tabIndex={0}
+                    onKeyDown={(e) => { if (e.key === "Enter") setOpen(f.id); }} onPointerEnter={() => { hover.current = f.id; }} onPointerLeave={() => { if (hover.current === f.id) hover.current = null; }}>
+                    <td onClick={(e) => { e.stopPropagation(); pickOne(f.id, e.shiftKey); }}><input type="checkbox" checked={picked.has(f.id)} readOnly aria-label={`Pick ${f.name}`} /></td>
+                    <td className="photo-row-pic"><img src={thumb(f)} alt="" loading="lazy" decoding="async" width={44} height={44} />
+                      {f.kind === "photo" && <span className="row-turn" onClick={(e) => e.stopPropagation()}>
+                        <button type="button" onClick={() => turnFiles([f.id], 3)} aria-label="Turn left" title="Turn left (Shift+R)"><RotateCcw size={13} /></button>
+                        <button type="button" onClick={() => turnFiles([f.id], 1)} aria-label="Turn right" title="Turn right (R)"><RotateCw size={13} /></button></span>}</td>
                     <td className="photo-name" title={f.path}>{f.name}</td>
                     {LABELS.filter(([k]) => labels.has(k)).map(([k]) => <td key={k}><Mark f={f} k={k} /></td>)}
                   </tr>
@@ -233,7 +312,10 @@ export function PhotosPage({ path }: { path: string }) {
             </div>
           </div>
         )}
-        {open !== null && <PhotoView fileId={open} list={steps} onClose={() => setOpen(null)} onChanged={() => reload()} />}
+        {note && <p className="note photos-note" role="status">{note} <button type="button" className="icon-btn" onClick={() => setNote("")} aria-label="Close"><X size={14} /></button></p>}
+        <BulkBar picked={picked} everyone={everyone} onClear={() => { setPicked(new Set()); if (onlyPicked) set({ picked: null }); }} onlyPicked={onlyPicked}
+          onOnlyPicked={(on) => set({ picked: on ? "1" : null })} onDone={(text) => { setNote(text); setTurned({}); reload(); }} />
+        {open !== null && <PhotoView fileId={open} list={steps} onClose={() => setOpen(null)} onChanged={() => { setTurned({}); reload(); }} />}
       </section>
     </main>
   );
@@ -310,7 +392,7 @@ function Mark({ f, k, small }: { f: File; k: Label; small?: boolean }) {
     case "shown":
       return f.is.shown === "yes" ? <span className="mark" title="A place it shows is said"><Landmark size={s} aria-hidden />Shows a place</span> : null;
     case "camera":
-      return f.camera ? <span className="mark" title="The camera or phone">{f.camera}</span> : null;
+      return f.camera ? <a className="mark" href={`#/photos?camera=${encodeURIComponent(f.camera)}`} onClick={(e) => e.stopPropagation()} title={`Only what ${f.camera} took`}><Camera size={s} aria-hidden />{f.camera}</a> : null;
     case "size":
       return <span className="mark" title="Size of the file">{bytes(f.size)}</span>;
     case "path":
@@ -373,3 +455,43 @@ function PersonPick({ everyone, exclude, onPick }: { everyone: Person[]; exclude
   );
 }
 
+
+type Sub = { name: string; path: string; files: number; folders: number };
+
+/** The library's folders, opened one level at a time, to go to one. */
+function FolderTree({ current }: { current: string }) {
+  return (
+    <details className="facet-group folder-tree" open={!!current}>
+      <summary><Folder size={15} aria-hidden /><span>Folders</span><ChevronDown size={16} className="facet-open" aria-hidden /></summary>
+      <FolderLevel under="" current={current} />
+    </details>
+  );
+}
+
+function FolderLevel({ under, current }: { under: string; current: string }) {
+  const [subs, setSubs] = useState<Sub[] | null>(null);
+  useEffect(() => { request<Sub[]>(`/library/folders?under=${encodeURIComponent(under)}`).then(setSubs, () => setSubs([])); }, [under]);
+  if (!subs) return <span className="text-wait" style={{ width: 160, height: 14, margin: 6 }} />;
+  return (
+    <ul className="folder-level">
+      {subs.map((f) => <FolderRow key={f.path} f={f} current={current} />)}
+    </ul>
+  );
+}
+
+function FolderRow({ f, current }: { f: Sub; current: string }) {
+  const inside = current === f.path || current.startsWith(`${f.path}/`);
+  const [open, setOpen] = useState(inside && current !== f.path);
+  useEffect(() => { if (inside && current !== f.path) setOpen(true); }, [inside, current, f.path]);
+  return (
+    <li>
+      <span className={`folder-row${current === f.path ? " on" : ""}`}>
+        {f.folders > 0 ? <button type="button" className="icon-btn" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={`${open ? "Close" : "Open"} ${f.name}`}>
+          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button> : <span className="folder-pad" />}
+        <a href={`#/photos?folder=${encodeURIComponent(f.path).replace(/%2F/g, "/")}`} title={f.path} aria-current={current === f.path ? "page" : undefined}>{f.name}</a>
+        <span className="facet-n">{fmt(f.files)}</span>
+      </span>
+      {open && <FolderLevel under={f.path} current={current} />}
+    </li>
+  );
+}
