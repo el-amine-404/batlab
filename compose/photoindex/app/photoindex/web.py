@@ -1969,7 +1969,11 @@ def create_app(settings, schedule=True) -> FastAPI:
         """ids: Gramps ids (at most 12, the people of a photo): what the tree says each pair are to each other,
         [{a, b, word, text}] (Fatima is Salma's mother)."""
         wanted = [i for i in ids.split(",") if i][:12]
-        return people_call(lambda c: {"kin": tree.Tree(c).kinship(wanted)})
+        def work(c):
+            t = tree.Tree(c)
+            kin = t.kinship(wanted)
+            return {"kin": kin, "groups": t.kin_groups(kin)}
+        return people_call(work)
 
     @api.get("/tree-names", tags=["Family tree"])
     def family_tree_names():

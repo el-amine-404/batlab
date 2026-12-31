@@ -463,6 +463,60 @@ class Tree:
                         break
         return out
 
+    def kin_groups(self, kin):
+        """The pairs of `kinship` that say one thing together, as one line each: brothers and sisters (every
+        two of three or more: Karim, Salma and Lina are siblings) and parents (the same two, or one, of the
+        same two or more: Ahmed and Fatima are the parents of Karim and Salma). [{text, ids, pairs}], pairs the
+        indexes in `kin` it stands for; a pair is in one line at most, and the others stay as they are."""
+        first = lambda g: (lambda p: p["given"].strip() or self.name(p))(self.get(g))  # noqa: E731
+        sex = lambda g: self.get(g)["sex"]  # noqa: E731
+        both = lambda names: names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"  # noqa: E731
+        order = list(dict.fromkeys(g for k in kin for g in (k["a"], k["b"])))
+        used, out = set(), []
+        # Brothers and sisters: each set of people who are all siblings of each other, three or more.
+        sib = {frozenset((k["a"], k["b"])): i for i, k in enumerate(kin) if k["word"] in ("brother", "sister", "sibling")}
+        near = {g: {h for pair in sib for h in pair if g in pair and h != g} for g in order}
+        seen = set()
+        for g in order:
+            if g in seen or not near[g]:
+                continue
+            group, todo = [], [g]
+            while todo:
+                x = todo.pop(0)
+                if x not in group:
+                    group.append(x)
+                    todo += [y for y in near[x] if y not in group]
+            seen |= set(group)
+            group.sort(key=order.index)
+            pairs = [sib.get(frozenset((x, y))) for i, x in enumerate(group) for y in group[i + 1:]]
+            if len(group) >= 3 and None not in pairs:
+                kinds = {sex(x) for x in group}
+                word = {frozenset("M"): "brothers", frozenset("F"): "sisters"}.get(frozenset(kinds), "siblings")
+                out.append({"text": f"{both([first(x) for x in group])} are {word}", "ids": group, "pairs": pairs})
+                used |= set(pairs)
+        # Parents: one or two people who are the parents of the same two or more here.
+        kids = {}
+        for i, k in enumerate(kin):
+            if k["word"] in ("father", "mother", "parent"):
+                kids.setdefault(k["a"], {})[k["b"]] = i
+            elif k["word"] in ("son", "daughter", "child"):
+                kids.setdefault(k["b"], {})[k["a"]] = i
+        by_kids = {}
+        for parent, theirs in kids.items():
+            if len(theirs) >= 2:
+                by_kids.setdefault(frozenset(theirs), []).append(parent)
+        for children, parents in by_kids.items():
+            parents.sort(key=order.index)
+            child = sorted(children, key=order.index)
+            pairs = [kids[p][c] for p in parents for c in child]
+            if len(parents) > 1:
+                lead = f"{both([first(x) for x in parents])} are the parents of"
+            else:
+                lead = f"{first(parents[0])} is the {self.kin(self.get(parents[0]), self.get(child[0])) or 'parent'} of"
+            out.append({"text": f"{lead} {both([first(x) for x in child])}", "ids": parents + child, "pairs": pairs})
+            used |= set(pairs)
+        return out
+
     def about(self, p, most=3):
         """Who they are in the family, in one line: born 1980 · son of Ahmed and Fatima · husband of Lina ·
         father of Youssef. First names (the whole name when there is none); past `most` children, +N."""

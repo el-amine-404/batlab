@@ -1,6 +1,6 @@
 import "@/styles/photoview.css";
 import { Calendar, Camera, CircleHelp, Folder, Check, RotateCw, Trash2, Network, UserRound, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Landmark, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Search, Sparkles, UserMinus, UserX, X } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
 import { faceSrc } from "@/components/TreeBits";
@@ -708,6 +708,8 @@ function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => vo
  * and how the tree links them (fetched again by `reload`, after a change). */
 const RelateDialog = lazy(() => import("@/components/Relate"));
 type Kin = { a: string; b: string; word: string; text: string };
+/** Pairs that say one thing together (Karim, Salma and Lina are siblings): pairs are indexes in the kin list. */
+type KinGroup = { text: string; ids: string[]; pairs: number[] };
 type InPerson = { key: string; name: string; face?: number; tree?: TreeName };
 function usePeople(data: InPhoto | null) {
   const tree = useTreeNames(data);
@@ -719,14 +721,16 @@ function usePeople(data: InPhoto | null) {
   const linked = people.filter((p) => p.tree);
   const ids = linked.map((p) => p.tree!.id).join(",");
   const [kin, setKin] = useState<Kin[]>([]);
+  const [groups, setGroups] = useState<KinGroup[]>([]);
   const [again, setAgain] = useState(0);
   useEffect(() => {
-    setKin([]);
+    setKin([]); setGroups([]);
     if (linked.length < 2) return;
-    request<{ kin: Kin[] }>(`/tree-kin?ids=${encodeURIComponent(ids)}`).then((d) => setKin(d.kin), () => setKin([]));
+    request<{ kin: Kin[]; groups?: KinGroup[] }>(`/tree-kin?ids=${encodeURIComponent(ids)}`)
+      .then((d) => { setKin(d.kin); setGroups(d.groups ?? []); }, () => { setKin([]); setGroups([]); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids, again]);
-  return { people, linked, kin, reload: () => setAgain((n) => n + 1) };
+  return { people, linked, kin, groups, reload: () => setAgain((n) => n + 1) };
 }
 type People = ReturnType<typeof usePeople>;
 
@@ -756,12 +760,21 @@ function PeopleStrip({ people, open, onOpen }: { people: People["people"]; open:
 /** The People panel (its "Relations" tool and the faces above open it): who each is in the family tree, how the
  * tree links them, and adding or changing that (the tree's own dialog, fetched when asked). */
 function RelationsPanel({ who, onClose, onSaved }: { who: People; onClose: () => void; onSaved: (text: string) => void }) {
-  const { people, linked, kin, reload } = who;
+  const { people, linked, kin, groups, reload } = who;
+  const grouped = new Set(groups.flatMap((g) => g.pairs));
+  const alone = kin.filter((_, i) => !grouped.has(i));
   const [pair, setPair] = useState<string[]>([]);
   const [open, setOpen] = useState<{ a: string; b: string; word?: string } | null>(null);
   const byId = new Map(linked.map((p) => [p.tree!.id, p]));
   const toggle = (id: string) => setPair((now) => (now.includes(id) ? now.filter((x) => x !== id) : [...now.slice(-1), id]));
   const known = (a: string, b: string) => kin.find((k) => (k.a === a && k.b === b) || (k.a === b && k.b === a));
+  const pairLine = (k: Kin) => (
+    <li key={`${k.a}-${k.b}`}>
+      <span className="itp-pair">{faceOf(byId.get(k.a), 26)}{faceOf(byId.get(k.b), 26)}</span>
+      <span>{k.text}</span>
+      <button type="button" className="btn small ghost" onClick={() => setOpen({ a: k.a, b: k.b, word: k.word })} aria-label={`Change: ${k.text}`}>Change</button>
+    </li>
+  );
   const start = () => {
     const [a, b] = pair;
     const k = known(a, b);
@@ -798,13 +811,19 @@ function RelationsPanel({ who, onClose, onSaved }: { who: People; onClose: () =>
         <div className="itp-kin">
           <h4>How they are related</h4>
           {kin.length > 0 ? (
-            <ul>{kin.map((k) => (
-              <li key={`${k.a}-${k.b}`}>
-                <span className="itp-pair">{faceOf(byId.get(k.a), 26)}{faceOf(byId.get(k.b), 26)}</span>
-                <span>{k.text}</span>
-                <button type="button" className="btn small ghost" onClick={() => setOpen({ a: k.a, b: k.b, word: k.word })} aria-label={`Change: ${k.text}`}>Change</button>
-              </li>
-            ))}</ul>
+            <ul>
+              {groups.map((g) => (
+                <li key={g.ids.join("-")} className="itp-group">
+                  <span className="itp-pair">{g.ids.map((id) => <Fragment key={id}>{faceOf(byId.get(id), 26)}</Fragment>)}</span>
+                  <span>{g.text}</span>
+                  <details className="itp-pairs">
+                    <summary className="btn small ghost">Each pair ({g.pairs.length})</summary>
+                    <ul>{g.pairs.map((i) => kin[i]).map(pairLine)}</ul>
+                  </details>
+                </li>
+              ))}
+              {alone.map(pairLine)}
+            </ul>
           ) : <p className="sub">The family tree doesn&apos;t say how they are related yet.</p>}
           <div className="itp-do">
             <button type="button" className="btn small primary" disabled={pair.length !== 2} onClick={start}><Network size={15} aria-hidden />

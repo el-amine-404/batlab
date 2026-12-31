@@ -107,6 +107,19 @@ class TreeTest(unittest.TestCase):
         self.assertNotIn(("I0001", "I0008"), said)
         self.assertEqual(self.tree.kin(self.tree.get("I0004"), self.tree.get("I0002")), "daughter")
 
+    def test_kin_groups_say_siblings_and_parents_in_one_line(self):
+        kin = self.tree.kinship(["I0001", "I0002", "I0003", "I0004"])
+        groups = self.tree.kin_groups(kin)
+        self.assertEqual([g["text"] for g in groups], ["Ahmed and Fatima are the parents of Karim and Salma*"])
+        self.assertEqual(sorted(kin[i]["word"] for i in groups[0]["pairs"]), ["father", "father", "mother", "mother"])
+        # Three who are all siblings of each other: one line; two alone stay a pair.
+        sib = lambda a, b: {"a": a, "b": b, "word": "brother", "text": ""}  # noqa: E731
+        three = [sib("I0003", "I0005"), sib("I0003", "I0006"), sib("I0005", "I0006")]
+        self.assertEqual(self.tree.kin_groups(three), [{"text": "Karim, Youssef and Youssef are brothers",
+                                                        "ids": ["I0003", "I0005", "I0006"], "pairs": [0, 1, 2]}])
+        self.assertEqual(self.tree.kin_groups(three[:2]), [])  # not every two of them: no line
+        self.assertEqual(self.tree.kin_groups([sib("I0003", "I0005")]), [])
+
     def test_about_says_whose_child_partner_and_parent(self):
         self.assertEqual(self.tree.about(self.tree.get("I0003")), "born 1980 · son of Ahmed and Fatima · father of Youssef")
         self.assertEqual(self.tree.about(self.tree.get("I0001")), "born 1950 · husband of Fatima · father of Karim, Salma*")
