@@ -126,7 +126,10 @@ class AtTheRealSize(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def setUp(self):
-        self.c = guard.budget(db.connect(self.path), statement_s=1.5, request_s=6)
+        # A table read once per row of another takes minutes here; the real queries 0.4 s on the laptop, up to
+        # 1.5 s and more on lab2 while its image is built (nice 15, the page built beside): 5 s tells them apart
+        # without failing a build on a busy machine.
+        self.c = guard.budget(db.connect(self.path), statement_s=5, request_s=15)
 
     def tearDown(self):
         self.c.close()
