@@ -154,7 +154,7 @@ class LookalikeTest(unittest.TestCase):
         self.assertEqual(out["Borj Testel"]["note"], f"{fort['about']} Wikipedia: {fort['url']}")
         self.assertEqual((out["Borj Testel"]["place_kind"], out["Borj Testel"]["what"]), ("landmark", "castle"))
         self.assertNotIn("Mosque", out["Terrasse Borj Testel"]["note"])
-        self.assertEqual(out["Terrasse Borj Testel"]["note"], "Found by a public photo like it: https://commons.wikimedia.org/wiki/File:Test_1.jpg")
+        self.assertEqual(out["Terrasse Borj Testel"]["note"], "Street (OpenStreetMap). Matching public photo: https://commons.wikimedia.org/wiki/File:Test_1.jpg")
         self.assertEqual(out["Grand Mosque of Testville"]["source"], "wikipedia")
         self.assertIn(mosque["url"], out["Grand Mosque of Testville"]["note"])
 

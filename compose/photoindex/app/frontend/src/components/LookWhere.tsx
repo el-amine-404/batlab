@@ -154,7 +154,7 @@ function SpotCard({ spot, kinds, chosen, onChoose, confirm }: { spot: Spot; kind
               <span>{x.name}</span><span className="sub">{what(x)} · {fmt(x.metres)} m</span></label>
           ))}
         </div>
-        {c && <p className="look-about">{c.wikipedia ? <NoteText note={c.note} /> : <span className="sub">No article about {c.name} on Wikipedia: its note will link the public photo it was found by.</span>}</p>}
+        {c && <p className="look-about">{c.wikipedia ? <NoteText note={c.note} /> : <span className="sub">No Wikipedia article about {c.name}. Its note: <NoteText note={c.note} /></span>}</p>}
       </>) : <p className="sub">Nothing named there on lab2&apos;s map or Wikipedia: name it yourself once chosen.</p>}
       {chosen ? confirm : (
         <button type="button" className="btn small" onClick={() => onChoose(c ?? { name: "", source: "map", place_kind: "", what: "", about: "", metres: 0, lat: spot.lat, lon: spot.lon, wikipedia: null, note: "" })}>

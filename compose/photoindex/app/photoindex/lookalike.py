@@ -376,14 +376,16 @@ def _sentences(text, room):
 
 def note_for(choice, found_by=""):
     """The note a name chosen gets, about that place only, one line of at most 300 characters (links never cut):
-    what Wikipedia's article of that name says of it and its link; with no article, the public photo it was
-    found by. Nothing about the places round it."""
+    what Wikipedia's article of that name says of it and its link; with no article, what the map says it is and
+    the public photo it was found by. Nothing about the places round it."""
     wiki = choice.get("wikipedia")
     if wiki:
         link = f"Wikipedia: {wiki['url']}" if wiki.get("url") else ""
         about = _sentences(wiki.get("about") or "", 300 - len(link) - 1) if 300 - len(link) > 40 else ""
         return " ".join(x for x in (about, link) if x)
-    return f"Found by a public photo like it: {found_by}"[:300] if found_by else ""
+    what = f"{choice['about']} (OpenStreetMap)." if choice.get("about") else ""
+    link = f"Matching public photo: {found_by}" if found_by else ""
+    return " ".join(x for x in (what, link) if x)[:300] if len(what) + len(link) < 300 else link[:300]
 
 
 class Jobs:
