@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type RefObject } from "react";
 
-import { ApiError, request } from "./api";
+import { ApiError, RETRY, request } from "./api";
 
 export const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -20,7 +20,10 @@ export function useData<T>(path: string | null, every = 60_000) {
   useEffect(() => {
     load();
     const timer = window.setInterval(() => document.visibilityState === "visible" && load(), every);
-    return () => window.clearInterval(timer);
+    // Try again (the banner), the network back: asked again at once rather than at the next turn.
+    window.addEventListener(RETRY, load);
+    window.addEventListener("online", load);
+    return () => { window.clearInterval(timer); window.removeEventListener(RETRY, load); window.removeEventListener("online", load); };
   }, [load, every]);
   return { data, error, reload: load };
 }

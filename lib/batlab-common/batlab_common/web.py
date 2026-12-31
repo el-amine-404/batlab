@@ -417,9 +417,16 @@ class Gate:
             request.state.principal = found
             return found
 
-        def principal(request: Request, key: Annotated[str | None, Depends(self._key_header)],
-                      cookie: Annotated[str | None, Depends(self._cookie)]) -> Principal:
-            return who(request, key, cookie)
+        async def principal(request: Request, key: Annotated[str | None, Depends(self._key_header)],
+                            cookie: Annotated[str | None, Depends(self._cookie)]) -> Principal:
+            # A session seen a moment ago is known without the database or a worker thread (most requests: a
+            # page's pictures); anything else is looked up in a thread, the loop never waiting on the lock.
+            if cookie and not key and not request.headers.get("authorization") and request.method in SAFE:
+                found = _accounts(request).session_kept(cookie)
+                if found:
+                    request.state.principal = found
+                    return found
+            return await run_in_threadpool(who, request, key, cookie)
 
         def principal_or_address_key(request: Request, key: Annotated[str | None, Depends(self._key_header)],
                                      cookie: Annotated[str | None, Depends(self._cookie)],

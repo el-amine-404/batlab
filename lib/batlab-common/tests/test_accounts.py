@@ -74,6 +74,22 @@ class Store(unittest.TestCase):
         self.assertEqual(self.accounts.user(admin["id"])["permissions"], ["download"])
         self.assertEqual(self.accounts.user(other["id"])["permissions"], ["download", "admin"])
 
+    def test_a_session_kept_in_memory_still_ends_at_once(self):
+        self.accounts.setup(self.accounts.setup_code(), "admin", "Admin", "a long password")
+        lina = self.accounts.create_user("lina", "Lina", "another password", ["everyone"])
+        token, _ = self.accounts.sign_in("lina", "another password", "x", "")
+        self.assertIsNone(self.accounts.session_kept(token))  # not looked up yet
+        self.assertEqual(self.accounts.session(token).id, lina["id"])
+        self.assertEqual(self.accounts.session_kept(token).id, lina["id"])  # now known without the database
+        self.accounts.sign_out(self.accounts.session(token).session)
+        self.assertIsNone(self.accounts.session_kept(token))
+        self.assertIsNone(self.accounts.session(token))
+        token, _ = self.accounts.sign_in("lina", "another password", "x", "")
+        self.accounts.session(token)
+        self.accounts.update_user(lina["id"], enabled=False)
+        self.assertIsNone(self.accounts.session_kept(token))
+        self.assertIsNone(self.accounts.session(token))
+
     def test_a_session_and_a_key_say_who_and_what(self):
         self.accounts.setup(self.accounts.setup_code(), "amine", "Amine", "a long password")
         sara = self.accounts.create_user("sara", "Sara", "another password", ["everyone", "download"])

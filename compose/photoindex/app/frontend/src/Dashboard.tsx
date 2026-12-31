@@ -1,6 +1,8 @@
 import { Building2, CalendarDays, Copy, FileJson, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, LogOut, Map as MapIcon, MapPin, Menu, Monitor, Moon, Network, Sun, Trash2, User, Users, X, ChevronDown } from "lucide-react";
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+
+import { Page } from "@/components/Crash";
 
 import { catHeight, categorical } from "@/lib/categorical";
 
@@ -463,7 +465,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <Suspense fallback={PAGE_WAIT}><PhotosPage path={hash} /></Suspense>
+        <Page fallback={PAGE_WAIT}><PhotosPage path={hash} /></Page>
       </>
     );
   }
@@ -471,7 +473,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <Suspense fallback={PAGE_WAIT}><MyPlacesPage dark={dark} p={p} /></Suspense>
+        <Page fallback={PAGE_WAIT}><MyPlacesPage dark={dark} p={p} /></Page>
       </>
     );
   }
@@ -479,7 +481,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <Suspense fallback={PAGE_WAIT}><DevicePage path={hash} /></Suspense>
+        <Page fallback={PAGE_WAIT}><DevicePage path={hash} /></Page>
       </>
     );
   }
@@ -487,7 +489,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <Suspense fallback={PAGE_WAIT}><PeoplePage path={hash} /></Suspense>
+        <Page fallback={PAGE_WAIT}><PeoplePage path={hash} /></Page>
       </>
     );
   }
@@ -497,7 +499,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <Suspense fallback={PAGE_WAIT}>{one ? <CirclePage key={one} id={one} admin={admin} /> : <OrganizationsPage admin={admin} />}</Suspense>
+        <Page fallback={PAGE_WAIT}>{one ? <CirclePage key={one} id={one} admin={admin} /> : <OrganizationsPage admin={admin} />}</Page>
       </>
     );
   }
@@ -505,7 +507,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <Suspense fallback={PAGE_WAIT}><PlacesPage path={hash} /></Suspense>
+        <Page fallback={PAGE_WAIT}><PlacesPage path={hash} /></Page>
       </>
     );
   }
@@ -513,7 +515,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <Suspense fallback={<main className="wrap"><Skeleton height={560} /></main>}><FamilyPage path={hash} /></Suspense>
+        <Page fallback={<main className="wrap"><Skeleton height={560} /></main>}><FamilyPage path={hash} /></Page>
       </>
     );
   }
@@ -521,7 +523,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <Suspense fallback={PAGE_WAIT}><TrashPage /></Suspense>
+        <Page fallback={PAGE_WAIT}><TrashPage /></Page>
       </>
     );
   }
@@ -529,7 +531,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <Suspense fallback={PAGE_WAIT}><Duplicates /></Suspense>
+        <Page fallback={PAGE_WAIT}><Duplicates /></Page>
       </>
     );
   }

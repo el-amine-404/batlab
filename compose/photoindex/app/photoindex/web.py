@@ -6,12 +6,16 @@ or an app with its API key. /api/v1/health is the only open route. The API
 only reads the index; face crops read the photo they come from, read-only.
 Errors answer {"detail": "<sentence>"}."""
 
+import asyncio
+import collections
+import concurrent.futures
 import csv
 import io
 import logging
 import os
 import sqlite3
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -134,6 +138,7 @@ def create_app(settings, schedule=True) -> FastAPI:
                                               "application/vnd.mapbox-vector-tile"))
     app.add_middleware(guard.Once)
     app.add_middleware(BodyLimit)
+    app.add_middleware(guard.Admit)  # a line at the door: busy said at once, never minutes of queued work
     app.add_middleware(RequestLog, name="photoindex")
 
     def snap():
@@ -159,7 +164,10 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @open_api.get("/health", tags=["System"])
     async def health():
-        """No database and no worker thread: it answers while every thread is busy (guard.py bounds those)."""
+        """No database and no worker thread: it answers while every thread is busy (guard.py bounds those).
+        503 only when a lane is hung (every place taken, none finished for minutes): busy is not ill."""
+        if any(lane["stuck"] for lane in guard.lanes().values()):
+            return JSONResponse({"ok": False}, status_code=503)
         return {"ok": True}
 
     open_api.include_router(gate.public)
@@ -182,6 +190,10 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @api.get("/coverage", tags=["Library"])
     def coverage():
+        """The rings of How complete the index is (each page asks for them): made at most once a minute."""
+        return kept_coverage()
+
+    def make_coverage():
         """The rings of How complete the index is: the index's own, then the small pictures (WebP) and the videos'
         copies for the browser, each with where they are kept and how much room they take."""
         rings = list(snap().coverage())
@@ -218,6 +230,8 @@ def create_app(settings, schedule=True) -> FastAPI:
                                                       ("waiting", "Copy to make", "waiting", "In the next nights"),
                                                       ("never", "Not checked yet", "not_checked", "In the next run"))]})
         return rings
+
+    kept_coverage = guard.Kept(make_coverage, 60, key=lambda: id(snap()))
 
     @api.get("/fix/{what}", tags=["Library"])
     def fix_folders(what: str):
@@ -275,6 +289,25 @@ def create_app(settings, schedule=True) -> FastAPI:
     def health_report():
         return snap().health()
 
+    reported = collections.deque(maxlen=30)
+
+    @api.post("/client-errors", status_code=204, tags=["System"])
+    async def client_errors(body: dict, who=Depends(gate.principal)):
+        """A page that broke says so (components/Crash.tsx): into the log, never kept; at most 30 a minute."""
+        now = time.monotonic()
+        if len(reported) == reported.maxlen and now - reported[0] < 60:
+            return Response(status_code=204)
+        reported.append(now)
+        clean = {k: " ".join(str(body.get(k, ""))[:limit].split()) for k, limit in (("message", 500), ("where", 300), ("stack", 1500))}
+        log.warning("a page broke for %s at %s: %s | %s", who.name, clean["where"], clean["message"], clean["stack"])
+        return Response(status_code=204)
+
+    @api.get("/lanes", tags=["System"])
+    async def lanes():
+        """The line at the door (guard.Admit): per lane, running, waiting, done, refused (busy said) and dropped
+        (the page left before its turn) since the start."""
+        return guard.lanes()
+
     @api.get("/job", tags=["System"])
     def job():
         c = connection()
@@ -292,8 +325,9 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @api.get("/places/spots", tags=["Charts"])
     def spots():
-        body = dashboard.dumps(snap().spots()).encode()
-        return Response(body, media_type="application/json")
+        return Response(kept_spots(), media_type="application/json")
+
+    kept_spots = guard.Kept(lambda: dashboard.dumps(snap().spots()).encode(), 3600, key=lambda: id(snap()))
 
     @api.get("/places/spot", tags=["Charts"])
     def spot_files(lon: float, lat: float, precision: str = "exact", kind: str = "all", offset: int = 0, limit: int = 48):
@@ -378,7 +412,10 @@ def create_app(settings, schedule=True) -> FastAPI:
         """{files, quarters: 1 (right) | 2 | 3 (left), relative: true}: turns them to stand upright; shown so at
         once, the orientation tag written in step 7. relative false: from how the file has it (0: as it is)."""
         files = picked(body)
-        return done(people_call(lambda c: fixes.set_turn(c, files, body.get("quarters"), who.name, body.get("relative", True) is not False)))
+        try:
+            return done(people_call(lambda c: fixes.set_turn(c, files, body.get("quarters"), who.name, body.get("relative", True) is not False)))
+        finally:
+            kept_turns.forget()
 
     @api.post("/files/move/check", tags=["Library"])
     def files_move_check(body: dict):
@@ -441,8 +478,52 @@ def create_app(settings, schedule=True) -> FastAPI:
         """What the page needs to know: where the library is as the laptop sees it, to copy a file's path."""
         return {"copy_root": settings.copy_root}
 
+    # ---- pictures: from their files, no database and no page thread ----
+    # Every page shows tens of pictures; each is a file made once (faces.thumbnail, faces.crop). One already made
+    # is read by a few threads of its own and sent with an ETag (a second look costs a 304); only one not made yet
+    # (or turned here) goes the long way. Turns are kept a moment, and forgotten when one is set.
+    pictures = concurrent.futures.ThreadPoolExecutor(6, thread_name_prefix="pictures")
+    kept_turns = guard.Kept(lambda: people_call(lambda c: fixes.turns(c)), 10)
+
+    def read_made(path, newer_than=None):
+        try:
+            with open(path, "rb") as file:
+                st = os.fstat(file.fileno())
+                if newer_than is not None and st.st_mtime < os.path.getmtime(newer_than):
+                    return None
+                return file.read(), f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        except OSError:
+            return None
+
+    def picture(request, made, media, cache_control="private, max-age=86400"):
+        data, etag = made
+        headers = {"Cache-Control": cache_control, "ETag": etag, "Vary": "Accept"}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(data, media_type=media, headers=headers)
+
+    async def off_loop(fn, *args):
+        return await asyncio.get_running_loop().run_in_executor(pictures, fn, *args)
+
     @api.get("/files/{file_id}/thumb.jpg", tags=["Library"])
-    def thumb(request: Request, file_id: int, big: bool = False, huge: bool = False, turn: int | None = None):
+    async def thumb(request: Request, file_id: int, big: bool = False, huge: bool = False, turn: int | None = None):
+        """The photo's small picture; big: 1280 px; huge: 2560 px, to zoom in. turn: quarters to the right, as the
+        page knows it (else as set here)."""
+        quarters = turn % 4 if turn is not None else (await off_loop(kept_turns)).get(int(file_id), 0)
+        cache = settings.thumb_cache
+        jpeg = os.path.join(cache, "huge" if huge else "big" if big else "", f"{int(file_id)}.jpg")
+        made = None
+        if not big and not huge and "image/webp" in request.headers.get("accept", ""):
+            made = await off_loop(read_made, os.path.join(cache, "webp", f"{int(file_id)}-{quarters}.webp"), jpeg)
+            if made:
+                return picture(request, made, "image/webp")
+        elif not quarters:
+            made = await off_loop(read_made, jpeg)
+            if made:
+                return picture(request, made, "image/jpeg")
+        return await run_in_threadpool(thumb_made, request, file_id, big, huge, turn)
+
+    def thumb_made(request: Request, file_id: int, big: bool = False, huge: bool = False, turn: int | None = None):
         """The photo's small picture; big: 1280 px; huge: 2560 px, to zoom in. turn: quarters to the right, as the
         page knows it (else as set here): the address says how it is turned, so a copy kept by the browser is
         never one turned otherwise (a turn asked for just before it was saved)."""
@@ -736,15 +817,33 @@ def create_app(settings, schedule=True) -> FastAPI:
             return names_kept["value"]
         return people_call(work)
 
+    def written():
+        """Changes when anything is written to the index (any process): its files' sizes and times. A kept answer
+        under this key is never one from before a change."""
+        out = []
+        for end in ("", "-wal"):
+            try:
+                st = os.stat(settings.database + end)
+                out.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                out.append(None)
+        return tuple(out)
+
     @api.get("/people", tags=["People"])
     def people_overview():
-        """Every person (named faces, suggestions) and every unnamed group of faces."""
+        """Every person (named faces, suggestions) and every unnamed group of faces: made again when the index
+        changed (every face sorted: 40 ms alone, seconds with a hundred people asking at once)."""
+        return Response(kept_people(), media_type="application/json")
+
+    def make_people():
         def work(c):
             tree.ensure(c)
             out = people.overview(c)
             with_tree(c, out["people"] + out["groups"] + out["aside"])
             return out
-        return people_call(work)
+        return dashboard.dumps(people_call(work)).encode()
+
+    kept_people = guard.Kept(make_people, 300, key=written)
 
     items_by_id = {}
 
@@ -2028,7 +2127,13 @@ def create_app(settings, schedule=True) -> FastAPI:
             c.close()
 
     @api.get("/faces/{face_id}.jpg", tags=["People"])
-    def face(face_id: int):
+    async def face(request: Request, face_id: int):
+        made = await off_loop(read_made, os.path.join(settings.face_cache, f"{int(face_id)}.jpg"))
+        if made:
+            return picture(request, made, "image/jpeg")
+        return await run_in_threadpool(face_made, face_id)
+
+    def face_made(face_id: int):
         c = connection()
         try:
             data = faces.crop(c, settings.library, settings.face_cache, face_id)

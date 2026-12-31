@@ -9,6 +9,35 @@ export class ApiError extends Error {
 /** Fired when the server says nobody is signed in: the sign-in screen comes back. */
 export const SIGNED_OUT = "photoindex:signed-out";
 
+// ---- when lab2 is busy or away --------------------------------------------------------------------------
+// The server says "busy" at once when its line is full (503 with X-Not-Started: nothing was done, see
+// photoindex/guard.py Admit), Caddy says 502/504 while it restarts. A read is asked again by itself a few times,
+// further apart each time (with a little chance in it, so a hundred pages don't all come back on the same
+// second); a change only when the server said it wasn't started. The banner (components/LinkStatus) shows it.
+export type LinkState = "ok" | "busy" | "down" | "offline";
+export const LINK = "photoindex:link";
+/** Fired by the banner's Try again (and when the network comes back): useData asks again. */
+export const RETRY = "photoindex:retry";
+const BACKOFF_MS = [1_000, 2_500, 6_000];
+let linkNow: LinkState = "ok";
+function say(state: LinkState, retryMs = 0) {
+  if (state === linkNow && state === "ok") return;
+  linkNow = state;
+  window.dispatchEvent(new CustomEvent(LINK, { detail: { state, retryMs } }));
+}
+export const linkState = () => linkNow;
+function pause(ms: number, signal?: AbortSignal | null) {
+  return new Promise<void>((done, fail) => {
+    const t = window.setTimeout(done, ms);
+    signal?.addEventListener("abort", () => { window.clearTimeout(t); fail(new DOMException("Aborted", "AbortError")); }, { once: true });
+  });
+}
+function backoff(attempt: number, retryAfter: string | null) {
+  const said = Number(retryAfter) * 1000;
+  const base = Math.max(BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)], Number.isFinite(said) ? said : 0);
+  return Math.round(base * (0.6 + Math.random() * 0.8));
+}
+
 // ---- one click, one change -------------------------------------------------------------------------------
 // A change (not a GET) sent again while the same one is on its way gets the first one's answer, not a second
 // request; the button pressed for it ignores clicks until the answer comes (data-busy, aria-busy), whatever the
@@ -62,6 +91,36 @@ function both(theirs: AbortSignal | null | undefined, timer: AbortController): A
 }
 
 async function send<T>(path: string, init: RequestInit, wait: number): Promise<T> {
+  const read = (init.method ?? "GET").toUpperCase() === "GET";
+  for (let attempt = 0; ; attempt++) {
+    const last = attempt >= BACKOFF_MS.length;
+    let response: Response;
+    try {
+      response = await once(path, init, wait);
+    } catch (error) {
+      const away = error instanceof ApiError && error.status === 0 && !error.message.startsWith("lab2 didn't answer");
+      if (!away || !read || last) {
+        if (away) say(navigator.onLine === false ? "offline" : "down");
+        throw error;
+      }
+      const ms = backoff(attempt, null);
+      say(navigator.onLine === false ? "offline" : "down", ms);
+      await pause(ms, init.signal);
+      continue;
+    }
+    const notStarted = response.headers.get("x-not-started") === "1";
+    if (!last && (response.status === 502 || response.status === 504 || (response.status === 503 && notStarted)) && (read || notStarted)) {
+      const ms = backoff(attempt, response.headers.get("retry-after"));
+      say(response.status === 503 ? "busy" : "down", ms);
+      await pause(ms, init.signal);
+      continue;
+    }
+    if (response.status < 500) say("ok");
+    return answer<T>(path, response);
+  }
+}
+
+async function once(path: string, init: RequestInit, wait: number): Promise<Response> {
   let response: Response;
   const timer = new AbortController();
   const late = window.setTimeout(() => timer.abort(), wait);
@@ -84,6 +143,10 @@ async function send<T>(path: string, init: RequestInit, wait: number): Promise<T
     throw new ApiError("Can't reach lab2. Check that you're on the home network or on Tailscale.", 0);
   }
   window.clearTimeout(late);
+  return response;
+}
+
+async function answer<T>(path: string, response: Response): Promise<T> {
   if (!response.ok) {
     let detail: string | undefined;
     try {

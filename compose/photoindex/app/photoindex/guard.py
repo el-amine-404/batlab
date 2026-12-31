@@ -13,6 +13,7 @@
 The nightly run and the jobs use their own connections: no budget (they pause for the heat instead).
 """
 
+import collections
 import hashlib
 import logging
 import sqlite3
@@ -71,7 +72,7 @@ class Once:
     """ASGI middleware: the same change refused while it runs, and a few changes at once (see the module's doc).
     paths: the prefix it looks after (the API); the sign-in and the health check are left alone."""
 
-    def __init__(self, app, prefix="/api/v1/", skip=("/api/v1/auth/", "/api/v1/health"), at_once=CHANGES_AT_ONCE, wait_s=WAIT_S):
+    def __init__(self, app, prefix="/api/v1/", skip=("/api/v1/auth/", "/api/v1/health", "/api/v1/client-errors"), at_once=CHANGES_AT_ONCE, wait_s=WAIT_S):
         self.app, self.prefix, self.skip, self.wait_s = app, prefix, skip, wait_s
         self.slots = threading.BoundedSemaphore(at_once)
         self.running, self.lock = set(), threading.Lock()
@@ -99,7 +100,8 @@ class Once:
         try:
             got = await anyio.to_thread.run_sync(self.slots.acquire, True, self.wait_s)
             if not got:
-                return await _answer(send, 503, "lab2 is busy with other changes: try again in a moment.")
+                return await _answer(send, 503, "lab2 is busy with other changes: try again in a moment.",
+                                     [(b"retry-after", b"3"), (b"x-not-started", b"1")], busy=True)
             try:
                 sent = False
 
@@ -118,12 +120,12 @@ class Once:
                 self.running.discard(key)
 
 
-async def _answer(send, status, detail):
+async def _answer(send, status, detail, extra=(), busy=False):
     import json
-    body = json.dumps({"detail": detail}).encode()
+    body = json.dumps({"detail": detail, **({"busy": True} if busy else {})}).encode()
     await send({"type": "http.response.start", "status": status,
                 "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()),
-                            (b"cache-control", b"no-store")]})
+                            (b"cache-control", b"no-store"), *extra]})
     await send({"type": "http.response.body", "body": body})
 
 
@@ -178,3 +180,177 @@ def settle(timeout=10.0):
                 return True
         time.sleep(0.01)
     return False
+
+
+# ---- a line at the door: never more work queued than can be done soon ------------------------------------------
+#
+# Every page and picture asked for (GET) goes through a lane: at most `at_once` of them run, at most `waiting`
+# wait, each at most `wait_s`. Past that the answer is at once 503 "busy" with Retry-After and X-Not-Started
+# (nothing was done: the page may ask again), not a place in a queue that grows for minutes. One whose page left
+# (the tab closed, the browser gave up) while it waited is dropped before any work is done for it: with 1000
+# people at once and no line, lab2 went on for five minutes on answers nobody would read.
+# The health check, the page itself (/, /assets) and changes (Once) are not in a lane.
+
+
+class Lane:
+    """at_once run, `waiting` wait in order, each up to wait_s. One event loop: no lock needed."""
+
+    def __init__(self, name, at_once, waiting, wait_s):
+        self.name, self.at_once, self.waiting, self.wait_s = name, at_once, waiting, wait_s
+        self.free, self.queue = at_once, collections.deque()
+        self.done, self.refused, self.dropped, self.last_done = 0, 0, 0, time.monotonic()
+
+    async def enter(self, gone):
+        """'in' (call leave() after), 'full', 'late' (waited wait_s) or 'gone' (the page left)."""
+        import asyncio
+        if self.free > 0 and not self.queue:
+            self.free -= 1
+            return "in"
+        if len(self.queue) >= self.waiting:
+            self.refused += 1
+            return "full"
+        turn = asyncio.get_running_loop().create_future()
+        self.queue.append(turn)
+        try:
+            await asyncio.wait([turn] + ([gone] if gone else []), timeout=self.wait_s, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            if not turn.done():
+                turn.cancel()
+                try:
+                    self.queue.remove(turn)
+                except ValueError:
+                    pass
+        if turn.cancelled():
+            if gone is not None and gone.done():
+                self.dropped += 1
+                return "gone"
+            self.refused += 1
+            return "late"
+        if gone is not None and gone.done():  # its turn came as it left: the turn goes to the next one
+            self.dropped += 1
+            self.leave(finished=False)
+            return "gone"
+        return "in"
+
+    def leave(self, finished=True):
+        if finished:
+            self.done += 1
+            self.last_done = time.monotonic()
+        while self.queue:
+            turn = self.queue.popleft()
+            if not turn.done():
+                turn.set_result(True)
+                return
+        self.free += 1
+
+    def report(self):
+        running = self.at_once - self.free
+        return {"running": running, "at_once": self.at_once, "waiting": len(self.queue), "done": self.done,
+                "refused": self.refused, "dropped": self.dropped,
+                "stuck": running >= self.at_once and time.monotonic() - self.last_done > STUCK_S}
+
+
+STUCK_S = 90.0  # every place taken and none finished for this long: hung (a statement stops after REQUEST_S)
+BUSY = "lab2 is busy right now: nothing was done. The page asks again by itself in a moment."
+
+
+def lane_of(path):
+    """Which lane a GET goes in, or None (not held: the health check, the page's own files)."""
+    if not path.startswith("/api/v1/") or path == "/api/v1/health" or path.startswith("/api/v1/auth/"):
+        return None
+    if path.endswith(("/play.mp4", "/video")):
+        return "videos"
+    if path.endswith((".jpg", ".webp", ".mvt", ".png")) or path.startswith(("/api/v1/satellite/", "/api/v1/map/", "/api/v1/tiles/")):
+        return "pictures"
+    return "pages"
+
+
+class Admit:
+    """ASGI middleware: the lanes (see above). lanes: {name: (at_once, waiting, wait_s)}."""
+
+    LANES = {"pages": (8, 48, 6.0), "pictures": (16, 400, 8.0), "videos": (4, 8, 4.0)}
+
+    def __init__(self, app, lanes=None):
+        self.app = app
+        self.lanes = {name: Lane(name, *spec) for name, spec in (lanes or self.LANES).items()}
+        self.said = 0.0
+        Admit.current = self
+
+    async def __call__(self, scope, receive, send):
+        import asyncio
+        if scope["type"] != "http" or scope["method"] not in ("GET", "HEAD"):
+            return await self.app(scope, receive, send)
+        name = lane_of(scope.get("path", ""))
+        lane = self.lanes.get(name) if name else None
+        if lane is None:
+            return await self.app(scope, receive, send)
+        # A GET has no body: its first message is read now; the next one only comes when the page leaves.
+        first = await receive()
+        gone = asyncio.ensure_future(receive())
+        try:
+            state = await lane.enter(gone)
+            if state != "in":
+                self._say(lane, state)
+                return await _answer(send, 503, BUSY if state != "gone" else "The page left before its turn.",
+                                     [(b"retry-after", b"2"), (b"x-not-started", b"1")], busy=True)
+            given = False
+
+            async def replay():
+                nonlocal given
+                if not given:
+                    given = True
+                    return first
+                return await gone
+
+            try:
+                await self.app(scope, replay, send)
+            finally:
+                lane.leave()
+        finally:
+            if not gone.done():
+                gone.cancel()
+
+    def _say(self, lane, state):
+        now = time.monotonic()
+        if now - self.said > 10:
+            self.said = now
+            log.warning("busy: %s refused or dropped (%s); %s", lane.name, state,
+                        ", ".join(f"{n} {r['running']}/{r['at_once']} running, {r['waiting']} waiting, {r['refused']} refused, "
+                                  f"{r['dropped']} dropped" for n, r in self.report().items()))
+
+    def report(self):
+        return {name: lane.report() for name, lane in self.lanes.items()}
+
+
+Admit.current = None
+
+
+def lanes():
+    """The lanes now ({} before the app runs): for the health check."""
+    return Admit.current.report() if Admit.current else {}
+
+
+# ---- answers kept a moment: the same costly page for many at once is made once --------------------------------
+
+class Kept:
+    """fn() kept ttl_s; made by one caller while the others wait for it, then kept for all (no hundred copies of
+    the same 100 ms answer). key(): a new key makes it again at once (a new snapshot)."""
+
+    def __init__(self, fn, ttl_s, key=lambda: None):
+        self.fn, self.ttl_s, self.key = fn, ttl_s, key
+        self.value, self.at, self.of = None, -1e9, object()
+        self.lock = threading.Lock()
+
+    def __call__(self):
+        key = self.key()
+        if key == self.of and time.monotonic() - self.at < self.ttl_s:
+            return self.value
+        with self.lock:
+            if key == self.of and time.monotonic() - self.at < self.ttl_s:
+                return self.value
+            value = self.fn()
+            self.value, self.at, self.of = value, time.monotonic(), key
+            return value
+
+    def forget(self):
+        self.at = -1e9

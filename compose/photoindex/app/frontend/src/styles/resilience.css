@@ -1,0 +1,22 @@
+/* When lab2 is busy or away (components/LinkStatus), and when a page breaks (components/Crash). */
+.link-status {
+  position: fixed; inset: auto var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom)) var(--space-3);
+  margin-inline: auto; width: fit-content; max-width: calc(100% - 2 * var(--space-3));
+  z-index: var(--layer-toast); display: flex; align-items: center; gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-35);
+  border-radius: var(--radius-full); background: var(--card); color: var(--ink);
+  border: 1px solid var(--line); box-shadow: var(--shadow-lg); font-size: var(--text-md);
+}
+.link-status::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: var(--radius-full); background: var(--warn); }
+.link-status.down::before { background: var(--bad); }
+.link-status.offline::before { background: var(--muted); }
+.link-status.offline { padding-right: var(--space-35); }
+
+.crash { max-width: 640px; padding-block: var(--space-10); display: flex; flex-direction: column; gap: var(--space-3); }
+.crash.whole { min-height: 100dvh; justify-content: center; }
+.crash h1 { font-size: var(--text-2xl); line-height: var(--leading-tight); }
+.crash p { color: var(--muted); font-size: var(--text-base); line-height: var(--leading-normal); }
+.crash-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.crash details { margin-top: var(--space-4); color: var(--muted); font-size: var(--text-sm); }
+.crash summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+.crash pre { white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono); background: var(--soft); padding: var(--space-3); border-radius: var(--radius-md); }

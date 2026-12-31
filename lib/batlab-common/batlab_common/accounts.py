@@ -36,6 +36,10 @@ SESSION_IDLE = 30 * 86400
 SESSION_MAX = 180 * 86400
 # last_seen_at (and a key's last_used_at) is written at most this often.
 SESSION_TOUCH = 300
+# A session found is kept in memory this long: a page's 100 pictures don't each read the accounts
+# database (one connection, one lock). Ending one here forgets it at once; in another process of the
+# same app, at most this long later.
+SESSION_KEPT_S = 5.0
 PASSWORD_MIN = 10
 
 SCHEMA = (
@@ -275,6 +279,7 @@ class Accounts:
         if "admin" not in permissions:
             raise ValueError("the permissions include admin")
         self._db = db
+        self._seen: dict[str, tuple[Principal, float]] = {}
         self.app = app
         self.permissions = permissions
         self.names = tuple(permissions)
@@ -394,6 +399,7 @@ class Accounts:
                 raise Conflict(f"{self.app} keeps at least one admin who can sign in: make another first.")
             if acting and acting.kind == "user" and acting.id == user_id and enabled is False:
                 raise Conflict("You can't turn yourself off.")
+            self._forget()
             if changes:
                 changes["updated_at"] = time.time()
                 assignments = ", ".join(f"{column} = ?" for column in changes)
@@ -409,6 +415,7 @@ class Accounts:
         if problem:
             raise Invalid(problem)
         now = time.time()
+        self._forget()
         self._db.run("UPDATE users SET password = ?, password_changed_at = ?, updated_at = ? WHERE id = ?",
                      (hash_password(password), now, now, user_id))
         self._db.run("DELETE FROM sessions WHERE user_id = ? AND id IS NOT ?", (user_id, keep_session))
@@ -427,6 +434,7 @@ class Accounts:
             if "admin" in json.loads(row["permissions"]) and self._admins(excluding=user_id) == 0:
                 raise Conflict(f"{self.app} keeps at least one admin who can sign in.")
             # Its sessions by hand too: an app's own database may not enforce foreign keys.
+            self._forget()
             self._db.run("DELETE FROM sessions WHERE user_id = ?", (user_id,))
             self._db.run("DELETE FROM users WHERE id = ?", (user_id,))
 
@@ -464,6 +472,9 @@ class Accounts:
         if not token or len(token) > 200:
             return None
         key = token_hash(token)
+        kept = self._seen.get(key)
+        if kept and time.monotonic() < kept[1]:
+            return kept[0]
         row = self._db.one("SELECT sessions.*, users.name, users.permissions, users.enabled FROM sessions "
                            "JOIN users ON users.id = sessions.user_id WHERE sessions.id = ?", (key,))
         now = time.time()
@@ -472,9 +483,22 @@ class Accounts:
         if now - row["last_seen_at"] > SESSION_TOUCH:
             self._db.run("UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?",
                          (now, min(now + SESSION_IDLE, row["created_at"] + SESSION_MAX), key))
-        return self._principal("user", row["user_id"], row["name"], row["permissions"], key)
+        found = self._principal("user", row["user_id"], row["name"], row["permissions"], key)
+        if len(self._seen) > 10_000:
+            self._seen.clear()
+        self._seen[key] = (found, time.monotonic() + min(SESSION_KEPT_S, row["expires_at"] - now))
+        return found
+
+    def session_kept(self, token: str) -> Principal | None:
+        """The session if it was found a moment ago (no database): the fast path of every request."""
+        kept = self._seen.get(token_hash(token)) if token and len(token) <= 200 else None
+        return kept[0] if kept and time.monotonic() < kept[1] else None
+
+    def _forget(self) -> None:
+        self._seen.clear()
 
     def sign_out(self, session: str) -> None:
+        self._forget()
         self._db.run("DELETE FROM sessions WHERE id = ?", (session,))
 
     def sessions(self, user_id: str) -> list[dict]:
@@ -485,6 +509,7 @@ class Accounts:
                                         "ORDER BY last_seen_at DESC", (user_id, time.time()))]
 
     def sign_out_everywhere(self, user_id: str, keep: str | None = None) -> int:
+        self._forget()
         return self._db.run("DELETE FROM sessions WHERE user_id = ? AND id IS NOT ?", (user_id, keep))
 
     # ---- API keys ----------------------------------------------------------------------------

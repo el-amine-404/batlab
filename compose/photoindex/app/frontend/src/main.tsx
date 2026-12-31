@@ -3,6 +3,9 @@ import { createRoot } from "react-dom/client";
 
 import "./index.css";
 import { Dashboard } from "./Dashboard";
+import { Crash, installErrorReports } from "./components/Crash";
+import { LinkStatus } from "./components/LinkStatus";
+import "./styles/resilience.css";
 import { request, SIGNED_OUT, type AuthState, type Me } from "./lib/api";
 import { SignIn, Setup } from "./SignIn";
 
@@ -26,4 +29,5 @@ function App() {
   return <Dashboard me={state.me} onSignedOut={load} />;
 }
 
-createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
+installErrorReports();
+createRoot(document.getElementById("root")!).render(<StrictMode><Crash whole><App /></Crash><LinkStatus /></StrictMode>);
