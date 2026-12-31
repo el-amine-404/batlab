@@ -218,12 +218,15 @@ export function NameIt({ label, saved, value, onChange }: { label: string; saved
             onChange={(e) => onChange({ ...value, private: e.target.checked })} /><Lock size={13} aria-hidden />Private</label>
         </span>
       )}
-      {value.on && (value.kind || value.note) && (
+      {value.on && value.kind && (
         <p className="sub where-name-kind">
-          {value.kind && <span>Kept as: {value.kindLabel || value.kind}</span>}
-          {value.note && <span>Its note: {value.note}</span>}
-          <button type="button" className="link-btn" onClick={() => onChange({ ...value, kind: undefined, details: undefined, note: undefined, kindLabel: undefined })}>Leave these out</button>
+          <span>Kind: <b>{value.kindLabel || value.kind}</b></span>
+          <button type="button" className="link-btn" onClick={() => onChange({ ...value, kind: undefined, details: undefined, kindLabel: undefined })}>Leave it out</button>
         </p>
+      )}
+      {value.on && value.note !== undefined && (
+        <label className="where-name-note"><span className="sub">Its note (yours to change)</span>
+          <textarea value={value.note} onChange={(e) => onChange({ ...value, note: e.target.value })} maxLength={300} rows={3} /></label>
       )}
       <span className="sub">{value.on ? "Found by its name next time, and on the Places page with its photos; photos taken within 60 m of it later are at it too." : "Not kept as a place: only these photos get the point."}</span>
     </div>
@@ -259,6 +262,9 @@ function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [savedId, setSavedId] = useState<number | null>(null);
   const [naming, setNaming] = useState<Naming>({ on: false, name: "", private: false });
+  // Chosen among the look-alikes: its name, kind, note and Save are in its card, not below.
+  const [looked, setLooked] = useState(false);
+  const saveLabel = busy ? "Saving…" : folder ? `Save for ${fmt(along.size + 1)} photos` : "Save";
   const save = async () => {
     if (!pin) return;
     setBusy(true); setProblem(null);
@@ -273,15 +279,27 @@ function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
   return (
     <div className="where-edit">
       <Suspense fallback={null}>
-        <LookWhere fileId={fileId} pin={pin} onChoose={(c) => {
+        <LookWhere fileId={fileId} pin={pin} active={looked} onChoose={(c) => {
+          setLooked(true);
           setPin({ lat: c.lat, lon: c.lon, error_m: 10 }); setLabel(c.name); setHow("place"); setSavedId(null);
-          setNaming({ on: true, name: c.name, private: false, kind: c.kind || undefined, details: c.kind ? c.details : undefined, note: c.note || undefined, kindLabel: c.kindLabel || undefined });
+          setNaming((n) => ({ on: true, name: c.name, private: n.private, kind: c.kind || undefined, details: c.kind ? c.details : undefined, note: c.note, kindLabel: c.kindLabel || undefined }));
           const free = new Set(loose.map((f) => f.id));
           setAlong(new Set(c.visit.filter((id) => free.has(id))));
-        }} />
+        }} confirm={
+          <div className="look-confirm" role="group" aria-label="Check it, then save">
+            <NameIt label={label} saved={savedId} value={naming} onChange={setNaming} />
+            <p className="sub">{along.size ? `With ${fmt(along.size)} other ${along.size === 1 ? "photo" : "photos"} of the same visit (ticked below, under The same place for others of this folder). ` : ""}
+              The pin is put there: the map below shows it.</p>
+            {problem && <Problem text={problem} />}
+            <span className="add-face-do">
+              <button type="button" className="btn primary small" onClick={save} disabled={!pin || busy || (naming.on && !naming.name.trim())}><Check size={14} aria-hidden />{saveLabel}</button>
+              <button type="button" className="btn small ghost" onClick={() => { setLooked(false); setNaming({ on: false, name: "", private: false }); setLabel(""); }} disabled={busy}>Not this one</button>
+            </span>
+          </div>
+        } />
       </Suspense>
-      <PlaceChooser pin={pin} label={label} dark={dark} p={p} onPin={(next, l, h, id) => { setPin(next); setLabel(l); setHow(h); setSavedId(id); }} onProblem={setProblem} folder={gps.folder} />
-      {pin && <NameIt label={label} saved={savedId} value={naming} onChange={setNaming} />}
+      <PlaceChooser pin={pin} label={label} dark={dark} p={p} onPin={(next, l, h, id) => { setLooked(false); setPin(next); setLabel(l); setHow(h); setSavedId(id); }} onProblem={setProblem} folder={gps.folder} />
+      {pin && !looked && <NameIt label={label} saved={savedId} value={naming} onChange={setNaming} />}
       {gps.folder_missing > 0 && (
         <div className="where-mates">
           <div className="where-mates-head">
@@ -313,11 +331,14 @@ function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
       )}
       <p className="note">Kept by photoindex at once (the Map, Health and Photos pages count it; History can undo it). Nothing is written into the file now:
         in step 7, after you agree the plan, the point and how sure (GPSHPositioningError, in metres) are written into each file, and not who set it.</p>
-      {problem && <Problem text={problem} />}
-      <span className="add-face-do">
-        <button className="btn primary small" onClick={save} disabled={!pin || busy}><Check size={14} aria-hidden />{busy ? "Saving…" : folder ? `Save for ${fmt(along.size + 1)} photos` : "Save"}</button>
-        <button className="btn small ghost" onClick={onCancel} disabled={busy}>Cancel</button>
-      </span>
+      {problem && !looked && <Problem text={problem} />}
+      <div className="where-save-bar">
+        <span className="sub">{pin ? `${label || `${pin.lat.toFixed(5)}, ${pin.lon.toFixed(5)}`}${naming.on && naming.name.trim() ? (naming.name.trim() === label ? ", kept as one of your places" : `, kept as ${naming.name.trim()}`) : ""}` : "Nothing chosen yet: find the place above, or click the map."}</span>
+        <span className="add-face-do">
+          <button className="btn primary small" onClick={save} disabled={!pin || busy}><Check size={14} aria-hidden />{saveLabel}</button>
+          <button className="btn small ghost" onClick={onCancel} disabled={busy}>Cancel</button>
+        </span>
+      </div>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import "@/styles/toast.css";
 import { CheckCircle2, CircleAlert, Undo2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 

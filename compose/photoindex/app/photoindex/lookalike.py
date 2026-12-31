@@ -13,11 +13,13 @@ landmark seen from where its public photos were taken (a fort, a viewpoint); a h
 
 import concurrent.futures
 import datetime
+import difflib
 import io
 import math
 import re
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -285,15 +287,54 @@ def name_online(lat, lon, get=lookup._get):
     out = []
     for p in pages:
         page = info.get(str(p["pageid"])) or {}
-        out.append({"title": p.get("title", ""), "url": page.get("fullurl", ""), "about": _first_lines(page.get("extract") or "")[:280],
+        out.append({"title": p.get("title", ""), "url": page.get("fullurl", ""), "about": _first_lines(page.get("extract") or ""),
                     "qid": (page.get("pageprops") or {}).get("wikibase_item", ""), "metres": round(p.get("dist", 0))})
     return out
 
 
+def _plain(name):
+    """A name to compare: no accents, case, articles (al, el, the, de, la) or signs."""
+    folded = unicodedata.normalize("NFKD", name.lower())
+    words = re.findall(r"[^\W\d_]+|\d+", "".join(ch for ch in folded if not unicodedata.combining(ch)))
+    return " ".join(w for w in words if w not in ("al", "el", "the", "de", "la", "le", "of", "du", "des"))
+
+
+def same_name(a, b):
+    """Two spellings of one name (Borj Testel, Borj El Testeli): nearly the same letters once plain."""
+    x, y = _plain(a), _plain(b)
+    if not x or not y:
+        return False
+    return x == y or difflib.SequenceMatcher(None, x, y).ratio() >= 0.85
+
+
+def choices_of(place):
+    """The names it may have, the likeliest first, each with what it is and its own note: the map's within 100 m
+    (a landmark first; with its Wikipedia article when one of nearly the same name is there), then Wikipedia's
+    articles within 120 m that no map name is. [{name, source, place_kind, what, about, metres, lat, lon, wikipedia, note}]"""
+    wikis = [w for w in place.get("wikipedia", []) if w["metres"] <= NAMED_M]
+    out, used = [], set()
+    for m in place.get("map", []):
+        if m["metres"] > 100 or any(same_name(m["name"], c["name"]) for c in out):
+            continue
+        wiki = next((w for w in wikis if same_name(w["title"], m["name"])), None)
+        if wiki:
+            used.add(wiki["title"])
+        out.append({"name": m["name"], "source": "map", "place_kind": m["place_kind"], "what": m["what"], "about": m["about"],
+                    "metres": m["metres"], "lat": m["lat"], "lon": m["lon"], "wikipedia": wiki})
+    for w in wikis:
+        if w["title"] in used or w["metres"] > 120 or any(same_name(w["title"], c["name"]) for c in out):
+            continue
+        out.append({"name": w["title"], "source": "wikipedia", "place_kind": "", "what": "", "about": "",
+                    "metres": w["metres"], "lat": place["lat"], "lon": place["lon"], "wikipedia": w})
+    best = (place.get("pictures") or [None])[0]
+    for choice in out:
+        choice["note"] = note_for(choice, best["page"] if best else "")
+    return out
+
+
 def names_of(place):
-    """Its names, the likeliest first: the map's within 100 m (a landmark first), then Wikipedia's within 120 m."""
-    return list(dict.fromkeys([m["name"] for m in place.get("map", []) if m["metres"] <= 100]
-                              + [w["title"] for w in place.get("wikipedia", []) if w["metres"] <= 120]))
+    """Its names, the likeliest first (choices_of)."""
+    return [c["name"] for c in place.get("choices") or choices_of(place)]
 
 
 def merged(places):
@@ -319,18 +360,30 @@ def _first_lines(text):
     return re.sub(r"\s*\([^()]*\)", "", text, count=1).strip()
 
 
-def note_for(place):
-    """The note a place found so gets: where to read about it and the public photo it was found by, then what
-    Wikipedia says of it, at most 300 characters (the links are never cut)."""
-    wiki = (place.get("wikipedia") or [None])[0]
-    best = (place.get("pictures") or [None])[0]
-    links = " · ".join(x for x in ((wiki or {}).get("url", ""), f"found by its look: {best['page']}" if best else "") if x)
-    about = ((wiki or {}).get("about") or "").strip()
-    room = 300 - len(links) - 3
-    if about and room > 40:
-        about = about if len(about) <= room else about[:room - 1].rsplit(" ", 1)[0] + "…"
-        return f"{about} · {links}" if links else about
-    return links[:300]
+def _sentences(text, room):
+    """As many whole sentences of text as fit in room (the first one cut at a word if even it is too long)."""
+    text = " ".join(text.split())
+    if len(text) <= room:
+        return text
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    kept = ""
+    for part in parts:
+        if len(kept) + len(part) + 1 > room:
+            break
+        kept = f"{kept} {part}".strip()
+    return kept or text[:room - 1].rsplit(" ", 1)[0] + "…"
+
+
+def note_for(choice, found_by=""):
+    """The note a name chosen gets, about that place only, one line of at most 300 characters (links never cut):
+    what Wikipedia's article of that name says of it and its link; with no article, the public photo it was
+    found by. Nothing about the places round it."""
+    wiki = choice.get("wikipedia")
+    if wiki:
+        link = f"Wikipedia: {wiki['url']}" if wiki.get("url") else ""
+        about = _sentences(wiki.get("about") or "", 300 - len(link) - 1) if 300 - len(link) > 40 else ""
+        return " ".join(x for x in (about, link) if x)
+    return f"Found by a public photo like it: {found_by}"[:300] if found_by else ""
 
 
 class Jobs:

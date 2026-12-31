@@ -4,7 +4,9 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { Problem, Skeleton } from "@/components/ui";
 import { Seg } from "@/components/ViewPicker";
-import type { Places, Spots } from "@/lib/api";
+import type { Places, Spot, Spots } from "@/lib/api";
+import { PlacePick, type Mine, type Picked } from "@/components/PlacePick";
+import { Toast, type Toasted } from "@/components/Toast";
 import { ApiError, post, request } from "@/lib/api";
 import { fmt, useData, type Palette } from "@/lib/hooks";
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -33,7 +35,7 @@ export function Thumb({ file, root, picked, onPick }: { file: SpotFile; root: st
 }
 
 /** Every photo and video of one spot, 24 at a time. */
-function SpotFiles({ lon, lat, level, kind }: { lon: number; lat: number; level: string; kind: string }) {
+function SpotFiles({ lon, lat, level, kind, onSet }: { lon: number; lat: number; level: string; kind: string; onSet: (t: Toasted) => void }) {
   const [files, setFiles] = useState<SpotFile[]>([]);
   const [total, setTotal] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -58,25 +60,25 @@ function SpotFiles({ lon, lat, level, kind }: { lon: number; lat: number; level:
       {!joining ? (
         <button type="button" className="btn small" onClick={() => setJoining(true)} title="Set these photos to one of your places, or to a new one: each then has its point, exactly"><MapPin size={14} aria-hidden />Set them to a place…</button>
       ) : (
-        <SpotToPlace lon={lon} lat={lat} level={level} kind={kind} total={total} off={off} onClose={() => { setJoining(false); setOff(new Set()); }} />
+        <SpotToPlace lon={lon} lat={lat} level={level} kind={kind} total={total} off={off} onClose={() => { setJoining(false); setOff(new Set()); }} onSet={onSet} />
       )}
     </>
   );
 }
 
-type Mine = { id: number; name: string; lat: number; lon: number };
-
 /** The photos of a spot (all but the unticked) set to one of one's places, or to a new one made here at the
- * spot: each then has the place's point, exactly (the History can undo it). */
-function SpotToPlace({ lon, lat, level, kind, total, off, onClose }: { lon: number; lat: number; level: string; kind: string; total: number; off: Set<number>; onClose: () => void }) {
+ * spot: each then has the place's point, exactly (the History can undo it). Done, the map is read again. */
+function SpotToPlace({ lon, lat, level, kind, total, off, onClose, onSet }: {
+  lon: number; lat: number; level: string; kind: string; total: number; off: Set<number>; onClose: () => void; onSet: (t: Toasted) => void;
+}) {
   const mine = useData<Mine[]>("/saved-places?q=", 60_000).data ?? [];
-  const near = useMemo(() => mine.map((m) => ({ ...m, d: Math.hypot((m.lat - lat) * 111320, (m.lon - lon) * 111320 * Math.cos(lat * Math.PI / 180)) })).sort((a, b) => a.d - b.d), [mine, lat, lon]);
-  const [to, setTo] = useState<number | "new" | "">("");
-  const [name, setName] = useState("");
+  const [to, setTo] = useState<Picked>(null);
   const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const count = total - off.size;
+  const ready = to !== null && ("id" in to || to.new.trim() !== "") && count > 0;
   const go = async () => {
+    if (!to) return;
     setBusy(true); setProblem(null);
     try {
       const ids: number[] = [];
@@ -84,25 +86,20 @@ function SpotToPlace({ lon, lat, level, kind, total, off, onClose }: { lon: numb
         const r = await request<{ files: SpotFile[] }>(`/places/spot?lon=${lon}&lat=${lat}&precision=${level}&kind=${kind}&offset=${offset}&limit=200`);
         ids.push(...r.files.map((f) => f.id).filter((i) => !off.has(i)));
       }
-      const place = to === "new" ? (await post<{ id: number }>("/saved-places", { name: name.trim(), lat, lon, error_m: 10, or_use: true })).id : Number(to);
-      const r = await post<{ name: string; photos: number }>(`/places/${place}/assign`, { ids });
-      setSaid(`${fmt(r.photos)} photos set to ${r.name}. History can undo it.`);
-    } catch (e) { setProblem(e instanceof ApiError ? e.message : "Something went wrong."); } finally { setBusy(false); }
+      const place = "new" in to ? (await post<{ id: number }>("/saved-places", { name: to.new.trim(), lat, lon, error_m: 10, or_use: true })).id : to.id;
+      const r = await post<{ name: string; photos: number; change?: number | null }>(`/places/${place}/assign`, { ids });
+      onSet({ text: `${fmt(r.photos)} ${r.photos === 1 ? "photo" : "photos"} set to ${r.name}.`, change: r.change });
+    } catch (e) { setProblem(e instanceof ApiError ? e.message : "Something went wrong."); setBusy(false); }
   };
-  if (said) return <p className="note" role="status">{said} <button type="button" className="link-btn" onClick={onClose}>Close</button></p>;
   return (
     <div className="spot-to-place" role="group" aria-label="Set these photos to a place">
-      <b>Set {fmt(total - off.size)} photos to a place</b>
-      <span className="sub">Untick the ones taken elsewhere. Each then has the place&apos;s point, exactly; what it had stays in its own history of places.</span>
-      <select value={to} onChange={(e) => setTo(e.target.value === "new" ? "new" : e.target.value ? Number(e.target.value) : "")} aria-label="Which place">
-        <option value="">Pick a place (nearest first)…</option>
-        <option value="new">A new place, here…</option>
-        {near.map((m) => <option key={m.id} value={m.id}>{m.name} · {m.d < 1000 ? `${fmt(Math.round(m.d))} m` : `${fmt(Math.round(m.d / 1000))} km`}</option>)}
-      </select>
-      {to === "new" && <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Its name: Home in …, Cap …" maxLength={80} aria-label="The new place's name" />}
+      <b>Set {fmt(count)} {count === 1 ? "photo" : "photos"} to a place</b>
+      <span className="sub">Untick above the ones taken elsewhere. Each then has the place&apos;s point; its GPS tags are not removed, and what it had stays in its history of places.</span>
+      <PlacePick places={mine} lat={lat} lon={lon} value={to} onChange={setTo} />
       {problem && <Problem text={problem} />}
       <span className="spot-to-place-do">
-        <button type="button" className="btn small primary" disabled={busy || to === "" || (to === "new" && !name.trim()) || total - off.size === 0} onClick={() => void go()}>{busy ? "Setting…" : "Set them"}</button>
+        <button type="button" className="btn small primary" disabled={busy || !ready} onClick={() => void go()}>
+          {busy ? "Setting…" : to && "id" in to ? `Set ${fmt(count)} to ${mine.find((m) => m.id === to.id)?.name ?? "it"}` : to ? `Keep the new place, set ${fmt(count)}` : "Pick a place first"}</button>
         <button type="button" className="btn small ghost" onClick={onClose} disabled={busy}>Cancel</button>
       </span>
     </div>
@@ -117,7 +114,10 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
   const spots = useData<Spots>("/places/spots", 300_000);
   const [kind, setKind] = useState<Kind>("all");
   const [approx, setApprox] = useState(true);
-  const [selected, setSelected] = useState<number | null>(null);
+  // The spot itself, not its place in the list: the list is read again (after a set, every 5 minutes).
+  const [spot, setSelected] = useState<Spot | null>(null);
+  const [toast, setToast] = useState<Toasted | null>(null);
+  const again = () => { spots.reload(); places.reload(); };
   const map = useRef<MapHandle>(null);
   // The map's code (1 MB) and its drawing start only when the card comes near the screen, or when the page opens on it.
   const box = useRef<HTMLDivElement>(null);
@@ -132,7 +132,6 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
   const top = useMemo(() => (places.data?.top ?? []).filter((t) => value(t) > 0).sort((a, b) => value(b) - value(a)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [places.data, kind]);
-  const spot = selected != null ? spots.data?.spots[selected] : null;
   const error = places.error ?? spots.error;
   return (
     <section id="map" className="card" aria-labelledby="maph">
@@ -150,7 +149,7 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
           <div className="map-wrap" ref={box}>
             {spots.data && near ? (
               <Suspense fallback={<Skeleton height={580} />}>
-                <StreetMap ref={map} spots={spots.data.spots} towns={spots.data.towns} kind={kind} approx={approx} dark={dark} p={p} onSelect={setSelected} />
+                <StreetMap ref={map} spots={spots.data.spots} towns={spots.data.towns} kind={kind} approx={approx} dark={dark} p={p} onSelect={(i) => setSelected(spots.data?.spots[i] ?? null)} />
               </Suspense>
             ) : <Skeleton height={580} />}
           </div>
@@ -165,7 +164,7 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
                   {fmt(spot[2])} photos · {fmt(spot[3])} videos{spot[6] ? (spot[6] === spot[7] ? ` · ${spot[6]}` : ` · ${spot[6]}–${spot[7]}`) : ""}<br />
                   {spot[4] === "exact" ? "Taken right here, within about 10 m." : `Approximate: somewhere within about ${fmt((spot[5] ?? 0) / 1000)} km (the orange circle).`}
                 </div>
-                <SpotFiles lon={spot[0]} lat={spot[1]} level={spot[4]} kind={kind} />
+                <SpotFiles key={`${spot[0]},${spot[1]},${spot[4]}`} lon={spot[0]} lat={spot[1]} level={spot[4]} kind={kind} onSet={(t) => { setSelected(null); setToast(t); again(); }} />
               </>
             ) : (
               <>
@@ -183,6 +182,7 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
           </div>
         </div>
       )}
+      <Toast toast={toast} above={false} onClose={() => setToast(null)} onUndone={again} />
     </section>
   );
 }

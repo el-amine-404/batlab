@@ -1064,6 +1064,15 @@ def not_family(connection, key, face_ids, by):
         return _record(connection, f"Marked {n} not family (someone in the background)", by, people, faces, before, key=key)
 
 
+def group_faces(connection, key):
+    """A group's faces still to name: nobody's, not marked not a face or not family."""
+    if not (key.startswith("g") and key[1:].isdigit()):
+        raise Refused("Only a group not named yet can be marked so at once.")
+    return [r[0] for r in connection.execute(
+        "SELECT g.face_id FROM face_groups g JOIN faces fa ON fa.id = g.face_id WHERE g.grp = ? AND fa.person_id IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM face_marks m WHERE m.face_id = g.face_id AND m.person_id IN (0, ?))", (int(key[1:]), STRANGER))]
+
+
 SOURCES = {"hand": "a face drawn by hand", "maybe": "a face from the maybe list", "unseen": "someone whose face can't be seen",
            "box": "a face kept as drawn (the finder can't see it)"}
 

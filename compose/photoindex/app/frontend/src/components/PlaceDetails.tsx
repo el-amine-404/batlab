@@ -25,7 +25,7 @@ export function PlaceDetails({ place, counts, dark, p, onChanged, onEdit }: {
   useEffect(() => { request<Names>(`/saved-places/${place.id}/names`).then(setNames, () => setNames({ town: null, map: [] })); }, [place.id]);
   const act = async (what: () => Promise<string>) => {
     setBusy(true); setProblem(null);
-    try { onChanged(await what()); } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
+    try { onChanged(await what()); setShow(null); } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
   };
   const near = counts?.near ?? 0;
   const local = (names?.map ?? []).filter((n) => n.name !== place.name).map((n) => ({ name: n.name, why: `${n.about || "on the map"}, ${fmt(n.metres)} m` }));
@@ -72,10 +72,11 @@ export function PlaceDetails({ place, counts, dark, p, onChanged, onEdit }: {
           <button type="button" className="btn small primary" disabled={busy || ids?.length === 0}
             onClick={() => void act(async () => { const r = await post<{ photos: number }>(`/places/${place.id}/assign`, { from: `n${place.id}`, ...(ids ? { ids } : {}) }); return `${fmt(r.photos)} photos set to ${place.name}. History can undo it.`; })}>
             <Check size={14} aria-hidden />Set {fmt(ids ? ids.length : near)} photos to {place.name}</button>
-          <span className="sub">Each then has its point, exactly; what it had stays in its own history of places.</span>
+          <span className="sub">Each then has its point, exactly; its GPS tags are not removed, and what it had stays in its own history of places.</span>
+          {problem && <Problem text={problem} />}
         </div>
       </>)}
-      {problem && <Problem text={problem} />}
+      {problem && show !== "near" && <Problem text={problem} />}
     </div>
   );
 }

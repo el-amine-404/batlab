@@ -1,0 +1,27 @@
+/* A group to name, as steps (components/WhoIsThis.tsx). Values come from tokens.css. */
+.who-is-this { display: grid; gap: var(--space-3); margin: var(--space-3) 0; }
+.who-step { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-md); }
+.who-n { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--acc); color: #fff; font-size: var(--text-sm); }
+.who-answers { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--space-2); }
+.who-answer { display: grid; grid-template-columns: auto 1fr; gap: var(--space-2); align-items: start; min-height: 64px; padding: var(--space-25) var(--space-3);
+  border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.who-answer > span { display: grid; gap: var(--space-05); }
+.who-answer .sub { font-size: var(--text-xs); }
+.who-answer:hover { border-color: color-mix(in srgb, var(--acc) 50%, var(--line)); }
+.who-answer.on { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, var(--card)); }
+.who-body { display: grid; gap: var(--space-25); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.who-body .sub, .who-body .note { margin: 0; }
+.who-form { max-width: 720px; }
+.who-field { display: grid; gap: var(--space-1); }
+.who-label { font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.who-field input { min-height: 40px; padding: 0 var(--space-25); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); color: inherit; font: inherit; font-size: max(16px, var(--text-sm)); }
+.who-do { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-25); }
+.people-pick { display: grid; gap: var(--space-15); }
+.people-pick-often { display: flex; flex-wrap: wrap; gap: var(--space-15); }
+.people-pick-chip { cursor: pointer; font: inherit; color: inherit; min-height: 36px; }
+.circle-step { font-size: var(--text-sm); grid-column: 1 / -1; }
+.circle-step .who-n { width: 22px; height: 22px; font-size: var(--text-xs); }
+.seg.seg-wrap { flex-wrap: wrap; height: auto; }
+.people-pick-often { align-items: center; }
+.people-pick-chip { font-size: var(--text-sm); padding: var(--space-05) var(--space-25) var(--space-05) var(--space-05); }
+.who-change { align-self: center; justify-self: start; }

@@ -2,6 +2,7 @@ import "@/styles/found.css";
 import { Check, ChevronDown, EyeOff, Globe, Images, Lock, Map as MapIcon, MapPin, Merge, Sparkles } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 
+import { PlacePick } from "@/components/PlacePick";
 import { Problem } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 import { fmt, type Palette } from "@/lib/hooks";
@@ -50,21 +51,24 @@ export function Previews({ ids, total, onOpen, open }: { ids: number[]; total: n
 
 /** The photos of a spot, each ticked (all of them at first, those not shown too): untick the ones taken
  * elsewhere. onIds: the ticked ids, or null for all of them. */
-export function PhotoPick({ at, total, label, onIds }: { at: string; total: number; label: string; onIds?: (ids: number[] | null) => void }) {
+export function PhotoPick({ at, total: guessed, label, onIds }: { at: string; total: number; label: string; onIds?: (ids: number[] | null) => void }) {
+  // How many there are now, as the list is read (the count given may be older: another place set since).
+  const [total, setTotal] = useState(guessed);
   const [files, setFiles] = useState<{ id: number; name: string; date: string | null }[]>([]);
   const [all, setAll] = useState<number[]>([]);
   const [off, setOff] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const page = (offset: number) => {
     setBusy(true);
-    request<{ files: { id: number; name: string; date: string | null }[] }>(`/library/files?at=${encodeURIComponent(at)}&sort=date&offset=${offset}&limit=48`)
-      .then((r) => setFiles((old) => (offset ? [...old, ...r.files] : r.files)), () => undefined).finally(() => setBusy(false));
+    request<{ total: number; files: { id: number; name: string; date: string | null }[] }>(`/library/files?at=${encodeURIComponent(at)}&sort=date&offset=${offset}&limit=48`)
+      .then((r) => { setTotal(r.total); setFiles((old) => (offset ? [...old, ...r.files] : r.files)); }, () => undefined).finally(() => setBusy(false));
   };
   useEffect(() => {
     setOff(new Set()); page(0);
     if (onIds) request<{ ids: number[] }>(`/library/files?at=${encodeURIComponent(at)}&limit=0`).then((r) => setAll(r.ids), () => undefined);
   }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { onIds?.(off.size ? all.filter((i) => !off.has(i)) : null); }, [off, all]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Always the ids as shown and ticked: never "all of them" left to the server, whose list may have changed.
+  useEffect(() => { onIds?.(all.length ? all.filter((i) => !off.has(i)) : null); }, [off, all]); // eslint-disable-line react-hooks/exhaustive-deps
   const flip = (id: number) => { const n = new Set(off); if (n.has(id)) n.delete(id); else n.add(id); setOff(n); };
   return (
     <div className="found-photos">
@@ -221,11 +225,8 @@ function FoundCard({ g, mine, dark, p, onDone }: { g: Group; mine: Mine[]; dark:
           <div className="found-step">
             <p className="found-step-title">Or add them to one of your places</p>
             <div className="found-do">
-              <select className="found-select" value={join} onChange={(e) => setJoin(e.target.value ? Number(e.target.value) : "")} aria-label="One of your places">
-                <option value="">Pick one of your places (nearest first)…</option>
-                {near.map((m) => <option key={m.id} value={m.id}>{m.name} · {m.d < 1000 ? `${fmt(Math.round(m.d))} m` : `${fmt(Math.round(m.d / 1000))} km`} away</option>)}
-              </select>
-              <button type="button" className="btn small" disabled={busy || join === "" || count === 0} onClick={() => void add()}><Merge size={14} aria-hidden />Set {fmt(count)} photos to it</button>
+              <PlacePick places={mine} lat={g.lat} lon={g.lon} value={join === "" ? null : { id: join }} onChange={(x) => setJoin(x && "id" in x ? x.id : "")} allowNew={false} />
+              <button type="button" className="btn small" disabled={busy || join === "" || count === 0} onClick={() => void add()}><Merge size={14} aria-hidden />{join === "" ? "Pick one of your places" : `Set ${fmt(count)} photos to ${mine.find((m) => m.id === join)?.name ?? "it"}`}</button>
             </div>
           </div>
         )}

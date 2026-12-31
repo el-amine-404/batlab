@@ -18,16 +18,26 @@
 .look-pics a { position: relative; display: block; }
 .look-pics img, .look-pic-none { display: block; width: 120px; height: 90px; object-fit: cover; border-radius: var(--radius-md); background: var(--soft); }
 .look-pic-score { position: absolute; right: 4px; bottom: 4px; font-size: var(--text-2xs); padding: 1px var(--space-1); border-radius: var(--radius-sm); background: rgb(0 0 0 / .7); color: #fff; }
-.look-names { display: flex; flex-wrap: wrap; gap: var(--space-15); }
+.look-names { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-15); }
 .look-name { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 36px; padding: var(--space-1) var(--space-25); border: 1px solid var(--line); border-radius: var(--radius-full); background: var(--soft); font-size: var(--text-sm); cursor: pointer; }
+.look-names-label { font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.look-name .sub { font-size: var(--text-xs); }
 .look-name.on { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 18%, var(--card)); font-weight: var(--weight-semibold); }
 .look-name input { margin: 0; }
-.look-known { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-05); }
-.look-known a { display: inline-flex; gap: var(--space-05); align-items: center; }
 .look-engines { display: grid; gap: var(--space-15); }
 .look-engine-row { display: flex; flex-wrap: wrap; gap: var(--space-15); }
+.look-about { margin: 0; max-width: 72ch; font-size: var(--text-sm); line-height: 1.5; }
+.look-about a { display: inline-flex; gap: var(--space-05); align-items: center; }
+.look-confirm { justify-self: stretch; display: grid; gap: var(--space-2); padding: var(--space-25); border: 1px solid var(--acc); border-radius: var(--radius-md); background: var(--card); }
+.look-confirm .sub { margin: 0; }
+.where-name-note { display: grid; gap: var(--space-05); }
+.where-name-note textarea { width: 100%; font: inherit; font-size: max(16px, var(--text-sm)); padding: var(--space-15) var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); color: inherit; resize: vertical; }
+.where-save-bar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: var(--space-15) var(--space-3); align-items: center; justify-content: space-between;
+  padding: var(--space-2) var(--space-25); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); box-shadow: 0 -4px 12px rgb(0 0 0 / .18); }
+.where-save-bar > .sub { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .where-name-kind { margin: 0; display: grid; gap: var(--space-05); }
 @media (max-width: 600px) {
   .look-where { padding: var(--space-25); }
   .look-pics img, .look-pic-none { width: 96px; height: 72px; }
 }
+.look-confirm .where-name-it { border: 0; padding: 0; background: none; }

@@ -273,9 +273,13 @@ pressed:
   (only the point sent). It is shown to check by eye: the public photos, how alike (a percentage) and where
   they were taken, never a word of how sure (see How good, below). Where there are more
   than 500 public photos, the page says how far they reach, and **Look round the pin** fetches round the pin.
-  **It's this one** puts the pin there and fills the name, the kind (the map's: a fort is a landmark, castle
-  or fort) and a note (Wikipedia's first lines, its link, the public photo it was found by), and ticks the
-  same visit's photos; Save keeps the place and sets them, as any place.
+  Each place found lists the names it may have, each with what it is and how far: the map's within 100 m (a
+  landmark first), with the Wikipedia article of nearly the same name (Borj Testel and Borj El Testeli are one),
+  then the articles no map name is. The name picked decides the kind (the map's: a fort is a landmark, castle
+  or fort; an article alone, a landmark) and the note, about that place only: the article's first whole
+  sentences and its link, else the public photo it was found by (never the mosque beside a street).
+  **It's this one** opens, in that card, the name, the kind, the note (to change) and **Save**, puts the pin
+  there and ticks the same visit's photos; a Save bar at the foot of the panel stays in view as well.
 - **Search the web by image** (`byimage.py`): one's own browser sends the photo, one site a click, in a new
   tab: Google Lens and TinEye get it posted to their upload forms; for Yandex and Bing (whose pages upload by
   their own scripts) it is saved and their page opened, to drop it in. Always the photo as seen, 1600 px, no
@@ -355,6 +359,12 @@ pressed:
   in `config/cache/satellite` (300 MB at most, the least recently seen go first); 6 asked at once at most.
   Online only: without internet on lab2 the squares stay empty. The names, roads' names and borders over the
   pictures come from lab2's own map.
+- **Setting photos to one of your places** (a map circle's Set them to a place, a spot's Or add them to one of
+  your places): a list of your places, the nearest first with how far each is, a search over all their names,
+  and A new place, here; a pick sets nothing, the button beside it says what it will do. Done, the map is read
+  again (its circles move at once) and a message at the foot of the page has Undo. The photos ticked are the
+  ones set, as the page showed them, even if the list there changed since. Their GPS tags stay as they are:
+  the point set is kept beside them, and step 7 writes only the point and how sure.
 - **Your places** (`#/my-places`): rename, add a note, move on the map (in Satellite too), take a name from
   lab2's map (what it names within 150 m, with the town), forget. Export as photo-tools' `places.tsv` (name,
   latitude, longitude, metres, note, private or public; tab-separated; photo-tools reads the first four) or
@@ -558,6 +568,13 @@ makes shows under that name in Gramps Web's Revisions, where it can be undone.
   theirs (`"Foster"`), as Gramps Web 26 gives them back. The `{"_class": "EventType", "string": …}` shape is
   taken without a word and kept as the default (Birth, Unknown): until 2026-12-28 the form's deaths, works,
   "married" and "adopted" were lost so (none had been used on the real tree).
+
+A group nobody is named for opens on **Who is this?**, two steps: first who they are (Family, A friend or
+someone known, A known figure, Not family: in the background, Not sure yet), then only what that answer needs:
+the name and the family tree; whose friend (the people most often said to be friends' first, or a search of the
+tree and of everyone named) and the name if it is known, else kept as `Karim's friend (name not known)` (a name
+not final, numbered from the second); the name; all the group's faces marked not family at once (they stay on
+their photos and are not asked again; History undoes it); or put aside.
 
 Not sure who a group is: "Not sure who" puts it aside (marks on its faces, `face_marks.person_id = -1`), under a
 list at the bottom of People, and it stays aside when the faces are grouped again. Under each face, the whole

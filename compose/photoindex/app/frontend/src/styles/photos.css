@@ -256,22 +256,6 @@ main:has(.bulk) .photos-foot { padding-bottom: var(--space-20); }
 .tip-rich-item b { font-weight: var(--weight-bold); }
 .tip-rich-item span { opacity: .85; }
 
-/* What was just done: a solid card at the bottom, above the pick bar when it is there. */
-.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(16px, calc(env(safe-area-inset-bottom) + 8px)); z-index: var(--layer-toast);
-  width: min(560px, calc(100vw - 16px)); display: flex; align-items: center; gap: var(--space-25); padding: var(--space-25) var(--space-2) var(--space-25) var(--space-35); border-radius: var(--radius-2xl);
-  background: var(--ink); color: var(--card); box-shadow: 0 10px 30px #0006; font-size: var(--text-md); line-height: 1.4; animation: toast-in .18s ease-out; }
-.toast.above { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 76px); }
-.toast.bad .toast-icon { color: var(--bad); }
-.toast-icon { flex: none; color: var(--face-named); }
-.toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.toast-undo { flex: none; display: inline-flex; align-items: center; gap: var(--space-15); min-height: 36px; padding: 0 var(--space-3); border-radius: var(--radius-full); border: 0;
-  background: color-mix(in srgb, var(--acc) 85%, transparent); color: #fff; font: inherit; font-weight: var(--weight-bold); cursor: pointer; }
-.toast-close { flex: none; display: grid; place-items: center; width: 36px; height: 36px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
-  background: none; color: inherit; opacity: .7; cursor: pointer; }
-.toast-close:hover { opacity: 1; }
-@media (prefers-reduced-motion: reduce) { .toast { animation: none; }
-}
-
 /* Move to a folder */
 .move-to { display: grid; gap: var(--space-25); }
 .move-list-title { font-size: var(--text-xs); font-weight: var(--weight-semibold); text-transform: uppercase; letter-spacing: .05em; }

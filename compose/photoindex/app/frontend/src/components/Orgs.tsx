@@ -1,3 +1,4 @@
+import "@/styles/whoisthis.css";
 import "@/styles/orgs.css";
 /** Organizations (circles: a school or class, a workplace, a club, a neighbourhood) and links to someone on the
  * web. A person's page has their circles (now first), who was there at the same time, and their links; the
@@ -496,6 +497,7 @@ function CircleAdd({ kinds, person, onAdd, onCancel }: { kinds: Kinds; person?: 
   if (!picked && !newOne) {
     return (
       <div className="circle-add" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
+        <p className="who-step circle-step"><span className="who-n">1</span> Where: the school, work, club or neighbourhood</p>
         <OrgFinder kinds={kinds} person={person}
           onPick={(c) => setPicked({ circle: c.id, name: c.name, kind: c.kind, place: c.place, parent_name: c.parent_name })}
           onNew={(n) => { setNewOne({ name: n.name, kind: n.kind, place: n.place, short_name: n.official?.short_name || undefined }); if (n.official) setOfficial(n.official); }} />
@@ -505,6 +507,7 @@ function CircleAdd({ kinds, person, onAdd, onCancel }: { kinds: Kinds; person?: 
   }
   return (
     <form className="circle-form" onSubmit={(e) => { e.preventDefault(); finish(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
+      <p className="who-step circle-step"><span className="who-n">1</span> Where</p>
       {picked ? <b>{picked.name}{picked.parent_name ? `, ${picked.parent_name}` : ""}{picked.place ? ` (${picked.place})` : ""}</b> : newOne && (
         <>
           <label className="sub">Name <input value={newOne.name} onChange={(e) => setNewOne({ ...newOne, name: e.target.value })} maxLength={120} /></label>
@@ -574,10 +577,11 @@ function CircleAdd({ kinds, person, onAdd, onCancel }: { kinds: Kinds; person?: 
           )}
         </>
       )}
-      <span className="sub">As</span>
-      <span className="seg" role="radiogroup" aria-label="Role">
+      <p className="who-step circle-step"><span className="who-n">2</span> As what</p>
+      <span className="seg seg-wrap" role="radiogroup" aria-label="Role">
         {roles.map((r) => <button key={r} type="button" role="radio" aria-checked={roleId === r} className={roleId === r ? "on" : ""} onClick={() => setRole(r)}>{kinds.roles.find((x) => x.id === r)?.label ?? r}</button>)}
       </span>
+      <p className="who-step circle-step"><span className="who-n">3</span> When <span className="sub">(a year, or a month: 2008-09; no end if still there)</span></p>
       <span className="circle-years">
         <label className="sub">Since <input value={since} onChange={(e) => setSince(e.target.value.trim())} maxLength={7} placeholder="2008 or 2008-09" aria-invalid={!DATE.test(since)} /></label>
         <label className="sub">Until <input value={until} onChange={(e) => setUntil(e.target.value.trim())} maxLength={7} placeholder="still there" aria-invalid={!DATE.test(until)} /></label>
@@ -587,7 +591,7 @@ function CircleAdd({ kinds, person, onAdd, onCancel }: { kinds: Kinds; person?: 
         <button type="button" className="btn small ghost" onClick={() => { setPicked(null); setNewOne(null); setOrg(null); }}>Back</button>
         <button type="button" className="btn small ghost" onClick={onCancel}>Cancel</button>
       </span>
-      <p className="note">A year (2008) or a month (2008-09); no end if they are still there. Add it once for each role: a classmate, then a coworker, is two lines. Add keeps it at once (History can undo it).</p>
+      <p className="note">One line for each role: a classmate who became a coworker is two. Add keeps it at once (History can undo it).</p>
     </form>
   );
 }

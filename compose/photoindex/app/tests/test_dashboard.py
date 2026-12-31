@@ -205,9 +205,11 @@ class WebTest(unittest.TestCase):
         c = db.connect(self.settings.database)
         self.assertEqual({tuple(x) for x in c.execute("SELECT lat, lon, error_m, saved_id FROM gps_set")}, {(45.5001, -7.2501, 10.0, made["id"])})
         c.close()
-        # The one left near it is set to it from under it.
-        done = self.client.post(f"/api/v1/places/{made['id']}/assign", json={"from": f"n{made['id']}"}, headers=page).json()
-        self.assertEqual(done["photos"], 1)
+        # Ticked on a page read before another set: the ones ticked are set, not refused for having moved since.
+        self.client.post(f"/api/v1/places/{made['id']}/assign", json={"ids": [ids[3]]}, headers=page)
+        done = self.client.post(f"/api/v1/places/{made['id']}/assign", json={"from": f"n{made['id']}", "ids": [ids[3]]}, headers=page)
+        self.assertEqual((done.status_code, done.json()["photos"]), (200, 1), done.text)
+        self.assertEqual(self.client.post(f"/api/v1/places/{made['id']}/assign", json={"from": f"n{made['id']}", "ids": []}, headers=page).status_code, 422)
         self.assertEqual(self.client.get("/api/v1/library/files", params={"at": f"p{made['id']}", "limit": 0}).json()["total"], 4)
         self.assertEqual(self.client.post("/api/v1/places/found/save", json={"key": g["key"], "name": "x"}, headers=page).status_code, 409)
 

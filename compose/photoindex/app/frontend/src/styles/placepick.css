@@ -1,0 +1,14 @@
+/* Picking one of one's places (components/PlacePick.tsx). Values come from tokens.css. */
+.place-pick { display: grid; gap: var(--space-15); min-width: 0; }
+.place-pick-search { display: flex; align-items: center; gap: var(--space-15); padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); }
+.place-pick-search input { flex: 1; min-width: 0; min-height: 40px; border: 0; background: none; color: inherit; font: inherit; font-size: max(16px, var(--text-sm)); outline: none; }
+.place-pick-search:focus-within { border-color: var(--acc); }
+.place-pick-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-05); max-height: 320px; overflow-y: auto; }
+.place-pick-row { width: 100%; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--space-15); min-height: 44px; padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent; border-radius: var(--radius-md); background: var(--soft); color: inherit; font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
+.place-pick-row:hover { border-color: var(--line); }
+.place-pick-row.on { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 16%, var(--card)); font-weight: var(--weight-semibold); }
+.place-pick-name { min-width: 0; overflow-wrap: anywhere; }
+.place-pick-row .sub { font-size: var(--text-xs); white-space: nowrap; }
+.place-pick-more { padding: var(--space-1) var(--space-2); }
+.place-pick-new { min-height: 40px; padding: 0 var(--space-2); border: 1px solid var(--acc); border-radius: var(--radius-md); background: var(--bg); color: inherit; font: inherit; font-size: max(16px, var(--text-sm)); }

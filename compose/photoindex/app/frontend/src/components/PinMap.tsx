@@ -111,7 +111,8 @@ export default function PinMap({ pin, dark, p, onPick, nearZoom, cone, around, d
     } else {
       marker.current.setLngLat([pin.lon, pin.lat]);
     }
-    if (!m.getBounds().contains([pin.lon, pin.lat])) m.easeTo({ center: [pin.lon, pin.lat], zoom: Math.max(m.getZoom(), zoomFor(pin.error_m)), duration: 400 });
+    // Off the view, or the view far wider than the pin's spot (the whole world, before a place was chosen): to the pin.
+    if (!m.getBounds().contains([pin.lon, pin.lat]) || m.getZoom() < zoomFor(pin.error_m) - 3) m.easeTo({ center: [pin.lon, pin.lat], zoom: Math.max(m.getZoom(), zoomFor(pin.error_m)), duration: 400 });
   }, [pin?.lat, pin?.lon, pin?.error_m, cone?.direction, cone?.across]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const first = useRef(true);

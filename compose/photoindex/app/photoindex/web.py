@@ -1540,11 +1540,15 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     def to_place(c, ids, place, by):
         """These photos set to a place of one's own: its point, how sure it is, its name (one change in the History;
-        each photo's history of places keeps what it had)."""
-        out = taken.set_place(c, sorted(ids), place["lat"], place["lon"], place.get("error_m") or taken.EXACT_M, "place",
+        each photo's history of places keeps what it had). Ids of no photo (gone since the page was read) are left out."""
+        ids = sorted(ids)[:5000]
+        ids = [r[0] for r in c.execute(f"SELECT id FROM files WHERE present = 1 AND kind IN ('photo', 'video') AND id IN ({','.join('?' * len(ids))})", ids)] if ids else []
+        if not ids:
+            raise people.Refused("None of these photos is in the library any more.")
+        out = taken.set_place(c, ids, place["lat"], place["lon"], place.get("error_m") or taken.EXACT_M, "place",
                               place["name"], by, place["id"])
         myplaces.used(c, place["id"])
-        return out
+        return out, len(ids)
 
     @api.get("/places/found", tags=["Where taken"])
     def places_found(offset: int = 0, limit: int = 5):
@@ -1583,12 +1587,16 @@ def create_app(settings, schedule=True) -> FastAPI:
             raise HTTPException(502, str(error)) from error
 
     def wanted_ids(body, there):
-        """The photos picked of those there (all of them when none are said); never one from elsewhere."""
+        """The photos picked (as the page showed them: the list there may have changed since, another place set
+        meanwhile), else all of those there now."""
         ids = body.get("ids")
         if isinstance(ids, list):
-            there = there & {int(x) for x in ids if isinstance(x, int)}
+            picked = {int(x) for x in ids if isinstance(x, int) and not isinstance(x, bool)}
+            if not picked:
+                raise HTTPException(422, "No photo is ticked: tick the ones taken there, then set them.")
+            return picked
         if not there:
-            raise HTTPException(422, "Pick the photos first.")
+            raise HTTPException(409, "These photos have been set to a place meanwhile: the list is read again.")
         return there
 
     @api.post("/places/found/save", tags=["Where taken"])
@@ -1604,8 +1612,8 @@ def create_app(settings, schedule=True) -> FastAPI:
             made = myplaces.save(c, body.get("name"), lat, lon, taken.EXACT_M, who.name, None if private is None else bool(private),
                                  only_new=True, kind=str(body.get("kind") or ""))
             place = {"id": made["id"], "name": made["name"], "lat": float(lat), "lon": float(lon), "error_m": taken.EXACT_M}
-            change = to_place(c, ids, place, who.name)
-            return {**made, "photos": len(ids), "change": getattr(change, "change", None)}
+            change, count = to_place(c, ids, place, who.name)
+            return {**made, "photos": count, "change": getattr(change, "change", None)}
         return people_call(work)
 
     @api.post("/places/{place_id}/assign", tags=["Where taken"])
@@ -1621,9 +1629,9 @@ def create_app(settings, schedule=True) -> FastAPI:
         else:
             ids = {int(x) for x in body.get("ids") or [] if isinstance(x, int)}
             if not ids:
-                raise HTTPException(422, "Pick the photos first.")
-        change = people_call(lambda c: to_place(c, ids, place, who.name))
-        return {"id": place_id, "name": place["name"], "photos": len(ids), "change": getattr(change, "change", None)}
+                raise HTTPException(422, "No photo is ticked: tick the ones taken there, then set them.")
+        change, count = people_call(lambda c: to_place(c, ids, place, who.name))
+        return {"id": place_id, "name": place["name"], "photos": count, "change": getattr(change, "change", None)}
 
     @api.post("/places/found/dismiss", tags=["Where taken"])
     def places_found_dismiss(body: dict, who=Depends(gate.principal)):
@@ -1722,8 +1730,7 @@ def create_app(settings, schedule=True) -> FastAPI:
                         problems.append(str(error))
             places = lookalike.merged(places)
             for place in places:
-                place["names"] = lookalike.names_of(place)
-                place["note"] = lookalike.note_for(place)
+                place["choices"] = lookalike.choices_of(place)
                 for pic in place["pictures"]:
                     pic["picture"] = lookup._picture(pic["thumb"])
             return {"centre": {"lat": centre[0], "lon": centre[1], "said": centre[2]}, "public": public[0] if public else 0, "reach_m": public[1] if public else 0, "visit": visit,
@@ -2348,8 +2355,11 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @api.post("/people/{key}/remove", tags=["People"])
     def person_remove(key: str, body: dict, who=Depends(gate.principal)):
-        """{faces: [ids], not_a_face: bool}: the faces aren't this person (or aren't faces)."""
+        """{faces: [ids], not_a_face: bool}: the faces aren't this person (or aren't faces). {all: true, not_family:
+        true} on a group: all its faces are someone not of the family (strangers in the background), never asked."""
         key = person_key(key)
+        if body.get("all") is True and body.get("not_family"):
+            return done(people_call(lambda c: people.not_family(c, key, people.group_faces(c, key), who.name)))
         ids = body.get("faces") or []
         if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
             raise HTTPException(422, "faces: a list of face ids.")

@@ -151,10 +151,16 @@ export function PhotoView({ fileId, faceId, mark, onClose, onChanged, list, pers
   }, [here.file_id]);
   const i = list ? list.findIndex((s) => s.file_id === here.file_id && (here.face_id === undefined || s.face_id === here.face_id)) : -1;
   let prev: (() => void) | undefined, next: (() => void) | undefined, where = "";
+  // Where it was in the list: a photo gone from it (the page read again after a change: set to a place, its
+  // date fixed) goes on from that place, never back to the first photo of the page.
+  const lastAt = useRef(0);
+  if (i >= 0) lastAt.current = i;
   if (walk === "page" && list) {
-    if (i > 0) prev = () => setHere(list[i - 1]);
-    if (i < list.length - 1) next = () => setHere(list[i + 1]);
-    where = i >= 0 ? `${i + 1} of ${list.length} on the page` : "Not one of the page's photos";
+    const at = i >= 0 ? i : Math.min(lastAt.current, list.length) - 0.5;
+    const before = Math.ceil(at) - 1, after = Math.floor(at) + 1;
+    if (before >= 0 && list[before]) prev = () => setHere(list[before]);
+    if (after < list.length && list[after]) next = () => setHere(list[after]);
+    where = i >= 0 ? `${i + 1} of ${list.length} on the page` : "No longer on the page (changed): the arrows go on from where it was";
   } else if (near) {
     if (near.prev) prev = () => setHere({ file_id: near.prev! });
     if (near.next) next = () => setHere({ file_id: near.next! });

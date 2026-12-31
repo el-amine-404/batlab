@@ -97,6 +97,17 @@ class FilteredTest(unittest.TestCase):
         self.assertEqual(people.overview(self.c)["strangers"], 8)
         self.assertEqual(people.group_of(self.c, self.faces["B"][1])[1], [self.faces["B"][1]])  # none left to name
 
+    def test_a_group_s_faces_to_name_are_all_marked_not_family_from_its_page(self):
+        key = f"g{self.group_of(self.faces['C'][0])}"
+        people.remove(self.c, key, [self.faces["C"][0]], "t", not_a_face=True)  # one not a face: left as it is
+        ids = people.group_faces(self.c, key)
+        self.assertEqual(sorted(ids), sorted(self.faces["C"][1:]))
+        people.not_family(self.c, key, ids, "t")
+        self.assertEqual(people.group_faces(self.c, key), [])
+        self.assertNotIn(key, [g["key"] for g in people.overview(self.c)["groups"]])
+        with self.assertRaises(people.Refused):
+            people.group_faces(self.c, "p1")
+
 
 class CirclesTest(unittest.TestCase):
     _face = test_people.PeopleTest._face

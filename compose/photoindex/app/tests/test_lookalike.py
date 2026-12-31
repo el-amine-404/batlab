@@ -139,14 +139,34 @@ class LookalikeTest(unittest.TestCase):
         self.assertEqual(lookalike._first_lines("The Testel Tower (  TES-təl; Testish: Tour Testel [tɛstɛl] ) is a tower."),
                          "The Testel Tower is a tower.")
 
-    def test_the_note_says_how_it_was_found_and_stays_short(self):
-        place = {"pictures": [{"page": "https://commons.wikimedia.org/wiki/File:Test_1.jpg"}],
-                 "wikipedia": [{"about": "A fort of Testville. " * 30, "url": "https://en.wikipedia.org/wiki/Borj_Testel"}]}
-        note = lookalike.note_for(place)
+    def test_each_name_has_its_own_kind_and_note(self):
+        mosque = {"title": "Grand Mosque of Testville", "url": "https://en.wikipedia.org/wiki/Grand_Mosque_of_Testville", "metres": 74,
+                  "about": "The Grand Mosque of Testville is the main mosque of the old town."}
+        fort = {"title": "Borj El Testeli", "url": "https://en.wikipedia.org/wiki/Borj_El_Testeli", "metres": 30,
+                "about": "Borj El Testeli is a bastion with cannons over the port. It was built in the 18th century."}
+        place = {"lat": 45.5, "lon": -7.25, "pictures": [{"page": "https://commons.wikimedia.org/wiki/File:Test_1.jpg"}],
+                 "map": [{"name": "Borj Testel", "about": "Fort", "place_kind": "landmark", "what": "castle", "metres": 33, "lat": 45.5, "lon": -7.25},
+                         {"name": "Terrasse Borj Testel", "about": "Street", "place_kind": "street", "what": "", "metres": 40, "lat": 45.5, "lon": -7.25}],
+                 "wikipedia": [mosque, fort]}
+        out = {c["name"]: c for c in lookalike.choices_of(place)}
+        self.assertEqual(list(out), ["Borj Testel", "Terrasse Borj Testel", "Grand Mosque of Testville"])
+        # The fort's article goes with the fort's map name (nearly the same name), never with the street beside it.
+        self.assertEqual(out["Borj Testel"]["note"], f"{fort['about']} Wikipedia: {fort['url']}")
+        self.assertEqual((out["Borj Testel"]["place_kind"], out["Borj Testel"]["what"]), ("landmark", "castle"))
+        self.assertNotIn("Mosque", out["Terrasse Borj Testel"]["note"])
+        self.assertEqual(out["Terrasse Borj Testel"]["note"], "Found by a public photo like it: https://commons.wikimedia.org/wiki/File:Test_1.jpg")
+        self.assertEqual(out["Grand Mosque of Testville"]["source"], "wikipedia")
+        self.assertIn(mosque["url"], out["Grand Mosque of Testville"]["note"])
+
+    def test_the_note_is_whole_sentences_and_keeps_its_link(self):
+        long = "A fort of Testville. " * 30
+        note = lookalike.note_for({"wikipedia": {"about": long, "url": "https://en.wikipedia.org/wiki/Borj_Testel"}})
         self.assertLessEqual(len(note), 300)
-        self.assertIn("A fort of Testville", note)
-        self.assertIn("https://en.wikipedia.org/wiki/Borj_Testel", note)
-        self.assertIn("https://commons.wikimedia.org/wiki/File:Test_1.jpg", note)
+        self.assertTrue(note.startswith("A fort of Testville. A fort"))
+        self.assertTrue(note.endswith("Testville. Wikipedia: https://en.wikipedia.org/wiki/Borj_Testel"))
+        self.assertTrue(lookalike.same_name("Borj Testelul", "Borj El Testelui"))
+        self.assertFalse(lookalike.same_name("Borj Testel", "Grand Mosque of Testville"))
+        self.assertFalse(lookalike.same_name("Borj Testel", "Terrasse Borj Testel"))
 
     def test_the_same_visit_is_the_folder_s_photos_within_ten_minutes(self):
         c = sqlite3.connect(":memory:")

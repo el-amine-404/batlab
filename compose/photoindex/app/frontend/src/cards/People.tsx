@@ -14,6 +14,7 @@ import { Maybes } from "@/components/Maybes";
 import { FILTER_TEXT, PhotoView } from "@/components/PhotoView";
 import { AddToTree } from "@/components/TreeForm";
 import { AboutPanel, type Tie, type Tied } from "@/components/About";
+import { WhoIsThis } from "@/components/WhoIsThis";
 import { CirclesPanel, LinksPanel, type LinkRow, type Membership, type Together } from "@/components/Orgs";
 import { NameMark, TreeFreshness, TreeProfile, TreeSearch, faceSrc, type NameState, type TreeCard, type TreeData, type TreeDetail } from "@/components/TreeBits";
 import { fmt, useData, useDismiss, usePersisted, useTabState } from "@/lib/hooks";
@@ -404,6 +405,11 @@ function PersonCard({ c, picked, onPick, people, onAdd, onName, onAside, onBack,
   );
 }
 
+/** A group nobody is named for: the steps (who they are first); anyone else: the name and the tree as they are. */
+function NameOrSteps({ group, children, ...steps }: { group: boolean; children: React.ReactNode } & Omit<React.ComponentProps<typeof WhoIsThis>, "children">) {
+  return group ? <WhoIsThis {...steps}>{children}</WhoIsThis> : <>{children}</>;
+}
+
 function Person({ id }: { id: string }) {
   const [page, setPage] = useTabState<number>(`people:${id}:page`, 0);
   const [sizeText, setSizeText] = usePersisted("people:faces-per-page", "96", FACE_SIZES);
@@ -512,7 +518,9 @@ function Person({ id }: { id: string }) {
               </div>
             )}
           </>) : (
-            <>
+            <NameOrSteps group={data.key.startsWith("g") && !data.name} id={id} faces={data.total} everyone={everyone.data?.people ?? []} tree={tree ?? null} busy={busy} act={act}
+              onAside={() => aside(false)} onJoin={(key) => joinPeople([id, key], key, ask)}
+              sameName={(t) => others.find((c) => c.name.trim().toLowerCase() === t.replace(/\s+/g, " ").toLowerCase())}>
               <form className="ppl-form" onSubmit={(e) => { e.preventDefault(); save(); }}>
                 <div className="name-pick">
                   <label>Name<input value={name} onChange={(e) => { setName(e.target.value); setChosen(null); setListOpen(true); }} onFocus={() => setListOpen(true)}
@@ -569,7 +577,7 @@ function Person({ id }: { id: string }) {
                   </>
                 )}
               </div>}
-            </>
+            </NameOrSteps>
           )}
           {data.key.startsWith("p") && data.name && <AboutPanel id={id} name={data.name} kind={data.kind} note={data.note} met={data.met}
             ties={data.ties} tied={data.tied} changed={data.changed} linked={linked} tree={tree ?? null}

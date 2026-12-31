@@ -1,7 +1,8 @@
 import { Check, UserRound, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { Avatar, TreeSearch, type TreeData } from "@/components/TreeBits";
+import { Avatar, type TreeData } from "@/components/TreeBits";
+import { PeoplePick, useOften } from "@/components/WhoIsThis";
 import { request } from "@/lib/api";
 import { useData } from "@/lib/hooks";
 import type { Done } from "@/components/History";
@@ -10,7 +11,7 @@ export type Tie = { rel: string; to: string; key: string; name: string };
 export type Tied = { rel: string; key: string; name: string; kind: string };
 export type Label = { id: string; label: string };
 export type Kinds = { kinds: Label[]; not_tree: string[]; ties: Label[]; circle_kinds: (Label & { roles: string[] })[]; roles: Label[]; sites: Label[] };
-type Here = { key: string; name: string; gramps_id: string; kind?: string; faces: number[]; named: number; suggested: number };
+type Here = { key: string; name: string; gramps_id: string; kind?: string; faces: number[]; named: number; suggested: number; friend_of?: string[] };
 
 /** Who someone is besides a name: family (the family tree is theirs), a friend (of whom, how and when met),
  * or a known figure (met, or seen in person). Kinds and ties come from the server, so a new one (a colleague,
@@ -20,6 +21,7 @@ export function AboutPanel({ id, name, kind, note, met, ties, tied, changed, lin
   tree: TreeData | null; everyone: Here[]; busy: boolean; act: (work: () => Promise<Done | null>) => void;
 }) {
   const kinds = useData<Kinds>("/people-kinds", 3_600_000).data;
+  const often = useOften(everyone);
   const [k, setK] = useState(kind);
   const [n, setN] = useState(note);
   const [m, setM] = useState(met);
@@ -74,13 +76,9 @@ export function AboutPanel({ id, name, kind, note, met, ties, tied, changed, lin
             ))}
             {!t.some((x) => x.rel === r.id) && <span className="sub">no one yet</span>}
           </span>
-          {tree && <TreeSearch people={tree.people} exclude={t.filter((x) => x.rel === r.id).map((x) => x.to)}
-            placeholder={r.id === "friend_of" ? "Add: whose friend (the family tree, or named here)" : "Add: who you met them through"}
-            onPick={(p) => add(r.id, p.id, p.name)}
-            more={everyone.filter((p) => p.key !== id && p.name && !p.gramps_id && !t.some((x) => x.to === p.key && x.rel === r.id))
-              .map((p) => ({ key: p.key, name: p.name, face: p.faces[0] ?? null, faces: p.named + p.suggested }))}
-            onMore={(key) => add(r.id, key, everyone.find((p) => p.key === key)?.name ?? "", key)}
-            moreHint={"named here"} moreHead="Named in the photos:" />}
+          <PeoplePick everyone={everyone} often={often} tree={tree} self={id} picked={t.filter((x) => x.rel === r.id).map((x) => ({ to: x.to, key: x.key, name: x.name, face: null }))}
+            onPick={(x) => add(r.id, x.to, x.name, x.key)}
+            placeholder={r.id === "friend_of" ? "Or search: the family tree, or anyone named here" : "Or search who you met them through"} />
         </div>
       ))}
       {(k === "friend" || k === "figure") && (

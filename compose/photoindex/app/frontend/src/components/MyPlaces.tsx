@@ -7,6 +7,7 @@ import { FoundPlaces, type Found } from "@/components/FoundPlaces";
 import { PlaceDetails } from "@/components/PlaceDetails";
 import { PlaceForm, type Place } from "@/components/PlaceForm";
 import { PlacesTabs } from "@/components/PlacesTabs";
+import { Toast } from "@/components/Toast";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 import { fmt, useDismiss, type Palette } from "@/lib/hooks";
@@ -105,7 +106,7 @@ export function MyPlacesPage({ dark, p, tab = "mine" }: { dark: boolean; p: Pale
       <section className="card my-places" aria-labelledby="places-h">
         <PlacesTabs active={tab} count={places?.length} toName={found?.groups_total} />
         {tab === "found" && (<>
-          {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
+          <Toast toast={note ? { text: note } : null} above={false} onClose={() => setNote(null)} onUndone={() => void load()} />
           {!found && <Skeleton height={240} />}
           {found && found.groups_total === 0 && <p className="empty">Every spot with photos is one of your places, or near one.</p>}
           <FoundPlaces data={found} mine={places ?? []} dark={dark} p={p} onSaved={(text) => { setNote(text); void load(); }} />
@@ -123,7 +124,7 @@ export function MyPlacesPage({ dark, p, tab = "mine" }: { dark: boolean; p: Pale
           </div>
         </div>
         {problem && <Problem text={problem} />}
-        {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
+        
         {found && found.groups_total > 0 && (
           <p className="my-places-tidy-ask"><Sparkles size={16} aria-hidden />
             <span>{fmt(found.in_groups)} photos were taken at {fmt(found.groups_total)} spots with no name yet{found.near_total ? `, and ${fmt(found.near_total)} near your places are set to none` : ""}.</span>
