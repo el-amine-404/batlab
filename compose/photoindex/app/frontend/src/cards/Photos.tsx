@@ -80,6 +80,7 @@ export function PhotosPage({ path }: { path: string }) {
   const api = new URLSearchParams(q);
   api.delete("page");
   api.delete("picked");
+  api.delete("atname");
   if (onlyPicked) api.set("ids", [...picked].join(",") || "0");
   api.set("offset", String(page * size));
   api.set("limit", String(size));
@@ -127,7 +128,8 @@ export function PhotosPage({ path }: { path: string }) {
   const camera = q.get("camera") ?? "";
   const shows = q.get("shows") ?? "";
   const showsPlace = useData<{ name: string }>(shows ? `/shown/${shows}` : null, 3_600_000).data;
-  const any = chosen.length > 0 || !!folder || people.length > 0 || !!q.get("q") || !!q.get("year") || !!camera || onlyPicked || !!shows;
+  const at = q.get("at") ?? "";
+  const any = chosen.length > 0 || !!folder || people.length > 0 || !!q.get("q") || !!q.get("year") || !!camera || onlyPicked || !!shows || !!at;
   const files = useMemo(() => [...(data?.files ?? []), ...added], [data, added]);
   const steps = useMemo(() => files.map((f) => ({ file_id: f.id })), [files]);
   const top = useRef<HTMLDivElement>(null);
@@ -241,10 +243,12 @@ export function PhotosPage({ path }: { path: string }) {
             </span>
           </span>
         </div>
-        {(chosen.length > 0 || people.length > 0 || folder || q.get("q") || camera || onlyPicked || shows) && (
+        {(chosen.length > 0 || people.length > 0 || folder || q.get("q") || camera || onlyPicked || shows || at) && (
           <ul className="photos-chosen" aria-label="Filters on">
             {q.get("q") && <li className="chosen-chip"><Search size={14} aria-hidden />“{q.get("q")}”
               <button type="button" className="icon-btn" onClick={() => setWords("")} aria-label="Clear the search"><X size={14} /></button></li>}
+            {at && <li className="chosen-chip"><MapPin size={14} aria-hidden />Taken at {q.get("atname") || "a spot"}
+              <button type="button" className="icon-btn" onClick={() => set({ at: null, atname: null })} aria-label="Taken anywhere" title="Taken anywhere"><X size={14} /></button></li>}
             {shows && <li className="chosen-chip"><Landmark size={14} aria-hidden />Shows {showsPlace?.name ?? "…"}
               <button type="button" className="icon-btn" onClick={() => set({ shows: null })} aria-label="Any place shown" title="Any place shown"><X size={14} /></button></li>}
             {folder && <li className="chosen-chip" title={folder}><FolderOpen size={14} aria-hidden />in {folderParts[folderParts.length - 1]}

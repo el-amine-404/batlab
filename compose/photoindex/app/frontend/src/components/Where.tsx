@@ -1,5 +1,5 @@
 import "@/styles/where.css";
-import { Bookmark, Check, ExternalLink, Globe, Image as ImageIcon, Link2, Lock, MapPin, Map as MapIcon, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { Bookmark, Check, ExternalLink, Globe, History, Image as ImageIcon, Link2, Lock, MapPin, Map as MapIcon, RotateCcw, ScanSearch, Search, Trash2, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 
 import type { Done } from "@/components/History";
@@ -158,9 +158,97 @@ export function WherePanel({ fileId, onClose, onSaved }: { fileId: number; onClo
         </div>
       )}
       {gps && editing && <WhereEdit fileId={fileId} gps={gps} dark={dark} p={p} onCancel={() => (gps.at ? setEditing(false) : onClose())} onSaved={onSaved} />}
+      {gps && <div className="where-foot"><PlaceHistory fileId={fileId} /><LensButton fileId={fileId} /></div>}
       {problem && <Problem text={problem} />}
     </div>
   );
+}
+
+type Step = { at: string; by: string; what: "camera" | "set" | "cleared" | "undone"; lat: number | null; lon: number | null; error_m: number | null; how: string; label: string };
+const STEP = { camera: "What the file said", set: "Set", cleared: "Back to the file's own", undone: "Undone: back to" };
+
+/** Every place the photo was at, oldest first, kept for good (the History keeps only its last 2,000 changes). */
+function PlaceHistory({ fileId }: { fileId: number }) {
+  const [open, setOpen] = useState(false);
+  const [steps, setSteps] = useState<Step[] | null>(null);
+  useEffect(() => { setSteps(null); if (open) request<{ history: Step[] }>(`/photos/${fileId}/place-history`).then((r) => setSteps(r.history), () => setSteps([])); }, [fileId, open]);
+  return (
+    <div className="where-history">
+      <button type="button" className="link-btn" onClick={() => setOpen(!open)} aria-expanded={open}><History size={13} aria-hidden /> {open ? "Hide" : "See"} every place it was at</button>
+      {open && steps === null && <span className="text-wait" style={{ width: 240, height: 40 }} />}
+      {open && steps?.length === 0 && <p className="sub">Never changed here: it is where the file says.</p>}
+      {open && steps && steps.length > 0 && (
+        <ol className="where-steps">
+          {[...steps].reverse().map((x, i) => (
+            <li key={i} className={i === 0 ? "now" : undefined}>
+              <span className="sub mono">{x.at.slice(0, 16).replace("T", " ")}</span>
+              <span><b>{STEP[x.what]}</b>{x.lat == null ? " no place" : ` ${x.label ? `${x.label} · ` : ""}${x.lat.toFixed(5)}, ${x.lon?.toFixed(5)}`}
+                {x.error_m != null && x.error_m >= 100 ? <span className="sub"> (within {fmt(x.error_m)} m)</span> : null}
+                {x.by ? <span className="sub"> · {x.by}</span> : null}{i === 0 ? <span className="sub"> · now</span> : null}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+/** Who knows where a monument or a view is: Google Lens, only when asked. The page is on lab2, which Google can't
+ * reach, so the picture is saved here and Lens opened beside, to drop it in: only then is it sent, to Google. */
+function LensButton({ fileId }: { fileId: number }) {
+  const [sent, setSent] = useState(false);
+  const go = () => {
+    const a = document.createElement("a");
+    a.href = `/api/v1/files/${fileId}/thumb.jpg?big=true`;
+    a.download = `photo-${fileId}.jpg`;
+    document.body.append(a); a.click(); a.remove();
+    window.open("https://lens.google.com/", "_blank", "noopener,noreferrer");
+    setSent(true);
+  };
+  return (
+    <div className="where-lens">
+      <button type="button" className="btn small ghost" onClick={go} title="Saves a copy of the picture and opens Google Lens in a new tab: drop the picture there. Only then is it sent, to Google.">
+        <ScanSearch size={14} aria-hidden />Where is this? Ask Google Lens</button>
+      <span className="sub">{sent ? "The picture was saved (Downloads): drop it on the Google Lens tab. Google then has this photo." : "Sends this one photo to Google, only once you drop it there."}</span>
+    </div>
+  );
+}
+
+export type Naming = { on: boolean; name: string; private: boolean };
+
+/** Under the place chosen, when it is no place of one's own yet: give the spot a name and keep it as one, at
+ * once with the photos. On when a name came with it (a spot of the photos' found by its folder, a place
+ * searched); left off for a bare point on the map until a name is typed. */
+export function NameIt({ label, saved, value, onChange }: { label: string; saved: number | null; value: Naming; onChange: (n: Naming) => void }) {
+  const seeded = useRef("");
+  useEffect(() => {
+    if (saved !== null || label === seeded.current) return;
+    seeded.current = label;
+    onChange({ ...value, on: !!label.trim(), name: label.trim() });
+  }, [label, saved]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (saved !== null) return <p className="sub where-named"><Bookmark size={13} aria-hidden /> One of your places: its photos are counted at it on the Places page.</p>;
+  return (
+    <div className="where-name-it" role="group" aria-label="Name this spot">
+      <label className="where-name-on"><input type="checkbox" checked={value.on} onChange={(e) => onChange({ ...value, on: e.target.checked })} />
+        <b>Name this spot and keep it as one of my places</b></label>
+      {value.on && (
+        <span className="where-name-row">
+          <input value={value.name} onChange={(e) => onChange({ ...value, name: e.target.value })} placeholder="Its name: Cap …, Home in …" maxLength={80} aria-label="Its name" />
+          <label className="found-check" title="A home: only its town and country go into the photos"><input type="checkbox" checked={value.private}
+            onChange={(e) => onChange({ ...value, private: e.target.checked })} /><Lock size={13} aria-hidden />Private</label>
+        </span>
+      )}
+      <span className="sub">{value.on ? "Found by its name next time, and on the Places page with its photos; photos taken within 60 m of it later are at it too." : "Not kept as a place: only these photos get the point."}</span>
+    </div>
+  );
+}
+
+/** The place of one's own to set: the one picked, else the one named here (made now; one of the same name is
+ * used as it is). */
+export async function placeFor(pin: { lat: number; lon: number; error_m: number }, saved: number | null, naming: Naming): Promise<number | null> {
+  if (saved !== null || !naming.on || !naming.name.trim()) return saved;
+  const made = await post<{ id: number }>("/saved-places", { name: naming.name.trim(), lat: pin.lat, lon: pin.lon, error_m: Math.min(pin.error_m, 50), private: naming.private, or_use: true, radius_m: 60 });
+  return made.id;
 }
 
 function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
@@ -182,18 +270,22 @@ function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [savedId, setSavedId] = useState<number | null>(null);
+  const [naming, setNaming] = useState<Naming>({ on: false, name: "", private: false });
   const save = async () => {
     if (!pin) return;
     setBusy(true); setProblem(null);
     try {
-      const out = await request<Done>(`/photos/${fileId}/gps`, { method: "PUT", body: JSON.stringify({ lat: pin.lat, lon: pin.lon, error_m: pin.error_m, how, label, folder, also: [...along], saved: savedId }) });
-      if (savedId !== null) post(`/saved-places/${savedId}/used`, {}).catch(() => undefined);
-      onSaved(`${out.what}. History can undo it.`);
+      const place = await placeFor(pin, savedId, naming);
+      const named = place !== savedId ? naming.name.trim() : label;
+      const out = await request<Done>(`/photos/${fileId}/gps`, { method: "PUT", body: JSON.stringify({ lat: pin.lat, lon: pin.lon, error_m: pin.error_m, how: place !== savedId ? "place" : how, label: named, folder, also: [...along], saved: place }) });
+      if (place !== null) post(`/saved-places/${place}/used`, {}).catch(() => undefined);
+      onSaved(`${out.what}${place !== savedId ? `, kept as one of your places` : ""}. History can undo it.`);
     } catch (e) { setProblem(said(e)); setBusy(false); }
   };
   return (
     <div className="where-edit">
       <PlaceChooser pin={pin} label={label} dark={dark} p={p} onPin={(next, l, h, id) => { setPin(next); setLabel(l); setHow(h); setSavedId(id); }} onProblem={setProblem} folder={gps.folder} />
+      {pin && <NameIt label={label} saved={savedId} value={naming} onChange={setNaming} />}
       {gps.folder_missing > 0 && (
         <div className="where-mates">
           <div className="where-mates-head">
@@ -300,12 +392,10 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem, folder = "
   const [text, setText] = useState("");
   const [found, setFound] = useState<Searched | null | "asking">(null);
   const [saved, setSaved] = useState<Saved[]>([]);
-  const [naming, setNaming] = useState<string | null>(null);
   const [note, setNote] = useState("");
-  // The place found online that was picked (its facts, the kind it seems to be), and the kinds for saving it.
+  // The place found online that was picked (its facts), and the kinds to tell what each found is.
   const [chosen, setChosen] = useState<Found | null>(null);
   const [kinds, setKinds] = useState<KindSpec[]>([]);
-  const [kind, setKind] = useState("");
   useEffect(() => { catalogue().then((c) => setKinds(c.kinds.filter((k) => k.key !== "home")), () => setKinds([])); }, []);
   const loadSaved = () => request<Saved[]>("/saved-places").then(setSaved, () => setSaved([]));
   useEffect(() => { loadSaved(); }, []);
@@ -341,24 +431,11 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem, folder = "
   const pickUsed = (u: Used) => {
     const name = titled(text);
     onPin({ lat: u.lat, lon: u.lon, error_m: 30 }, name, "place", null); setFound(null); setChosen(null);
-    setNote(`The spot of ${fmt(u.photos)} photos (${u.folder.split("/").pop()}). Save it as one of your places to find it by its name next time.`);
+    setNote(`The spot of ${fmt(u.photos)} photos (${u.folder.split("/").pop()}): name it below to keep it as one of your places.`);
   };
   const pick = (f: { name: string; lat: number; lon: number; about?: string; error_m?: number | null }, saved?: number, online?: Found) => {
     onPin({ lat: f.lat, lon: f.lon, error_m: f.error_m ?? byKind(f.about ?? "") }, f.name, "place", saved ?? null); setFound(null);
-    setChosen(online ?? null); setKind(online?.kind ?? "");
-  };
-  const keepPlace = async () => {
-    if (!pin || !naming?.trim()) return;
-    try {
-      const facts = chosen?.facts ?? [];
-      const noteText = [...facts.map((x) => `${x.label}: ${x.url ?? x.value}`), ...(chosen?.url ? [chosen.url] : [])].join("\n");
-      const out = await post<{ id: number; updated: boolean }>("/saved-places", {
-        name: naming.trim(), lat: pin.lat, lon: pin.lon, error_m: pin.error_m,
-        ...(kind ? { kind, details: { ...(chosen?.what && kind === chosen.kind ? { what: chosen.what } : {}), ...(chosen ? { map_name: chosen.name } : {}) } } : {}),
-        ...(noteText ? { note: noteText } : {}),
-      });
-      setNote(`${out.updated ? "Moved" : "Saved"} “${naming.trim()}”: type its name next time.`); onPin(pin, naming.trim(), "place", out.id); setNaming(null); loadSaved();
-    } catch (e) { onProblem(said(e)); }
+    setChosen(online ?? null);
   };
   const forget = async (s: Saved) => {
     if (!confirm(`Forget the place “${s.name}”? Photos already set there keep their place.`)) return;
@@ -422,16 +499,6 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem, folder = "
               {!SURE.some((s) => s.m === pin.error_m) && <option value={pin.error_m}>Within {fmt(pin.error_m)} m</option>}
             </select></label>
           {label && <span className="sub">{label}</span>}
-          {naming === null ? <button type="button" className={`btn small ${label && !note.startsWith("Saved") ? "" : "ghost"}`} onClick={() => setNaming(label || "")} title="Keep this point with a name (House …): type the name next time to use it again">
-            <Bookmark size={14} aria-hidden />Save as one of my places</button> : (
-            <span className="saved-new">
-              {kinds.length > 0 && <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="What kind of place">
-                <option value="">Kind: not said</option>{kinds.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}</select>}
-              <input autoFocus value={naming} onChange={(e) => setNaming(e.target.value)} maxLength={80} placeholder="House …, grandparents' house"
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); keepPlace(); } if (e.key === "Escape") { e.stopPropagation(); setNaming(null); } }} aria-label="The place's name" />
-              <button type="button" className="btn small" onClick={keepPlace} disabled={!naming.trim()}><Check size={14} aria-hidden />Keep</button>
-              <button type="button" className="icon-btn" onClick={() => setNaming(null)} aria-label="Don't save it"><X size={14} /></button>
-            </span>)}
         </div>
       )}
     </>

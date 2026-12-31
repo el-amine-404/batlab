@@ -3,6 +3,7 @@ import { Check, ChevronDown, Copy, Download, Lock, Pencil, Plus, Search, Upload,
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 
 import { copyText } from "@/components/Actions";
+import { FoundPlaces, Previews, type Found } from "@/components/FoundPlaces";
 import { PlaceForm, type Place } from "@/components/PlaceForm";
 import { PlacesTabs } from "@/components/PlacesTabs";
 import { Problem, Skeleton } from "@/components/ui";
@@ -41,7 +42,12 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
   const [tidying, setTidying] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const mapBox = useRef<HTMLDivElement>(null);
-  const load = () => request<Place[]>("/saved-places?q=").then((all) => setPlaces(all.sort((a, b) => a.name.localeCompare(b.name))), (e) => setProblem(said(e)));
+  const [found, setFound] = useState<Found | null>(null);
+  const load = () => {
+    request<Found>("/places/found?limit=100").then(setFound, () => undefined);
+    return request<Place[]>("/saved-places?q=").then((all) => setPlaces(all.sort((a, b) => a.name.localeCompare(b.name))), (e) => setProblem(said(e)));
+  };
+  const counts = useMemo(() => new Map((found?.saved ?? []).map((x) => [x.id, x])), [found]);
   useEffect(() => { void load(); catalogue().then(setKinds, () => undefined); }, []);
 
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -136,6 +142,7 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
           </div>
         )}
         {adding && places && <PlaceForm places={places} dark={dark} p={p} onDone={done} />}
+        <FoundPlaces data={found} onSaved={(text) => { setNote(text); void load(); }} />
         {!places && !problem && <Skeleton height={240} />}
         {places && places.length > 0 && (
           <div className="my-places-map" ref={mapBox}>
@@ -164,8 +171,10 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
                       <span className="my-place-name">{x.name}</span>
                       {(about(x, kinds) || x.note) && <span className="my-place-note">{[about(x, kinds), x.note].filter(Boolean).join(" · ")}</span>}
                       <span className="sub n">{x.private ? "Private" : "Public"}{x.used ? ` · used ${fmt(x.used)} ${x.used === 1 ? "time" : "times"}` : ""}
-                        {x.kind && !x.auto_name ? " · named by hand" : ""}</span>
+                        {x.kind && !x.auto_name ? " · named by hand" : ""}
+                        {counts.has(x.id) ? ` · ${fmt(counts.get(x.id)?.photos ?? 0)} photos within ${counts.get(x.id)?.radius_m} m` : ""}</span>
                     </button>
+                    {counts.get(x.id)?.photos ? <Previews ids={counts.get(x.id)?.previews.slice(0, 4) ?? []} total={counts.get(x.id)?.photos ?? 0} at={`p${x.id}`} name={x.name} /> : null}
                     <button type="button" className="icon-btn" onClick={() => void copy(x)} aria-label={`Copy ${x.name}`} title="Copy its details: name, public or private, point, note and a map link"><Copy size={15} /></button>
                     <button type="button" className="icon-btn" onClick={() => { setOpen(x.id); setAdding(false); }} aria-label={`Change ${x.name}`} title="Change it"><Pencil size={15} /></button>
                   </li>

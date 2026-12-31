@@ -27,7 +27,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import address, addfaces, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix
+from . import address, addfaces, found, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -340,11 +340,12 @@ def create_app(settings, schedule=True) -> FastAPI:
     @api.get("/library/files", tags=["Library"])
     def library_files(request: Request, folder: str = "", deep: bool = True, q: str = "", people_keys: str = Query("", alias="people"),
                       year: int | None = None, sort: str = "date", offset: int = 0, limit: int = 120, camera: str = "",
-                      ids: str = "", people_any: bool = Query(False, alias="any"), shows: int | None = None):
+                      ids: str = "", people_any: bool = Query(False, alias="any"), shows: int | None = None, at: str = ""):
         """Every photo and video with what is known of it, filtered: facets as params, values comma separated
         (place=none,5km&faces=to_name; see browse.FACETS), a folder (and the ones in it, unless deep=false),
         words of the folder and name (search.py), people who are all in it (p1,p7), a year, a place it shows
-        (shows: its id). Each facet value comes with its count. limit=0: only {total, ids} of them all, to pick them all."""
+        (shows: its id), a place found where they were taken (at: p12, a saved place; g35.12345,-5.12345, a group not
+        saved). Each facet value comes with its count. limit=0: only {total, ids} of them all, to pick them all."""
         if sort not in browse.SORTS:
             raise HTTPException(422, f"sort is one of {', '.join(browse.SORTS)}.")
         s = snap()
@@ -358,6 +359,9 @@ def create_app(settings, schedule=True) -> FastAPI:
                 only = showing if only is None else only & showing
         finally:
             c.close()
+        if at:
+            there = kept_found().ids_at(at[:40])
+            only = there if only is None else only & there
         out = browse.find(s, x, browse.parse(request.query_params), folder, deep, q[:200],
                           [k for k in people_keys.split(",") if k][:10], year, sort, max(offset, 0), 0 if limit == 0 else min(max(limit, 1), 500),
                           camera[:120], only, people_any)
@@ -1429,14 +1433,22 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @api.post("/saved-places", tags=["Where taken"])
     def saved_place_add(body: dict, who=Depends(gate.principal)):
-        """{name, lat, lon, error_m, private, note, only_new}: a place of one's own, to find by its name next time.
-        only_new (the Places page's New place): refused when one has that name already."""
+        """{name, lat, lon, error_m, private, note, only_new, or_use, radius_m}: a place of one's own, to find by its name
+        next time. only_new (the Places page's New place): refused when one has that name already; or_use (named while
+        setting a photo's place): that one is used as it is."""
         private = body.get("private")
 
         def add(c):
+            if body.get("or_use"):  # named while setting a photo's place: one of that name is used as it is, never moved
+                myplaces.ensure(c)
+                same = c.execute("SELECT id, name FROM saved_places WHERE lower(name) = lower(?)",
+                                 (" ".join(str(body.get("name") or "").split()),)).fetchone()
+                if same:
+                    return {"id": same[0], "name": same[1], "updated": False, "existing": True}
             made = myplaces.save(c, body.get("name"), body.get("lat"), body.get("lon"), body.get("error_m", 10), who.name,
                                  None if private is None else bool(private), only_new=bool(body.get("only_new")),
-                                 kind=str(body.get("kind") or ""), details=body.get("details"), auto_name=bool(body.get("auto_name")))
+                                 kind=str(body.get("kind") or ""), details=body.get("details"), auto_name=bool(body.get("auto_name")),
+                                 radius_m=body.get("radius_m"))
             if str(body.get("note") or "").strip():
                 myplaces.update(c, made["id"], note=str(body["note"]), by=who.name)
             return made
@@ -1505,6 +1517,93 @@ def create_app(settings, schedule=True) -> FastAPI:
     def saved_place_delete(place_id: int):
         people_call(lambda c: myplaces.delete(c, place_id))
         return {"ok": True}
+
+    # ---- places found in the photos (found.py) ----
+
+    def found_now():
+        def work(c):
+            taken.ensure(c)
+            saved = myplaces.search(c, "", 100000)
+            set_to = {r[0]: r[1] for r in c.execute("SELECT file_id, saved_id FROM gps_set WHERE saved_id IS NOT NULL")}
+            dismissed = [tuple(r) for r in c.execute("SELECT lat, lon FROM found_dismissed")]
+            return found.Found(snap(), saved, set_to, dismissed)
+        return people_call(work)
+
+    kept_found = guard.Kept(found_now, 3600, key=lambda: (written(), id(snap())))
+
+    def group_of(key):
+        hit = next((g for g in kept_found().groups if g["key"] == key), None)
+        if not hit:
+            raise HTTPException(409, "Those photos' places changed: reload the page.")
+        return hit
+
+    @api.get("/places/found", tags=["Where taken"])
+    def places_found(offset: int = 0, limit: int = 30):
+        """Every place a photo was taken at: one's saved places with how many photos are in each (its circle, or
+        set to it by name) and a few of them, then the spots no saved place takes in, grouped (found.py), the most
+        photos first, each with names to give it from its folders and lab2's own map (nothing asked elsewhere)."""
+        f = kept_found()
+        saved = []
+        for p in f.places.values():
+            items = f.files_of(p["id"])
+            saved.append({"id": p["id"], "name": p["name"], "photos": len(items), "radius_m": round(found.radius_of(p)),
+                          "previews": found._spread(items) if items else []})
+        saved.sort(key=lambda p: -p["photos"])
+        groups = f.groups[max(offset, 0):max(offset, 0) + min(max(limit, 1), 100)]
+        archive, outlines = maps.get("detail"), dashboard.borders()
+        out = []
+        for g in groups:
+            if "names" not in g:  # once per group and snapshot: lab2's map is read for its middle
+                g["names"] = found.suggest(g, f.places.values(), address.at(g["lat"], g["lon"], archive, outlines))
+            out.append({k: v for k, v in g.items() if k != "ids"})
+        return {"saved": saved, "groups": out, "groups_total": len(f.groups), "in_groups": sum(g["photos"] for g in f.groups),
+                "lone": f.lone, "radius_m": found.RADIUS_M}
+
+    @api.post("/places/found/save", tags=["Where taken"])
+    def places_found_save(body: dict, who=Depends(gate.principal)):
+        """{key, name, private?, kind?, radius_m?}: a group found saved as a place of one's own, round its middle.
+        The photos keep their own GPS: they are at it because they are in its circle."""
+        g = group_of(str(body.get("key") or ""))
+        radius = min(max(float(body.get("radius_m") or g["radius_m"] + 15), 15.0), 2000.0)
+        private = body.get("private")
+        made = people_call(lambda c: myplaces.save(c, body.get("name"), g["lat"], g["lon"], min(radius, 50), who.name,
+                                                   None if private is None else bool(private), only_new=True,
+                                                   kind=str(body.get("kind") or ""), radius_m=radius))
+        return {**made, "photos": g["photos"]}
+
+    @api.post("/places/found/join", tags=["Where taken"])
+    def places_found_join(body: dict, who=Depends(gate.principal)):
+        """{key, place}: a group found is part of a place of one's own: its circle widened to take them in (2 km at
+        most); its point stays."""
+        g = group_of(str(body.get("key") or ""))
+        place = kept_found().places.get(int(body.get("place") or 0))
+        if not place:
+            raise HTTPException(404, "No such place.")
+        far = found.metres(place["lat"], place["lon"], g["lat"], g["lon"]) + g["radius_m"]
+        if far > 2000:
+            raise HTTPException(422, f"Those photos are {far / 1000:.1f} km from {place['name']}: save them as a place of their own.")
+        radius = max(found.radius_of(place), far + 5)
+        people_call(lambda c: myplaces.update(c, place["id"], by=who.name, radius_m=radius))
+        return {"id": place["id"], "name": place["name"], "radius_m": round(radius), "photos": g["photos"]}
+
+    @api.post("/places/found/dismiss", tags=["Where taken"])
+    def places_found_dismiss(body: dict, who=Depends(gate.principal)):
+        """{key}: not a place to name (a road, a passing car): not offered again."""
+        g = group_of(str(body.get("key") or ""))
+
+        def work(c):
+            myplaces.ensure(c)
+            with db.transaction(c):
+                c.execute("INSERT OR REPLACE INTO found_dismissed (lat, lon, at, by_whom) VALUES (?, ?, ?, ?)",
+                          (g["lat"], g["lon"], db.now(), who.name))
+        people_call(work)
+        return {"ok": True}
+
+    @api.get("/photos/{file_id}/place-history", tags=["Where taken"])
+    def photo_place_history(file_id: int):
+        """Every place the photo was at, oldest first: what its file said, then each place set, taken back or put
+        back (kept for good, beyond the History's last 2,000 changes)."""
+        return {"history": people_call(lambda c: taken.history(c, file_id))}
 
     @api.get("/shown/lookup/{qid}", tags=["Places shown"])
     def place_known(qid: str):

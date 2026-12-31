@@ -66,6 +66,12 @@ def ensure(connection):
             connection.execute("ALTER TABLE saved_places ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
             connection.execute("ALTER TABLE saved_places ADD COLUMN details TEXT NOT NULL DEFAULT '{}'")
             connection.execute("ALTER TABLE saved_places ADD COLUMN auto_name INTEGER NOT NULL DEFAULT 0")
+        # How far round its point a photo is at it (found.radius_of: its precision, 40 m at least, when not set):
+        # a phone's fix wanders round a house, the photos of one home are not at one point.
+        if "radius_m" not in columns:
+            connection.execute("ALTER TABLE saved_places ADD COLUMN radius_m REAL")
+        connection.execute("CREATE TABLE IF NOT EXISTS found_dismissed (lat REAL NOT NULL, lon REAL NOT NULL, at TEXT NOT NULL, "
+                           "by_whom TEXT NOT NULL DEFAULT '', PRIMARY KEY (lat, lon))")
 
 
 def _ok(lat, lon):
@@ -172,7 +178,7 @@ def search(connection, text="", limit=8):
     """Saved places whose name has every word typed (all when nothing typed), the most used first."""
     ensure(connection)
     words = _plain(text).split()
-    rows = connection.execute("SELECT id, name, lat, lon, error_m, used, note, private, kind, details, auto_name FROM saved_places "
+    rows = connection.execute("SELECT id, name, lat, lon, error_m, used, note, private, kind, details, auto_name, radius_m FROM saved_places "
                               "ORDER BY used DESC, name").fetchall()
     out = []
     for r in rows:
@@ -182,7 +188,8 @@ def search(connection, text="", limit=8):
         spec = placetypes.KINDS.get(r[8])
         out.append({"id": r[0], "name": r[1], "lat": r[2], "lon": r[3], "error_m": r[4], "used": r[5], "note": r[6], "private": bool(r[7]),
                     "kind": r[8], "details": details, "auto_name": bool(r[10]), "icon": spec.icon_for(details) if spec else "map-pin",
-                    "group": spec.group if spec else "", "suggested": placetypes.name(r[8], details) if spec else ""})
+                    "group": spec.group if spec else "", "suggested": placetypes.name(r[8], details) if spec else "",
+                    "radius_m": r[11]})
     return out[:limit]
 
 
@@ -209,7 +216,7 @@ def unique_name(connection, wanted, details, place_id=None):
     return f"{wanted} ({n})"
 
 
-def save(connection, name, lat, lon, error_m, by, private=None, only_new=False, kind="", details=None, auto_name=False):
+def save(connection, name, lat, lon, error_m, by, private=None, only_new=False, kind="", details=None, auto_name=False, radius_m=None):
     """A place of one's own, or a new point for one of that name (only_new: refused instead, so a place made
     from the Places page never moves another). private: None for what its name says (or its kind).
     kind and details: what it is (placetypes); auto_name: its name made by its kind's rule (a clash gets its year)."""
@@ -246,6 +253,8 @@ def save(connection, name, lat, lon, error_m, by, private=None, only_new=False, 
                                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                                  (name, *point, error_m, db.now(), by, int(looks_private(name) if private is None else bool(private)),
                                   kind, json.dumps(details, ensure_ascii=False), int(auto_name))).lastrowid
+        if radius_m is not None:
+            connection.execute("UPDATE saved_places SET radius_m = ? WHERE id = ?", (min(max(float(radius_m), 10.0), 2000.0), new))
     return {"id": new, "name": name, "updated": False}
 
 
@@ -262,7 +271,7 @@ def delete(connection, place_id):
 
 
 def update(connection, place_id, name=None, note=None, lat=None, lon=None, error_m=None, by="", private=None, kind=None, details=None,
-           auto_name=None):
+           auto_name=None, radius_m=None):
     """Changes a place of one's own: its name, its note, its point, how sure, public or private, its kind and
     details, and whether its name follows its kind's rule (then the name given is not used)."""
     from .people import Refused
@@ -293,6 +302,8 @@ def update(connection, place_id, name=None, note=None, lat=None, lon=None, error
     error_m = row[3] if error_m is None else min(max(float(error_m), 1.0), 50000.0)
     note = " ".join(str(row[4] if note is None else note).split())[:300]
     with db.transaction(connection):
+        if radius_m is not None:
+            connection.execute("UPDATE saved_places SET radius_m = ? WHERE id = ?", (min(max(float(radius_m), 10.0), 2000.0), int(place_id)))
         connection.execute("UPDATE saved_places SET name = ?, note = ?, lat = ?, lon = ?, error_m = ?, private = ?, at = ?, by_whom = ?, "
                            "kind = ?, details = ?, auto_name = ? WHERE id = ?",
                            (new_name, note, *point, error_m, int(row[5] if private is None else bool(private)), db.now(), by,

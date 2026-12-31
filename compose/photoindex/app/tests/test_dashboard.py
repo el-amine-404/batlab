@@ -182,6 +182,27 @@ class WebTest(unittest.TestCase):
             self.assertTrue(r.json()["asked"])
             online.assert_called_once()
 
+    def test_the_spots_photos_are_at_are_offered_to_be_named_and_saved_as_a_circle(self):
+        c = db.connect(self.settings.database)
+        for k in range(4):  # one home whose phone fix wanders some 20 m: made up, Testville
+            add(c, f"a/2024-02-18_FAMILY_CAP_TESTEL/{k}.jpg", lat=45.5 + k * 0.0001, lon=-7.25 - k * 0.0001, error=8)
+        c.close()
+        self.sign_in()
+        page = {"X-Photoindex-Page": "1"}
+        r = self.client.get("/api/v1/places/found").json()
+        self.assertEqual(len(r["groups"]), 1, r)
+        g = r["groups"][0]
+        self.assertEqual((g["photos"], g["names"][0]["name"]), (4, "Cap Testel"))
+        self.assertNotIn("ids", g)
+        self.assertEqual(self.client.get("/api/v1/library/files", params={"at": "g" + g["key"], "limit": 0}).json()["total"], 4)
+        made = self.client.post("/api/v1/places/found/save", json={"key": g["key"], "name": "Cap Testel"}, headers=page)
+        self.assertEqual(made.status_code, 200, made.text)
+        made = made.json()
+        r = self.client.get("/api/v1/places/found").json()
+        self.assertEqual((r["groups"], [(p["name"], p["photos"]) for p in r["saved"]]), ([], [("Cap Testel", 4)]))
+        self.assertEqual(self.client.get("/api/v1/library/files", params={"at": f"p{made['id']}", "limit": 0}).json()["total"], 4)
+        self.assertEqual(self.client.post("/api/v1/places/found/save", json={"key": g["key"], "name": "x"}, headers=page).status_code, 409)
+
     def test_only_a_key_that_reports_edits_may_send_them(self):
         from photoindex.accounts import open_accounts
         accounts, database = open_accounts(self.settings.accounts)

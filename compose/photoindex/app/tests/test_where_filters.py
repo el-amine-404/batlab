@@ -179,6 +179,18 @@ class TakenTest(unittest.TestCase):
         with self.assertRaises(people.Refused):
             taken.clear(self.c, self.own, "t")
 
+    def test_each_photo_keeps_every_place_it_was_at_beyond_the_history(self):
+        self.assertEqual(taken.history(self.c, self.side), [])
+        key = taken.set_place(self.c, [self.side], 12.5, 22.5, 1000, "place", "Old Town", "t")
+        taken.set_place(self.c, [self.side], 13.0, 23.0, 10, "map", "", "u")
+        people.undo(self.c, people.history(self.c)[0]["id"], "t")
+        people.undo(self.c, key.change, "t")
+        steps = [(h["what"], h["lat"], h["label"], h["by"]) for h in taken.history(self.c, self.side)]
+        self.assertEqual(steps, [("camera", 11.0, "", ""), ("set", 12.5, "Old Town", "t"), ("set", 13.0, "", "u"),
+                                 ("undone", 12.5, "Old Town", ""), ("undone", 11.0, "", "")])
+        self.c.execute("DELETE FROM people_changes")  # the History forgets: each photo's own does not
+        self.assertEqual(len(taken.history(self.c, self.side)), 5)
+
     def test_a_place_set_is_marked_written_once_the_file_says_it(self):
         taken.set_place(self.c, [self.none1], 1.25, 2.5, 10, "map", "", "t")
         self.assertEqual(taken.check_written(self.c), 0)

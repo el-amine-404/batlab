@@ -2,7 +2,7 @@ import { Calendar, Check, Eye, FolderInput, MapPin, RotateCcw, RotateCw, Trash2,
 import { useEffect, useState } from "react";
 
 import { MoveTo } from "@/components/MoveTo";
-import { PlaceChooser, type PinAt } from "@/components/Where";
+import { NameIt, PlaceChooser, placeFor, type Naming, type PinAt } from "@/components/Where";
 import { Problem } from "@/components/ui";
 import { ApiError, post } from "@/lib/api";
 import { fmt, palette, useDark } from "@/lib/hooks";
@@ -95,12 +95,23 @@ function BulkPlace({ busy, onSave, onProblem }: { busy: boolean; onSave: (pin: P
   const [label, setLabel] = useState("");
   const [how, setHow] = useState<"map" | "place">("map");
   const [saved, setSaved] = useState<number | null>(null);
+  const [naming, setNaming] = useState<Naming>({ on: false, name: "", private: false });
+  const [making, setMaking] = useState(false);
+  const go = async () => {
+    if (!pin) return;
+    setMaking(true); onProblem(null);
+    try {
+      const place = await placeFor(pin, saved, naming);
+      onSave(pin, place !== saved ? naming.name.trim() : label, place !== saved ? "place" : how, place);
+    } catch (e) { onProblem(e instanceof Error ? e.message : "Something went wrong."); } finally { setMaking(false); }
+  };
   return (
     <div className="bulk-place where-edit">
       <PlaceChooser pin={pin} label={label} dark={dark} p={p} onPin={(next, l, h, id) => { setPin(next); setLabel(l); setHow(h); setSaved(id); }} onProblem={onProblem}
         folder={new URLSearchParams(location.hash.split("?")[1] ?? "").get("folder") ?? ""} />
-      <p className="note">The place they had is kept in the History. Written into each file in step 7.</p>
-      <button type="button" className="btn primary small" disabled={!pin || busy} onClick={() => pin && onSave(pin, label, how, saved)}><Check size={14} aria-hidden />{busy ? "Saving…" : "Set for all of them"}</button>
+      {pin && <NameIt label={label} saved={saved} value={naming} onChange={setNaming} />}
+      <p className="note">The place each had is kept in its own history of places. Written into each file in step 7.</p>
+      <button type="button" className="btn primary small" disabled={!pin || busy || making} onClick={() => void go()}><Check size={14} aria-hidden />{busy || making ? "Saving…" : "Set for all of them"}</button>
     </div>
   );
 }

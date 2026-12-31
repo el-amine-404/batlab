@@ -132,3 +132,17 @@
 .where-online { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); height: auto; min-height: 44px;
   padding-block: var(--space-15); margin-top: var(--space-2); text-align: left; white-space: normal; }
 .where-online .sub { flex-basis: 100%; padding-left: calc(14px + var(--space-2)); font-weight: var(--weight-regular); }
+
+/* Naming the spot as it is set (NameIt), the place's own history, Google Lens */
+.where-name-it { display: grid; gap: var(--space-15); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-xl); background: color-mix(in srgb, var(--acc) 5%, transparent); }
+.where-name-on { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 36px; }
+.where-name-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.where-name-row input:not([type]) { flex: 1 1 220px; min-width: 0; font: inherit; min-height: 40px; padding: 0 var(--space-3); border-radius: var(--radius-xl); border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
+.where-named { display: flex; align-items: center; gap: var(--space-1); margin: 0; }
+.where-foot { display: grid; gap: var(--space-2); margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.where-steps { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); font-size: var(--text-sm); }
+.where-steps li { display: grid; grid-template-columns: 9.5em 1fr; gap: var(--space-2); }
+.where-steps li.now b { color: var(--acc); }
+.where-lens { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.found-check { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); min-height: 40px; }
+@media (max-width: 640px) { .where-steps li { grid-template-columns: 1fr; gap: 0; } }

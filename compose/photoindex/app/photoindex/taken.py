@@ -33,10 +33,30 @@ HOW = {"map": "put on the map", "place": "a place searched", "folder": "with the
 EXACT_M, STREET_M, TOWN_M, REGION_M = 10, 100, 5000, 50000
 SAME = {"gps_set": 6}
 
+# Every place a photo was at, kept for good (the History keeps only its last 2,000 changes): what the file said
+# first (camera), then each place set, taken back or put back by an undo, with who and when.
+HISTORY = """
+CREATE TABLE IF NOT EXISTS place_history (
+    id          INTEGER PRIMARY KEY,
+    file_id     INTEGER NOT NULL,
+    at          TEXT NOT NULL,
+    by_whom     TEXT NOT NULL DEFAULT '',
+    what        TEXT NOT NULL,             -- camera (what the file said), set, cleared (back to the file's), undone
+    lat         REAL,
+    lon         REAL,
+    error_m     REAL,
+    how         TEXT NOT NULL DEFAULT '',
+    label       TEXT NOT NULL DEFAULT '',
+    saved_id    INTEGER
+);
+CREATE INDEX IF NOT EXISTS place_history_file ON place_history(file_id, id);
+"""
+
 
 def ensure(connection):
     if not connection.in_transaction:
         connection.executescript(SCHEMA)
+        connection.executescript(HISTORY)
         if "saved_id" not in {r[1] for r in connection.execute("PRAGMA table_info(gps_set)")}:
             try:  # which of one's own places it was set from: public or private decides what step 7 writes
                 connection.execute("ALTER TABLE gps_set ADD COLUMN saved_id INTEGER")
@@ -95,6 +115,42 @@ def folder_missing(connection, file_id):
     return out
 
 
+# ---- each photo's own history of places ------------------------------------------------------------------------
+
+
+def log(connection, file_ids, what, by):
+    """Each photo's place now (set here, else the file's) into its history; the file's own first, once."""
+    file_ids = [int(f) for f in file_ids]
+    if not file_ids:
+        return
+    from . import people
+    now = db.now()
+    have = {r[0] for r in people._rows(connection, "SELECT DISTINCT file_id FROM place_history WHERE file_id IN ({})", file_ids)}
+    rows = []
+    for f in file_ids:
+        own = _file_gps(connection, f)
+        if f not in have:
+            rows.append((f, now, "", "camera", *((own["lat"], own["lon"], own["error_m"]) if own else (None, None, None)), "", "", None))
+    setr = {r[0]: r for r in people._rows(connection, "SELECT file_id, lat, lon, error_m, how, label, saved_id FROM gps_set WHERE file_id IN ({})", file_ids)}
+    for f in file_ids:
+        r = setr.get(f)
+        if r:
+            rows.append((f, now, by, what, r[1], r[2], r[3], r[4], r[5], r[6]))
+        else:
+            own = _file_gps(connection, f)
+            rows.append((f, now, by, what, *((own["lat"], own["lon"], own["error_m"]) if own else (None, None, None)), "file", "", None))
+    connection.executemany("INSERT INTO place_history (file_id, at, by_whom, what, lat, lon, error_m, how, label, saved_id) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+
+
+def history(connection, file_id):
+    """[{at, by, what, lat, lon, error_m, how, label, saved}] oldest first; [] when it was never changed here."""
+    ensure(connection)
+    return [{"at": r[0], "by": r[1], "what": r[2], "lat": r[3], "lon": r[4], "error_m": r[5], "how": r[6], "label": r[7], "saved": r[8]}
+            for r in connection.execute("SELECT at, by_whom, what, lat, lon, error_m, how, label, saved_id FROM place_history "
+                                        "WHERE file_id = ? ORDER BY id", (int(file_id),))]
+
+
 # ---- the history's part ----------------------------------------------------------------------------------------
 
 
@@ -112,6 +168,7 @@ def put_back(connection, before, files, places):
     rows = [list(r) + [None] * (10 - len(r)) for r in before["gps_set"]]  # a change from before saved_id
     connection.executemany("INSERT INTO gps_set (file_id, lat, lon, error_m, how, label, at, by_whom, written_at, saved_id) "
                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    log(connection, files, "undone", "")
 
 
 # ---- changes ------------------------------------------------------------------------------------------------------
@@ -158,6 +215,7 @@ def set_place(connection, file_ids, lat, lon, error_m, how, label, by, saved=Non
         what = (f"Set where {first} was taken: {where}" if len(file_ids) == 1
                 else f"Set where {len(file_ids):,} photos were taken ({first} and others): {where}")
         key = people._record(connection, what, by, [], [], before, key="", files=file_ids, places=[])
+        log(connection, file_ids, "set", by)
     dashboard.forget(file_ids)
     return key
 
@@ -175,6 +233,7 @@ def clear(connection, file_id, by):
         connection.execute("DELETE FROM gps_set WHERE file_id = ?", (int(file_id),))
         key = people._record(connection, f"Took back the place set for {row['path'].rsplit('/', 1)[-1]}", by, [], [],
                              before, key="", files=[int(file_id)], places=[])
+        log(connection, [int(file_id)], "cleared", by)
     dashboard.forget([int(file_id)])
     return key
 
