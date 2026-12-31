@@ -1538,7 +1538,7 @@ def create_app(settings, schedule=True) -> FastAPI:
         return hit
 
     @api.get("/places/found", tags=["Where taken"])
-    def places_found(offset: int = 0, limit: int = 30):
+    def places_found(offset: int = 0, limit: int = 5):
         """Every place a photo was taken at: one's saved places with how many photos are in each (its circle, or
         set to it by name) and a few of them, then the spots no saved place takes in, grouped (found.py), the most
         photos first, each with names to give it from its folders and lab2's own map (nothing asked elsewhere)."""
@@ -1549,7 +1549,7 @@ def create_app(settings, schedule=True) -> FastAPI:
             saved.append({"id": p["id"], "name": p["name"], "photos": len(items), "radius_m": round(found.radius_of(p)),
                           "previews": found._spread(items) if items else []})
         saved.sort(key=lambda p: -p["photos"])
-        groups = f.groups[max(offset, 0):max(offset, 0) + min(max(limit, 1), 100)]
+        groups = f.groups[max(offset, 0):max(offset, 0) + min(max(limit, 1), 20)]  # names: about 0.12 s a spot on lab2
         archive, outlines = maps.get("detail"), dashboard.borders()
         out = []
         for g in groups:

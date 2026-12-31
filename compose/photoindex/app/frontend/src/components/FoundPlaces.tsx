@@ -1,8 +1,8 @@
 import { Check, EyeOff, Lock, MapPin, Merge, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Problem } from "@/components/ui";
-import { ApiError, post } from "@/lib/api";
+import { ApiError, post, request } from "@/lib/api";
 import { fmt } from "@/lib/hooks";
 
 export type Name = { name: string; why: string; kind?: string; join?: number; metres?: number };
@@ -40,9 +40,17 @@ function span(g: Group) {
  * is one), the most photos first, each with a few of its photos and names to give it. Saved, it is a circle:
  * its photos keep their own GPS and are at it, as are the ones taken there later. */
 export function FoundPlaces({ data, onSaved }: { data: Found | null; onSaved: (text: string) => void }) {
-  const [shown, setShown] = useState(PAGE);
+  // The first ones come with the page; more are asked 5 at a time (each spot's names read from lab2's map).
+  const [more, setMore] = useState<Group[]>([]);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => setMore([]), [data]);
   if (!data || data.groups.length === 0) return null;
   const done = (text: string) => onSaved(text);
+  const groups = [...data.groups, ...more];
+  const next = async () => {
+    setAsking(true);
+    try { const r = await request<Found>(`/places/found?offset=${groups.length}&limit=${PAGE}`); setMore([...more, ...r.groups]); } catch { /* the button stays */ } finally { setAsking(false); }
+  };
   return (
     <section className="found-places" aria-labelledby="found-h">
       <div className="found-head">
@@ -52,10 +60,10 @@ export function FoundPlaces({ data, onSaved }: { data: Found | null; onSaved: (t
           Names come from the folders and lab2&apos;s own map; nothing is asked of another server.</p>
       </div>
       <ul className="found-list">
-        {data.groups.slice(0, shown).map((g) => <FoundRow key={g.key} g={g} onDone={done} />)}
+        {groups.map((g) => <FoundRow key={g.key} g={g} onDone={done} />)}
       </ul>
-      {data.groups.length > shown && <button type="button" className="btn small" onClick={() => setShown(shown + PAGE)}>Show {fmt(Math.min(PAGE, data.groups.length - shown))} more spots</button>}
-      {data.groups_total > data.groups.length && data.groups.length <= shown && <p className="sub">The {fmt(data.groups.length)} with the most photos are shown; name some and the next ones come up.</p>}
+      {data.groups_total > groups.length && <button type="button" className="btn small" onClick={() => void next()} disabled={asking} aria-busy={asking}>
+        {asking ? "Reading lab2's map…" : `Show ${fmt(Math.min(PAGE, data.groups_total - groups.length))} more of the ${fmt(data.groups_total - groups.length)} left`}</button>}
     </section>
   );
 }

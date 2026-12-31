@@ -44,7 +44,7 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
   const mapBox = useRef<HTMLDivElement>(null);
   const [found, setFound] = useState<Found | null>(null);
   const load = () => {
-    request<Found>("/places/found?limit=100").then(setFound, () => undefined);
+    request<Found>("/places/found?limit=5").then(setFound, () => undefined);
     return request<Place[]>("/saved-places?q=").then((all) => setPlaces(all.sort((a, b) => a.name.localeCompare(b.name))), (e) => setProblem(said(e)));
   };
   const counts = useMemo(() => new Map((found?.saved ?? []).map((x) => [x.id, x])), [found]);
