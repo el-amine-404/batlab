@@ -136,7 +136,7 @@ def proper(name):
         # The names (up to the one with 's) as names, the words saying who they are small: Lina Rose's husband.
         words = " ".join(name.split())[:at].split()
         cut = next((i + 1 for i, w in enumerate(words) if w.lower().endswith(("'s", "’s"))), len(words))
-        said = [proper(w) for w in words[:cut]] + [w.lower() for w in words[cut:]]
+        said = [w.lower() if w.lower() == "and" else proper(w) for w in words[:cut]] + [w.lower() for w in words[cut:]]
         return " ".join(said + [NOT_KNOWN])
     return " ".join("-".join(_proper_part(p) for p in word.split("-")) for word in " ".join(name.split()).split(" "))
 
@@ -925,12 +925,38 @@ def _no_loop(tree, mine, links, new):
                               f"through {tree.name(p)}: check the relations.")
 
 
+RELATION_WORDS = {"child": ("son", "daughter", "child"), "parent": ("father", "mother", "parent"),
+                  "spouse": ("husband", "wife", "husband or wife"), "sibling": ("brother", "sister", "brother or sister")}
+
+
+def name_by_relation(tree, spec):
+    """The name of someone whose name isn't known, from their first relation, as the tree's others are written:
+    Karim's wife (name not known), Ahmed and Fatima's son (name not known). Renamed when the name is known."""
+    link = spec["links"][0]
+    names = []
+    for gid in link["of"] if isinstance(link["of"], list) else [link["of"]]:
+        p = tree.get(gid)
+        if not p:
+            raise Refused(f"{gid} is not in the family tree (any more): reload the page.")
+        given = (p["given"] or tree.name(p)).replace("*", "").strip()
+        if given.lower().endswith(NOT_KNOWN):
+            given = given[:-len(NOT_KNOWN)].strip()
+        names.append(given or p["gramps_id"])
+    word = RELATION_WORDS[link["relation"]][{"M": 0, "F": 1}.get(spec["sex"], 2)]
+    return f"{' and '.join(names)}'s {word} {NOT_KNOWN}"
+
+
 def plan(tree, spec, existing=None):
     """What adding the person would do: {steps (plain words), warnings, question (a choice to make first, or
     None: its link is question["link"]), work (what add() sends)}. Nothing is sent from here. existing: the Gramps
     id of someone already in the tree, to add relations to them (edit) rather than add a new person."""
     mine = tree.get(existing) if existing else None
-    spec = check(spec, names=not mine or bool(spec.get("given")))
+    spec = check(spec, names=False)
+    if not mine and not spec["given"]:
+        if not spec["links"]:
+            raise Refused("Give a first name, or how they are related to someone: without a name they are called by it "
+                          f"(Karim's wife {NOT_KNOWN}), to be renamed when it is known.")
+        spec["given"] = name_by_relation(tree, spec)
     new = display(spec["given"], spec["surname"]) if spec["given"] else tree.name(mine) if mine else ""
     if existing and not mine:
         raise Refused(f"{existing} is not in the family tree (any more): reload the page.")

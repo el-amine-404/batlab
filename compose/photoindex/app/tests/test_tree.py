@@ -141,6 +141,23 @@ class TreeTest(unittest.TestCase):
             with self.assertRaises(tree.Refused):
                 tree.letters_only(bad, "First name")
 
+    def test_no_name_known_they_are_called_by_their_relation(self):
+        def named(sex, link, answers=None):
+            planned = tree.plan(self.tree, {"given": "", "surname": "", "sex": sex, "links": [link], "answers": answers or {}})
+            return planned["work"]["spec"]["given"], " ".join(planned["steps"])
+        given, steps = named("F", {"relation": "spouse", "of": "I0003", "type": "Married"}, {"0": "f2"})
+        self.assertEqual(given, "Karim's wife (name not known)")
+        self.assertIn("New person Karim's wife (name not known)", steps)
+        self.assertEqual(tree.name_state(given), "temporary")  # marked, never written into the photos
+        given, _ = named("M", {"relation": "child", "of": ["I0001", "I0002"]})
+        self.assertEqual(given, "Ahmed and Fatima's son (name not known)")
+        self.assertEqual(tree.proper(given), given)  # as it is when edited later
+        given, _ = named("U", {"relation": "sibling", "of": "I0004"})
+        self.assertEqual(given, "Salma's brother or sister (name not known)")  # the * of a name not sure left out
+        with self.assertRaises(tree.Refused) as said:
+            tree.plan(self.tree, {"given": "", "surname": "", "sex": "M", "links": []})
+        self.assertIn("how they are related", str(said.exception))
+
     def test_checks_a_family_name_from_the_father_and_years_that_cannot_be(self):
         self.c.execute("UPDATE tree_people SET surname = '' WHERE gramps_id IN ('I0004', 'I0005', 'I0008')")
         self.c.execute("UPDATE tree_people SET birth = '1945' WHERE gramps_id = 'I0004'")

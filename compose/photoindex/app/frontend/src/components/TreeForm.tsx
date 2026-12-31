@@ -84,6 +84,11 @@ export function words(sex: Sex) {
     : sex === "M" ? { child: "Son of", parent: "Father of", spouse: "Husband of", sibling: "Brother of" }
     : { child: "Child of", parent: "Father or mother of", spouse: "Husband or wife of", sibling: "Brother or sister of" };
 }
+const NOT_KNOWN = "(name not known)";
+const RELATION_WORDS: Record<Relation, [string, string, string]> = {
+  child: ["son", "daughter", "child"], parent: ["father", "mother", "parent"],
+  spouse: ["husband", "wife", "husband or wife"], sibling: ["brother", "sister", "brother or sister"],
+};
 export const ICON: Record<Relation, typeof Baby> = { child: Baby, parent: Users, spouse: Heart, sibling: UsersRound };
 
 /** A name as named here, for the form: * left out (said in the note instead), a word with digits as the nickname. */
@@ -359,7 +364,8 @@ export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCance
 
   const errors = useMemo(() => {
     const e: Record<string, string | null> = {
-      given: nameProblem(given, "First name", { required: true }),
+      // Someone new whose name isn't known: called by their first relation (byRelation), renamed later.
+      given: nameProblem(given, "First name", { required: !!target || !links.some((l) => l.of.length) }),
       surname: nameProblem(surname, "Family name"),
       nickname: nameProblem(nickname, "Also called", { digits: true }),
       sex: !sex ? "Choose woman, man or not known" : links.some((l) => l.relation === "parent") && sex === "U" ? "A parent goes in the mother's or the father's place: choose woman or man" : null,
@@ -368,7 +374,22 @@ export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCance
     };
     for (const l of links) e[`link-${l.id}`] = l.of.length ? null : `${words(sex)[l.relation]}: search and pick the person in the family tree`;
     return e;
-  }, [given, surname, nickname, sex, birth, alive, death, links]);
+  }, [given, surname, nickname, sex, birth, alive, death, links, target]);
+  // The name the server gives someone new left without one (tree.py name_by_relation), shown before adding.
+  const byRelation = useMemo(() => {
+    const l = links.find((x) => x.of.length);
+    if (target || !l) return null;
+    const names = l.of.map((c) => {
+      let g = (tree.people.find((x) => x.id === c.id)?.given || c.name).replace(/\*/g, "").trim();
+      if (g.toLowerCase().endsWith(NOT_KNOWN)) g = g.slice(0, -NOT_KNOWN.length).trim();
+      return g || c.id;
+    });
+    const word = RELATION_WORDS[l.relation][sex === "M" ? 0 : sex === "F" ? 1 : 2];
+    return `${names.join(" and ")}'s ${word} ${NOT_KNOWN}`;
+  }, [links, sex, target, tree.people]);
+  const givenHint = target || given.trim() ? undefined
+    : byRelation ? `Not known? Leave it empty: they are added as “${byRelation}”, to rename when you know it`
+    : "Not known? Leave it empty and say below how they are related: they are named by it";
   const shown = (k: string) => (showAll || touched[k] ? errors[k] : null);
   const failing = Object.entries(errors).filter(([, v]) => v) as [string, string][];
   const FIELD: Record<string, string> = { given: "tf-given", surname: "tf-surname", nickname: "tf-nickname", sex: "tf-sex-F", birth: "tf-birth-year", death: "tf-death-year" };
@@ -425,9 +446,10 @@ export function AddToTree({ tree, link, name = "", edit, relate, onDone, onCance
       <section className="tf-section" aria-labelledby="tf-who">
         <h3 id="tf-who"><UserRound size={17} aria-hidden />Who</h3>
         <div className="tf-row">
-          <Field id="tf-given" label="First name" error={shown("given")}>
+          <Field id="tf-given" label="First name" hint={givenHint} error={shown("given")}>
             <input id="tf-given" value={given} onChange={(e) => changed(setGiven)(e.target.value)} onBlur={touch("given")} maxLength={80} autoComplete="off" spellCheck={false}
-              aria-invalid={!!shown("given")} aria-describedby={shown("given") ? "tf-given-error" : undefined} />
+              placeholder={byRelation && !given.trim() ? byRelation : undefined}
+              aria-invalid={!!shown("given")} aria-describedby={`${givenHint ? "tf-given-hint" : ""}${shown("given") ? " tf-given-error" : ""}`.trim() || undefined} />
           </Field>
           <Field id="tf-surname" label="Family name (optional)" hint={familyNames.length ? "Pick one the tree has, or write a new one" : undefined} error={shown("surname")}>
             <Combo id="tf-surname" value={surname} onChange={changed(setSurname)} onBlur={touch("surname")} maxLength={80} alike={alikeName}
