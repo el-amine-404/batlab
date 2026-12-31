@@ -1,51 +1,138 @@
-import { Check, EyeOff, Lock, MapPin, Merge, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import "@/styles/found.css";
+import { Check, ChevronDown, EyeOff, Globe, Images, Lock, Map as MapIcon, MapPin, Merge, Sparkles } from "lucide-react";
+import { Suspense, lazy, useEffect, useState } from "react";
 
 import { Problem } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
-import { fmt } from "@/lib/hooks";
+import { fmt, type Palette } from "@/lib/hooks";
+
+const PinMap = lazy(() => import("@/components/PinMap"));
 
 export type Name = { name: string; why: string; kind?: string; join?: number; metres?: number };
 export type Group = {
-  key: string; lat: number; lon: number; radius_m: number; photos: number; by_hand: number; days: number;
-  first: string | null; last: string | null; folders: { path: string; photos: number }[]; previews: number[]; names: Name[];
+  key: string; lat: number; lon: number; spread_m: number; photos: number; by_hand: number; days: number; town?: string;
+  first: string | null; last: string | null; folders: { path: string; photos: number }[]; previews: number[]; names: Name[]; points: [number, number][];
 };
-export type SavedCount = { id: number; name: string; photos: number; radius_m: number; previews: number[] };
-export type Found = { saved: SavedCount[]; groups: Group[]; groups_total: number; in_groups: number; lone: number; radius_m: number };
+export type SavedCount = { id: number; name: string; photos: number; previews: number[]; near: number; near_previews: number[] };
+export type Found = { saved: SavedCount[]; groups: Group[]; groups_total: number; in_groups: number; near_total: number; lone: number; spot_m: number; near_m: number };
+type Hit = { name: string; about: string; metres: number };
+type Online = { address: string; town: string; osm: Hit[]; wikidata: Hit[]; problems: string[] };
+type Mine = { id: number; name: string; lat: number; lon: number };
 
-const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
+export const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
 const PAGE = 5;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const day = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
 
 export const photosAt = (at: string, name: string) => `#/photos?at=${encodeURIComponent(at)}&atname=${encodeURIComponent(name)}`;
+const metres = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =>
+  Math.hypot((b.lat - a.lat) * 111320, (b.lon - a.lon) * 111320 * Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180));
 
-/** A few of the photos taken there, and a link to all of them. */
-export function Previews({ ids, total, at, name }: { ids: number[]; total: number; at: string; name: string }) {
-  if (!ids.length) return null;
+/** When: one day, days of one month, or years. */
+export function when(first: string | null, last: string | null) {
+  if (!first) return "";
+  if (!last || first === last) return day(first);
+  if (first.slice(0, 7) === last.slice(0, 7)) return `${Number(first.slice(8, 10))}–${day(last)}`;
+  return first.slice(0, 4) === last.slice(0, 4) ? `${day(first).replace(/ \d{4}$/, "")} – ${day(last)}` : `${first.slice(0, 4)} – ${last.slice(0, 4)}`;
+}
+
+/** A few of the photos; a tap opens them all in the card. */
+export function Previews({ ids, total, onOpen, open }: { ids: number[]; total: number; onOpen: () => void; open: boolean }) {
+  if (!ids.length) return <span className="found-previews none" aria-hidden />;
   const more = total - ids.length;
   return (
-    <a className="found-previews" href={photosAt(at, name)} title={`See the ${fmt(total)} photos taken at ${name}`}>
+    <button type="button" className="found-previews" onClick={onOpen} aria-expanded={open} title={`See the ${fmt(total)} photos here`}>
       {ids.map((id) => <img key={id} src={`/api/v1/files/${id}/thumb.jpg`} alt="" loading="lazy" decoding="async" width={64} height={64} />)}
       {more > 0 && <span className="found-more">+{fmt(more)}</span>}
-    </a>
+    </button>
   );
 }
 
-function span(g: Group) {
-  if (!g.first) return "";
-  const y = (d: string) => d.slice(0, 4);
-  return g.first === g.last ? g.first : y(g.first) === y(g.last ?? "") ? `${g.first} – ${g.last?.slice(5)}` : `${y(g.first)} – ${y(g.last ?? "")}`;
+/** The photos of a spot, each ticked (all of them at first, those not shown too): untick the ones taken
+ * elsewhere. onIds: the ticked ids, or null for all of them. */
+export function PhotoPick({ at, total, label, onIds }: { at: string; total: number; label: string; onIds?: (ids: number[] | null) => void }) {
+  const [files, setFiles] = useState<{ id: number; name: string; date: string | null }[]>([]);
+  const [all, setAll] = useState<number[]>([]);
+  const [off, setOff] = useState<Set<number>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const page = (offset: number) => {
+    setBusy(true);
+    request<{ files: { id: number; name: string; date: string | null }[] }>(`/library/files?at=${encodeURIComponent(at)}&sort=date&offset=${offset}&limit=48`)
+      .then((r) => setFiles((old) => (offset ? [...old, ...r.files] : r.files)), () => undefined).finally(() => setBusy(false));
+  };
+  useEffect(() => {
+    setOff(new Set()); page(0);
+    if (onIds) request<{ ids: number[] }>(`/library/files?at=${encodeURIComponent(at)}&limit=0`).then((r) => setAll(r.ids), () => undefined);
+  }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onIds?.(off.size ? all.filter((i) => !off.has(i)) : null); }, [off, all]); // eslint-disable-line react-hooks/exhaustive-deps
+  const flip = (id: number) => { const n = new Set(off); if (n.has(id)) n.delete(id); else n.add(id); setOff(n); };
+  return (
+    <div className="found-photos">
+      <p className="found-photos-head"><b>{onIds ? `${fmt(total - off.size)} of ${fmt(total)} picked` : `${fmt(total)} photos`}</b>
+        {onIds && <span className="sub">untick the ones taken elsewhere</span>}
+        <a className="link-btn" href={photosAt(at, label)} target="_blank" rel="noopener">Open them in Photos (new tab)</a></p>
+      <ul className="found-grid">
+        {files.map((f) => (
+          <li key={f.id} className={off.has(f.id) ? "off" : undefined}>
+            <label title={`${f.name}${f.date ? `, ${f.date}` : ""}`}>
+              <img src={`/api/v1/files/${f.id}/thumb.jpg`} alt="" loading="lazy" decoding="async" width={96} height={96} />
+              {onIds && <input type="checkbox" checked={!off.has(f.id)} onChange={() => flip(f.id)} aria-label={`${f.name}: taken here`} />}
+            </label>
+          </li>
+        ))}
+      </ul>
+      {files.length < total && <button type="button" className="btn small ghost" disabled={busy} onClick={() => page(files.length)}>Show {fmt(Math.min(48, total - files.length))} more</button>}
+    </div>
+  );
 }
 
-/** Places: the spots the photos were taken at that no saved place takes in, grouped (a home whose GPS wanders
- * is one), the most photos first, each with a few of its photos and names to give it. Saved, it is a circle:
- * its photos keep their own GPS and are at it, as are the ones taken there later. */
-export function FoundPlaces({ data, onSaved }: { data: Found | null; onSaved: (text: string) => void }) {
-  // The first ones come with the page; more are asked 5 at a time (each spot's names read from lab2's map).
+/** Names for a point: those given (folders, lab2's map), then, only when asked, the internet's. */
+export function NameChips({ local, lat, lon, chosen, onChoose, onlineUrl }: {
+  local: { name: string; why: string; kind?: string }[]; lat: number; lon: number; chosen: string; onChoose: (n: string, kind?: string) => void; onlineUrl?: string;
+}) {
+  const [online, setOnline] = useState<Online | "asking" | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const ask = async () => {
+    setOnline("asking"); setProblem(null);
+    try {
+      const r = await request<{ online: Online }>(onlineUrl ?? `/places/found/online?lat=${lat}&lon=${lon}`);
+      setOnline(r.online);
+    } catch (e) { setOnline(null); setProblem(said(e)); }
+  };
+  const hits = online && online !== "asking" ? [...online.osm, ...online.wikidata].filter((h, i, a) => h.name && a.findIndex((x) => x.name === h.name) === i) : [];
+  const chip = (n: { name: string; why: string; kind?: string }) => (
+    <button key={n.name} type="button" className={`found-name-chip${chosen === n.name ? " on" : ""}`} aria-pressed={chosen === n.name} onClick={() => onChoose(n.name, n.kind)}>
+      <span>{n.name}</span><span className="sub">{n.why}</span></button>
+  );
+  return (
+    <div className="found-names-box">
+      <p className="found-label">Suggested names <span className="sub">from the folder and lab2&apos;s own map: tap one to use it</span></p>
+      <div className="found-names">{local.length ? local.map(chip) : <span className="sub">None from the folder or the map.</span>}</div>
+      {online === null && (
+        <button type="button" className="btn small ghost found-online" onClick={() => void ask()} title="Asks OpenStreetMap and Wikipedia what is at this point">
+          <Globe size={14} aria-hidden />Look it up on the internet</button>
+      )}
+      {online === null && <span className="sub">Sends only this point to OpenStreetMap and Wikipedia, nothing else.</span>}
+      {online === "asking" && <p className="sub">Asking OpenStreetMap and Wikipedia…</p>}
+      {online && online !== "asking" && (<>
+        <p className="found-label">From the internet <span className="sub">OpenStreetMap and Wikipedia{online.address ? `: ${online.address}` : ""}</span></p>
+        <div className="found-names">{hits.length ? hits.map((h) => chip({ name: h.name, why: `${h.about || "a place"}${h.metres ? `, ${fmt(h.metres)} m` : ""}` }))
+          : <span className="sub">Nothing named there.</span>}</div>
+        {online.problems.length > 0 && <p className="sub">{online.problems.join(" ")}</p>}
+      </>)}
+      {problem && <Problem text={problem} />}
+    </div>
+  );
+}
+
+/** Places: the spots the photos were taken at that none of your places is near, grouped (a home whose GPS
+ * wanders is one), the most photos first. Saved, a spot is one point and its photos are set to it. */
+export function FoundPlaces({ data, mine, dark, p, onSaved }: { data: Found | null; mine: Mine[]; dark: boolean; p: Palette; onSaved: (text: string) => void }) {
   const [more, setMore] = useState<Group[]>([]);
   const [asking, setAsking] = useState(false);
+  const [open, setOpen] = useState(true);
   useEffect(() => setMore([]), [data]);
   if (!data || data.groups.length === 0) return null;
-  const done = (text: string) => onSaved(text);
   const groups = [...data.groups, ...more];
   const next = async () => {
     setAsking(true);
@@ -53,72 +140,102 @@ export function FoundPlaces({ data, onSaved }: { data: Found | null; onSaved: (t
   };
   return (
     <section className="found-places" aria-labelledby="found-h">
-      <div className="found-head">
-        <h2 id="found-h"><Sparkles size={17} aria-hidden />Found in your photos, not named yet<span className="n">{fmt(data.groups_total)}</span></h2>
-        <p className="sub">{fmt(data.in_groups)} photos were taken at {fmt(data.groups_total)} spots that none of your places takes in. Photos within {data.radius_m} m of each other are one spot
-          (a phone&apos;s GPS wanders round a house). Name one to save it: its photos keep their own GPS and are at that place, as are the ones taken there later.
-          Names come from the folders and lab2&apos;s own map; nothing is asked of another server.</p>
-      </div>
-      <ul className="found-list">
-        {groups.map((g) => <FoundRow key={g.key} g={g} onDone={done} />)}
-      </ul>
-      {data.groups_total > groups.length && <button type="button" className="btn small" onClick={() => void next()} disabled={asking} aria-busy={asking}>
-        {asking ? "Reading lab2's map…" : `Show ${fmt(Math.min(PAGE, data.groups_total - groups.length))} more of the ${fmt(data.groups_total - groups.length)} left`}</button>}
+      <button type="button" className="found-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <Sparkles size={18} aria-hidden />
+        <span className="found-head-text"><h2 id="found-h">Spots in your photos with no name yet <span className="n">{fmt(data.groups_total)}</span></h2>
+          <span className="sub">{fmt(data.in_groups)} photos, taken where none of your places is. Photos within {data.spot_m} m of each other are one spot.</span></span>
+        <ChevronDown size={18} aria-hidden className={`found-chev${open ? " turned" : ""}`} />
+      </button>
+      {open && (<>
+        <ul className="found-list">{groups.map((g) => <FoundCard key={g.key} g={g} mine={mine} dark={dark} p={p} onDone={onSaved} />)}</ul>
+        {data.groups_total > groups.length && <button type="button" className="btn small found-next" onClick={() => void next()} disabled={asking} aria-busy={asking}>
+          {asking ? "Reading lab2's map…" : `Show ${fmt(Math.min(PAGE, data.groups_total - groups.length))} more of the ${fmt(data.groups_total - groups.length)} left`}</button>}
+      </>)}
     </section>
   );
 }
 
-function FoundRow({ g, onDone }: { g: Group; onDone: (text: string) => void }) {
+function FoundCard({ g, mine, dark, p, onDone }: { g: Group; mine: Mine[]; dark: boolean; p: Palette; onDone: (text: string) => void }) {
   const first = g.names.find((n) => !n.join);
   const [name, setName] = useState(first?.name ?? "");
   const [priv, setPriv] = useState(first?.kind === "home");
-  const [radius, setRadius] = useState(g.radius_m + 15);
+  const [point, setPoint] = useState({ lat: g.lat, lon: g.lon });
+  const [moved, setMoved] = useState(false);
+  const [show, setShow] = useState<"map" | "photos" | null>(null);
+  const [ids, setIds] = useState<number[] | null>(null);
+  const [join, setJoin] = useState<number | "">(g.names.find((n) => n.join)?.join ?? "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const join = g.names.find((n) => n.join);
+  const count = ids ? ids.length : g.photos;
+  const near = mine.map((m) => ({ ...m, d: metres(m, g) })).sort((a, b) => a.d - b.d);
   const act = async (what: () => Promise<string>) => {
     setBusy(true); setProblem(null);
     try { onDone(await what()); } catch (e) { setProblem(said(e)); setBusy(false); }
   };
   const save = () => act(async () => {
-    const made = await post<{ id: number; name: string; photos: number }>("/places/found/save", { key: g.key, name, private: priv, radius_m: radius, kind: priv ? "home" : "" });
-    return `Saved ${made.name}: its ${fmt(made.photos)} photos are at it.`;
+    const made = await post<{ name: string; photos: number }>("/places/found/save", { key: g.key, name: name.trim(), private: priv, kind: priv ? "home" : "", ...point, ...(ids ? { ids } : {}) });
+    return `Saved ${made.name}; its ${fmt(made.photos)} photos are set to it. History can undo it.`;
   });
-  const folder = g.folders[0]?.path ?? "";
+  const add = () => act(async () => {
+    const r = await post<{ name: string; photos: number }>(`/places/${join}/assign`, { from: `g${g.key}`, ...(ids ? { ids } : {}) });
+    return `${fmt(r.photos)} photos set to ${r.name}. History can undo it.`;
+  });
   return (
-    <li className="found-row">
-      <Previews ids={g.previews} total={g.photos} at={`g${g.key}`} name={name || "this spot"} />
-      <div className="found-body">
-        <p className="found-facts"><b>{fmt(g.photos)} photos</b>{g.days > 1 ? ` on ${fmt(g.days)} days` : ""}{span(g) ? ` · ${span(g)}` : ""}
-          {g.by_hand === g.photos ? " · placed by hand" : g.by_hand ? ` · ${fmt(g.by_hand)} placed by hand` : " · from the camera's GPS"}
-          <span className="sub"> · within {g.radius_m} m</span></p>
-        {folder && <p className="sub found-folder" title={g.folders.map((f) => `${f.path} (${f.photos})`).join("\n")}>{folder}{g.folders.length > 1 ? ` and ${g.folders.length - 1} more folders` : ""}</p>}
-        {g.names.length > 0 && (
-          <div className="found-names" role="group" aria-label="Names to give it">
-            {g.names.map((n) => n.join
-              ? <button key={n.name} type="button" className="fchip join" disabled={busy} title={n.why}
-                onClick={() => void act(async () => { const r = await post<{ name: string; radius_m: number }>("/places/found/join", { key: g.key, place: n.join }); return `${r.name} now takes them in (within ${r.radius_m} m).`; })}>
-                <Merge size={13} aria-hidden />Part of {n.name}<span className="sub"> · {n.metres} m</span></button>
-              : <button key={n.name} type="button" className={`fchip${name === n.name ? " on" : ""}`} title={n.why} aria-pressed={name === n.name}
-                onClick={() => { setName(n.name); if (n.kind === "home") setPriv(true); }}>{n.name}</button>)}
+    <li className="found-card">
+      <div className="found-top">
+        <Previews ids={g.previews} total={g.photos} open={show === "photos"} onOpen={() => setShow(show === "photos" ? null : "photos")} />
+        <div className="found-what">
+          <p className="found-title"><b>{fmt(g.photos)} photos</b>{g.town ? <span> in {g.town}</span> : null}</p>
+          <p className="sub">{[when(g.first, g.last), g.days > 1 ? `${fmt(g.days)} days` : "",
+            g.by_hand === g.photos ? "placed by hand" : g.by_hand ? `${fmt(g.by_hand)} placed by hand, the others by the camera` : "the camera's GPS",
+            `spread over ${fmt(g.spread_m)} m`].filter(Boolean).join(" · ")}</p>
+          <p className="sub found-folder">{g.folders.map((f) => f.path).join(" · ")}</p>
+          <div className="found-toggles">
+            <button type="button" className={`btn small${show === "map" ? " primary" : ""}`} aria-expanded={show === "map"} onClick={() => setShow(show === "map" ? null : "map")}><MapIcon size={14} aria-hidden />Map</button>
+            <button type="button" className={`btn small${show === "photos" ? " primary" : ""}`} aria-expanded={show === "photos"} onClick={() => setShow(show === "photos" ? null : "photos")}><Images size={14} aria-hidden />Photos ({fmt(count)})</button>
+          </div>
+        </div>
+      </div>
+      {show === "map" && (
+        <div className="found-map">
+          <Suspense fallback={<span className="pin-map pic-wait" />}>
+            <PinMap pin={{ ...point, error_m: 10 }} dots={g.points} dark={dark} p={p} label="Map: the photos' points, and the place's pin" onPick={(lat, lon) => { setPoint({ lat, lon }); setMoved(true); }} />
+          </Suspense>
+          <p className="sub">The small dots are where each photo says it was taken; the pin is where the place will be.
+            {moved ? ` Moved to ${point.lat.toFixed(6)}, ${point.lon.toFixed(6)}.` : " Click or drag it to the exact spot (the door of the house, the lighthouse)."}</p>
+        </div>
+      )}
+      {show === "photos" && <PhotoPick at={`g${g.key}`} total={g.photos} label={name || "this spot"} onIds={setIds} />}
+      <div className="found-steps">
+        <div className="found-step">
+          <p className="found-step-title">Save it as a new place</p>
+          <NameChips local={g.names.filter((n) => !n.join)} lat={point.lat} lon={point.lon} chosen={name} onChoose={(n, kind) => { setName(n); if (kind === "home") setPriv(true); }} />
+          <div className="found-do">
+            <input className="found-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Its name: Home in …, Cap …" maxLength={80} aria-label="The place's name"
+              onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) void save(); }} />
+            <label className="found-check" title="A home: only its town and country go into the photos"><input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} /><Lock size={13} aria-hidden />Private (a home)</label>
+            <button type="button" className="btn small primary" disabled={busy || !name.trim() || count === 0} onClick={() => void save()}><Check size={14} aria-hidden />Save, set {fmt(count)} photos to it</button>
+          </div>
+        </div>
+        {near.length > 0 && (
+          <div className="found-step">
+            <p className="found-step-title">Or add them to one of your places</p>
+            <div className="found-do">
+              <select className="found-select" value={join} onChange={(e) => setJoin(e.target.value ? Number(e.target.value) : "")} aria-label="One of your places">
+                <option value="">Pick one of your places (nearest first)…</option>
+                {near.map((m) => <option key={m.id} value={m.id}>{m.name} · {m.d < 1000 ? `${fmt(Math.round(m.d))} m` : `${fmt(Math.round(m.d / 1000))} km`} away</option>)}
+              </select>
+              <button type="button" className="btn small" disabled={busy || join === "" || count === 0} onClick={() => void add()}><Merge size={14} aria-hidden />Set {fmt(count)} photos to it</button>
+            </div>
           </div>
         )}
-        <div className="found-do">
-          <label className="found-name"><span className="sr-only">Its name</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Its name: Home in …, Cap …" maxLength={80}
-              onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) void save(); }} /></label>
-          <label className="found-check" title="A home: only its town and country go into the photos"><input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} /><Lock size={13} aria-hidden />Private</label>
-          <label className="found-radius" title="How far round it a photo is at it">within
-            <select value={radius} onChange={(e) => setRadius(Number(e.target.value))}>
-              {[...new Set([25, 40, 60, 100, 150, 250, 500, radius])].sort((a, b) => a - b).map((r) => <option key={r} value={r}>{r} m</option>)}
-            </select></label>
-          <button type="button" className="btn small primary" disabled={busy || !name.trim()} onClick={() => void save()}><Check size={14} aria-hidden />Save as a place</button>
-          <button type="button" className="btn small ghost" disabled={busy} title="A road, a stop on the way: not offered again"
-            onClick={() => void act(async () => { await post("/places/found/dismiss", { key: g.key }); return "That spot won't be offered again."; })}><EyeOff size={14} aria-hidden />Not a place</button>
-        </div>
-        {join && <p className="sub"><MapPin size={12} aria-hidden /> {join.why}.</p>}
-        {problem && <Problem text={problem} />}
+        <p className="sub found-note"><MapPin size={12} aria-hidden /> Each photo then has the place&apos;s point, exactly. What it had stays in its own history of places, and History can undo it. Written into the files in step 7.</p>
       </div>
+      <div className="found-foot">
+        <button type="button" className="btn small ghost" disabled={busy} title="A road, a stop on the way: not offered again"
+          onClick={() => void act(async () => { await post("/places/found/dismiss", { key: g.key }); return "That spot won't be offered again."; })}><EyeOff size={14} aria-hidden />Not a place: hide it</button>
+      </div>
+      {problem && <Problem text={problem} />}
     </li>
   );
 }

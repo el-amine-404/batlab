@@ -43,10 +43,16 @@ function circle(pin: Pin) {
 /** How near to show a place known within so many metres. */
 const zoomFor = (m: number | null) => (!m || m < 50 ? 17 : m < 300 ? 16 : m < 1500 ? 14 : m < 6000 ? 12 : m < 60000 ? 9 : 6);
 
-function style(dark: boolean, p: Palette, pin: Pin | null, cone: Cone | null | undefined, layer: Layer): StyleSpecification {
+type Dots = [number, number][];
+const dotsOf = (dots: Dots | undefined) => ({ type: "FeatureCollection" as const,
+  features: (dots ?? []).map(([lat, lon]) => ({ type: "Feature" as const, properties: {}, geometry: { type: "Point" as const, coordinates: [lon, lat] } })) });
+
+function style(dark: boolean, p: Palette, pin: Pin | null, cone: Cone | null | undefined, layer: Layer, dots?: Dots): StyleSpecification {
   return baseStyle(dark, {
-    sources: { sure: { type: "geojson", data: pin ? circle(pin) : NONE }, cone: { type: "geojson", data: pin && cone ? wedge(pin, cone) : NONE } },
+    sources: { sure: { type: "geojson", data: pin ? circle(pin) : NONE }, cone: { type: "geojson", data: pin && cone ? wedge(pin, cone) : NONE },
+      dots: { type: "geojson", data: dotsOf(dots) } },
     layers: [
+      { id: "dots", type: "circle", source: "dots", paint: { "circle-radius": 4, "circle-color": p.acc2, "circle-opacity": 0.75, "circle-stroke-color": dark ? "#000" : "#fff", "circle-stroke-width": 1 } },
       { id: "cone-fill", type: "fill", source: "cone", paint: { "fill-color": p.acc, "fill-opacity": 0.22 } },
       { id: "cone-line", type: "line", source: "cone", paint: { "line-color": p.acc, "line-width": 1.5, "line-opacity": 0.8 } },
       { id: "sure-fill", type: "fill", source: "sure", paint: { "fill-color": p.acc2, "fill-opacity": 0.14 } },
@@ -55,8 +61,10 @@ function style(dark: boolean, p: Palette, pin: Pin | null, cone: Cone | null | u
   }, layer);
 }
 
-export default function PinMap({ pin, dark, p, onPick, nearZoom, cone, around }: {
+export default function PinMap({ pin, dark, p, onPick, nearZoom, cone, around, dots, label }: {
   pin: Pin | null; dark: boolean; p: Palette; onPick?: (lat: number, lon: number, zoom: number) => void; nearZoom?: number; cone?: Cone | null;
+  dots?: Dots; // the photos' own points, beside the pin (a spot found in them)
+  label?: string;
   around?: { lat: number; lon: number; zoom: number }; // where to look while there is no pin yet
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -72,7 +80,7 @@ export default function PinMap({ pin, dark, p, onPick, nearZoom, cone, around }:
   useEffect(() => {
     if (!box.current) return;
     const made = new maplibregl.Map({
-      container: box.current, style: style(dark, p, pin, cone, layerNow.current), attributionControl: { compact: true },
+      container: box.current, style: style(dark, p, pin, cone, layerNow.current, dots), attributionControl: { compact: true },
       center: pin ? [pin.lon, pin.lat] : around ? [around.lon, around.lat] : [2, 30], zoom: pin ? (nearZoom ?? zoomFor(pin.error_m)) : around?.zoom ?? 1.5, maxZoom: 19,
       dragRotate: false, pitchWithRotate: false, fadeDuration: 0,
     });
@@ -109,9 +117,9 @@ export default function PinMap({ pin, dark, p, onPick, nearZoom, cone, around }:
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
-    map.current?.setStyle(style(dark, p, pin, cone, layer));
+    map.current?.setStyle(style(dark, p, pin, cone, layer, dots));
     control.current?.update();
   }, [dark, p, layer]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <div ref={box} className="pin-map" role="region" aria-label={onPick ? "Map: click where it was taken" : "Map of where it was taken"} />;
+  return <div ref={box} className="pin-map" role="region" aria-label={label ?? (onPick ? "Map: click where it was taken" : "Map of where it was taken")} />;
 }

@@ -9,3 +9,8 @@
 .thumb .copy-on { position: absolute; right: 4px; top: 4px; opacity: 0; transition: opacity var(--duration-base); }
 .thumb:hover .copy-on, .thumb:focus-within .copy-on { opacity: 1; }
 .thumb .copy-on .icon-btn { background: var(--scrim); color: #fff; }
+.thumb { position: relative; }
+.thumb-pick { position: absolute; top: var(--space-1); left: var(--space-1); width: 20px; height: 20px; }
+.spot-to-place { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-xl); }
+.spot-to-place select, .spot-to-place input { font: inherit; min-height: 40px; padding: 0 var(--space-2); border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
+.spot-to-place-do { display: flex; gap: var(--space-2); }

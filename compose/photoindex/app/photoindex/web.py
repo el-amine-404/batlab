@@ -1537,54 +1537,92 @@ def create_app(settings, schedule=True) -> FastAPI:
             raise HTTPException(409, "Those photos' places changed: reload the page.")
         return hit
 
+    def to_place(c, ids, place, by):
+        """These photos set to a place of one's own: its point, how sure it is, its name (one change in the History;
+        each photo's history of places keeps what it had)."""
+        out = taken.set_place(c, sorted(ids), place["lat"], place["lon"], place.get("error_m") or taken.EXACT_M, "place",
+                              place["name"], by, place["id"])
+        myplaces.used(c, place["id"])
+        return out
+
     @api.get("/places/found", tags=["Where taken"])
     def places_found(offset: int = 0, limit: int = 5):
-        """Every place a photo was taken at: one's saved places with how many photos are in each (its circle, or
-        set to it by name) and a few of them, then the spots no saved place takes in, grouped (found.py), the most
-        photos first, each with names to give it from its folders and lab2's own map (nothing asked elsewhere)."""
+        """Every place a photo was taken at: one's saved places with the photos set to each and those near it set
+        to none (found.NEAR_M), a few of each, then the spots no saved place is near, grouped (found.py), the most
+        photos first, each with the points of its photos and names to give it from its folders and lab2's own map
+        (nothing asked elsewhere)."""
         f = kept_found()
         saved = []
         for p in f.places.values():
-            items = f.files_of(p["id"])
-            saved.append({"id": p["id"], "name": p["name"], "photos": len(items), "radius_m": round(found.radius_of(p)),
-                          "previews": found._spread(items) if items else []})
+            items, near = f.files_of(p["id"]), f.near.get(p["id"], [])
+            saved.append({"id": p["id"], "name": p["name"], "photos": len(items), "previews": found._spread(items) if items else [],
+                          "near": len(near), "near_previews": found._spread(near) if near else []})
         saved.sort(key=lambda p: -p["photos"])
-        groups = f.groups[max(offset, 0):max(offset, 0) + min(max(limit, 1), 20)]  # names: about 0.12 s a spot on lab2
+        groups = f.groups[max(offset, 0):max(offset, 0) + min(max(limit, 1), 20)]  # names: about 0.25 s a spot on lab2
         archive, outlines = maps.get("detail"), dashboard.borders()
         out = []
         for g in groups:
             if "names" not in g:  # once per group and snapshot: lab2's map is read for its middle
-                g["names"] = found.suggest(g, f.places.values(), address.at(g["lat"], g["lon"], archive, outlines))
+                where = address.at(g["lat"], g["lon"], archive, outlines)
+                g["names"] = found.suggest(g, f.places.values(), where)
+                g["town"] = ", ".join(x for x in (where.get("town") or where.get("village"), where.get("country")) if x)
             out.append({k: v for k, v in g.items() if k != "ids"})
         return {"saved": saved, "groups": out, "groups_total": len(f.groups), "in_groups": sum(g["photos"] for g in f.groups),
-                "lone": f.lone, "radius_m": found.RADIUS_M}
+                "near_total": sum(len(v) for v in f.near.values()), "lone": f.lone, "spot_m": found.RADIUS_M, "near_m": found.NEAR_M}
+
+    @api.get("/places/found/online", tags=["Where taken"])
+    def places_found_online(lat: float, lon: float):
+        """Names for a point from OpenStreetMap and Wikidata, asked only when this is called (lookup.around sends
+        the point, nothing else)."""
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise HTTPException(422, "That isn't a place on Earth.")
+        try:
+            return {"online": lookup.around(lat, lon)}
+        except lookup.Unreachable as error:
+            raise HTTPException(502, str(error)) from error
+
+    def wanted_ids(body, there):
+        """The photos picked of those there (all of them when none are said); never one from elsewhere."""
+        ids = body.get("ids")
+        if isinstance(ids, list):
+            there = there & {int(x) for x in ids if isinstance(x, int)}
+        if not there:
+            raise HTTPException(422, "Pick the photos first.")
+        return there
 
     @api.post("/places/found/save", tags=["Where taken"])
     def places_found_save(body: dict, who=Depends(gate.principal)):
-        """{key, name, private?, kind?, radius_m?}: a group found saved as a place of one's own, round its middle.
-        The photos keep their own GPS: they are at it because they are in its circle."""
+        """{key, name, lat?, lon?, private?, kind?, ids?}: a spot found saved as a place of one's own, at its middle or
+        the point given (put on the map), exact; its photos (or the ones picked) are set to it."""
         g = group_of(str(body.get("key") or ""))
-        radius = min(max(float(body.get("radius_m") or g["radius_m"] + 15), 15.0), 2000.0)
+        ids = wanted_ids(body, set(g["ids"]))
+        lat, lon = body.get("lat", g["lat"]), body.get("lon", g["lon"])
         private = body.get("private")
-        made = people_call(lambda c: myplaces.save(c, body.get("name"), g["lat"], g["lon"], min(radius, 50), who.name,
-                                                   None if private is None else bool(private), only_new=True,
-                                                   kind=str(body.get("kind") or ""), radius_m=radius))
-        return {**made, "photos": g["photos"]}
 
-    @api.post("/places/found/join", tags=["Where taken"])
-    def places_found_join(body: dict, who=Depends(gate.principal)):
-        """{key, place}: a group found is part of a place of one's own: its circle widened to take them in (2 km at
-        most); its point stays."""
-        g = group_of(str(body.get("key") or ""))
-        place = kept_found().places.get(int(body.get("place") or 0))
+        def work(c):
+            made = myplaces.save(c, body.get("name"), lat, lon, taken.EXACT_M, who.name, None if private is None else bool(private),
+                                 only_new=True, kind=str(body.get("kind") or ""))
+            place = {"id": made["id"], "name": made["name"], "lat": float(lat), "lon": float(lon), "error_m": taken.EXACT_M}
+            change = to_place(c, ids, place, who.name)
+            return {**made, "photos": len(ids), "change": getattr(change, "change", None)}
+        return people_call(work)
+
+    @api.post("/places/{place_id}/assign", tags=["Where taken"])
+    def places_assign(place_id: int, body: dict, who=Depends(gate.principal)):
+        """{ids, from?}: these photos set to a place of one's own (its point, exactly). from: where they were picked
+        (g<key> a spot found, n<id> those near a place): only those can be set so."""
+        place = kept_found().places.get(place_id)
         if not place:
             raise HTTPException(404, "No such place.")
-        far = found.metres(place["lat"], place["lon"], g["lat"], g["lon"]) + g["radius_m"]
-        if far > 2000:
-            raise HTTPException(422, f"Those photos are {far / 1000:.1f} km from {place['name']}: save them as a place of their own.")
-        radius = max(found.radius_of(place), far + 5)
-        people_call(lambda c: myplaces.update(c, place["id"], by=who.name, radius_m=radius))
-        return {"id": place["id"], "name": place["name"], "radius_m": round(radius), "photos": g["photos"]}
+        source = str(body.get("from") or "")
+        if source:
+            ids = wanted_ids(body, kept_found().ids_at(source[:40]))
+        else:
+            ids = {int(x) for x in body.get("ids") or [] if isinstance(x, int)}
+            if not ids:
+                raise HTTPException(422, "Pick the photos first.")
+        change = people_call(lambda c: to_place(c, ids, place, who.name))
+        return {"id": place_id, "name": place["name"], "photos": len(ids), "change": getattr(change, "change", None)}
 
     @api.post("/places/found/dismiss", tags=["Where taken"])
     def places_found_dismiss(body: dict, who=Depends(gate.principal)):

@@ -1,9 +1,10 @@
 import "@/styles/myplaces.css";
-import { Check, ChevronDown, Copy, Download, Lock, Pencil, Plus, Search, Upload, WandSparkles, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, Lock, Pencil, Plus, Search, Sparkles, Upload, WandSparkles, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 
 import { copyText } from "@/components/Actions";
-import { FoundPlaces, Previews, type Found } from "@/components/FoundPlaces";
+import { FoundPlaces, type Found } from "@/components/FoundPlaces";
+import { PlaceDetails } from "@/components/PlaceDetails";
 import { PlaceForm, type Place } from "@/components/PlaceForm";
 import { PlacesTabs } from "@/components/PlacesTabs";
 import { Problem, Skeleton } from "@/components/ui";
@@ -29,12 +30,13 @@ function about(x: Place, kinds: Catalogue | null) {
 /** #/my-places: one's own places (homes, a beach, a hotel), each of a kind with its fields and an address read
  * from lab2's map, named by its kind's rule; grouped (Homes · Testville…) and shown on the map. A tap on one
  * shows it on the map; the pencil changes it. All can be taken away as a file and brought back. */
-export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
+export function MyPlacesPage({ dark, p, tab = "mine" }: { dark: boolean; p: Palette; tab?: "mine" | "found" }) {
   const [places, setPlaces] = useState<Place[] | null>(null);
   const [kinds, setKinds] = useState<Catalogue | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [seen, setSeen] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState<number | null>(null);
   const [q, setQ] = useState("");
   const [importing, setImporting] = useState<{ text: string; preview: Imported } | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -92,11 +94,6 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
       `https://www.google.com/maps/search/?api=1&query=${x.lat.toFixed(6)},${x.lon.toFixed(6)}`].filter(Boolean).join("\n");
     try { await copyText(text); setNote(`Copied: ${x.name} (name, point, note and a map link).`); } catch { setProblem("The browser refused to copy."); }
   };
-  const see = (id: number) => {
-    setSeen(id);
-    const box = mapBox.current?.getBoundingClientRect();
-    if (box && (box.bottom < 80 || box.top > window.innerHeight)) mapBox.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
   const done = (text?: string, made?: { id: number; name: string }) => {
     setOpen(null); setAdding(false);
     if (text) setNote(text);
@@ -106,7 +103,14 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
   return (
     <main className="wrap">
       <section className="card my-places" aria-labelledby="places-h">
-        <PlacesTabs active="mine" count={places?.length} />
+        <PlacesTabs active={tab} count={places?.length} toName={found?.groups_total} />
+        {tab === "found" && (<>
+          {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
+          {!found && <Skeleton height={240} />}
+          {found && found.groups_total === 0 && <p className="empty">Every spot with photos is one of your places, or near one.</p>}
+          <FoundPlaces data={found} mine={places ?? []} dark={dark} p={p} onSaved={(text) => { setNote(text); void load(); }} />
+        </>)}
+        {tab === "mine" && (<>
         <div className="my-places-bar">
           <label className="tree-search-box my-places-q"><Search size={15} aria-hidden />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your places: a name, a street, a town" aria-label="Search your places" /></label>
@@ -120,6 +124,11 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
         </div>
         {problem && <Problem text={problem} />}
         {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
+        {found && found.groups_total > 0 && (
+          <p className="my-places-tidy-ask"><Sparkles size={16} aria-hidden />
+            <span>{fmt(found.in_groups)} photos were taken at {fmt(found.groups_total)} spots with no name yet{found.near_total ? `, and ${fmt(found.near_total)} near your places are set to none` : ""}.</span>
+            <a className="btn small" href="#/my-places?tab=found">Name them</a></p>
+        )}
         {places && unsorted > 0 && !tidying && (
           <p className="my-places-tidy-ask"><WandSparkles size={16} aria-hidden />
             <span>{unsorted === 1 ? "1 place has" : `${fmt(unsorted)} places have`} no kind yet: say what each is (a home, a beach…), read its address from lab2&apos;s map and name it by its kind.</span>
@@ -142,13 +151,12 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
           </div>
         )}
         {adding && places && <PlaceForm places={places} dark={dark} p={p} onDone={done} />}
-        <FoundPlaces data={found} onSaved={(text) => { setNote(text); void load(); }} />
         {!places && !problem && <Skeleton height={240} />}
         {places && places.length > 0 && (
           <div className="my-places-map" ref={mapBox}>
             <Suspense fallback={<span className="pin-map places-map pic-wait" />}>
               <PlacesMap places={shown} dark={dark} p={p} chosen={seen} onPick={(id) => {
-                setSeen(id);
+                setSeen(id); setExpanded(id);
                 window.setTimeout(() => document.getElementById(`my-place-${id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 80);
               }} />
             </Suspense>
@@ -165,24 +173,34 @@ export function MyPlacesPage({ dark, p }: { dark: boolean; p: Palette }) {
                 if (open === x.id) return <li key={x.id} className="my-place-slot"><PlaceForm place={x} places={places} dark={dark} p={p} onDone={done} /></li>;
                 const Icon = iconOf(x.icon);
                 return (
-                  <li key={x.id} id={`my-place-${x.id}`} className={`my-place${seen === x.id ? " seen" : ""}`}>
-                    <span className={`my-place-pin${x.private ? " private" : ""}`} role="img" aria-label={x.private ? "Private" : "Public"}><Icon size={17} aria-hidden /></span>
-                    <button type="button" className="my-place-main" onClick={() => see(x.id)} title="See it on the map" aria-pressed={seen === x.id}>
-                      <span className="my-place-name">{x.name}</span>
-                      {(about(x, kinds) || x.note) && <span className="my-place-note">{[about(x, kinds), x.note].filter(Boolean).join(" · ")}</span>}
-                      <span className="sub n">{x.private ? "Private" : "Public"}{x.used ? ` · used ${fmt(x.used)} ${x.used === 1 ? "time" : "times"}` : ""}
-                        {x.kind && !x.auto_name ? " · named by hand" : ""}
-                        {counts.has(x.id) ? ` · ${fmt(counts.get(x.id)?.photos ?? 0)} photos within ${counts.get(x.id)?.radius_m} m` : ""}</span>
-                    </button>
-                    {counts.get(x.id)?.photos ? <Previews ids={counts.get(x.id)?.previews.slice(0, 4) ?? []} total={counts.get(x.id)?.photos ?? 0} at={`p${x.id}`} name={x.name} /> : null}
-                    <button type="button" className="icon-btn" onClick={() => void copy(x)} aria-label={`Copy ${x.name}`} title="Copy its details: name, public or private, point, note and a map link"><Copy size={15} /></button>
-                    <button type="button" className="icon-btn" onClick={() => { setOpen(x.id); setAdding(false); }} aria-label={`Change ${x.name}`} title="Change it"><Pencil size={15} /></button>
+                  <li key={x.id} id={`my-place-${x.id}`} className={`my-place-item${expanded === x.id ? " open" : ""}${seen === x.id ? " seen" : ""}`}>
+                    <div className="my-place">
+                      <span className={`my-place-pin${x.private ? " private" : ""}`} role="img" aria-label={x.private ? "Private" : "Public"}><Icon size={17} aria-hidden /></span>
+                      <button type="button" className="my-place-main" onClick={() => { setExpanded(expanded === x.id ? null : x.id); setSeen(x.id); }} aria-expanded={expanded === x.id}
+                        title="Open it: its map, its photos, the photos near it, better names">
+                        <span className="my-place-name">{x.name}</span>
+                        {(about(x, kinds) || x.note) && <span className="my-place-note">{[about(x, kinds), x.note].filter(Boolean).join(" · ")}</span>}
+                        <span className="sub n">{x.private ? "Private" : "Public"} · {fmt(counts.get(x.id)?.photos ?? 0)} {counts.get(x.id)?.photos === 1 ? "photo" : "photos"}
+                          {counts.get(x.id)?.near ? <b className="my-place-near"> · {fmt(counts.get(x.id)?.near ?? 0)} near it to set</b> : null}
+                          {x.kind && !x.auto_name ? " · named by hand" : ""}</span>
+                      </button>
+                      {counts.get(x.id)?.previews.length ? (
+                        <span className="my-place-thumbs" aria-hidden>{counts.get(x.id)?.previews.slice(0, 3).map((id) => <img key={id} src={`/api/v1/files/${id}/thumb.jpg`} alt="" loading="lazy" width={44} height={44} />)}</span>
+                      ) : null}
+                      <button type="button" className="icon-btn" onClick={() => void copy(x)} aria-label={`Copy ${x.name}`} title="Copy its details: name, public or private, point, note and a map link"><Copy size={15} /></button>
+                      <button type="button" className="icon-btn" onClick={() => { setOpen(x.id); setAdding(false); }} aria-label={`Change ${x.name}`} title="Change it"><Pencil size={15} /></button>
+                      <button type="button" className="icon-btn" onClick={() => { setExpanded(expanded === x.id ? null : x.id); setSeen(x.id); }} aria-label={expanded === x.id ? "Close" : "Open"} aria-expanded={expanded === x.id}>
+                        <ChevronDown size={16} className={expanded === x.id ? "turned" : undefined} /></button>
+                    </div>
+                    {expanded === x.id && <PlaceDetails place={x} counts={counts.get(x.id)} dark={dark} p={p} onEdit={() => { setOpen(x.id); setExpanded(null); }}
+                      onChanged={(text) => { setNote(text); void load(); }} />}
                   </li>
                 );
               })}
             </ul>
           </section>
         ))}
+        </>)}
       </section>
     </main>
   );

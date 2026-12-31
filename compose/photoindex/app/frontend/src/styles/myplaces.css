@@ -83,7 +83,15 @@
   font-size: var(--text-sm); font-weight: var(--weight-bold); color: var(--ink); }
 .my-places-group-head span:not(.n) { color: var(--muted); font-weight: var(--weight-semibold); }
 .my-places-group-head .n { margin-left: auto; font-size: var(--text-xs); padding: 1px var(--space-2); border-radius: var(--radius-full); background: var(--soft); color: var(--muted); }
-.my-place.seen { background: var(--accsoft); border-radius: var(--radius-lg); }
+.my-place-item.seen > .my-place { background: var(--accsoft); border-radius: var(--radius-lg); }
+.my-place-item { border-bottom: 1px solid var(--line); }
+.my-place-item > .my-place { border-bottom: 0; }
+.my-place-item.open { padding-bottom: var(--space-4); }
+.my-place-near { color: var(--acc); font-weight: var(--weight-semibold); }
+.my-place-thumbs { display: flex; gap: 2px; border-radius: var(--radius-md); overflow: hidden; flex: none; }
+.my-place-thumbs img { width: 44px; height: 44px; object-fit: cover; display: block; background: var(--soft); }
+.turned { transform: rotate(180deg); }
+@media (max-width: 640px) { .my-place-thumbs { display: none; } }
 .my-place-main { border-radius: var(--radius-md); }
 .my-place-main:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 .my-place-slot { list-style: none; }
@@ -129,32 +137,3 @@
 .my-place-form .tree-search-box:focus-within { outline: 2px solid var(--acc); outline-offset: 1px; }
 .my-places .my-places-group-head { font-size: var(--text-sm); }
 
-/* Found in the photos, not named yet (FoundPlaces) */
-.found-places { margin: var(--space-4) 0; padding: var(--space-35); border: 1px solid var(--line); border-radius: var(--radius-2xl);
-  background: color-mix(in srgb, var(--acc) 4%, transparent); display: grid; gap: var(--space-3); }
-.found-head h2 { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-lg); }
-.found-head h2 .n { font-size: var(--text-sm); color: var(--muted); font-weight: var(--weight-regular); }
-.found-head .sub { margin: var(--space-1) 0 0; max-width: 75ch; }
-.found-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
-.found-row { display: grid; grid-template-columns: auto 1fr; gap: var(--space-35); align-items: start; padding: var(--space-3) 0; border-top: 1px solid var(--line); }
-.found-body { display: grid; gap: var(--space-2); min-width: 0; }
-.found-body p { margin: 0; }
-.found-folder { overflow-wrap: anywhere; }
-.found-previews { display: grid; justify-self: start; width: max-content; grid-template-columns: repeat(3, 64px); gap: 3px; border-radius: var(--radius-lg); overflow: hidden; position: relative; flex: none; align-self: start; }
-.found-previews img { width: 64px; height: 64px; object-fit: cover; display: block; background: var(--soft); }
-.found-more { position: absolute; right: 0; bottom: 0; width: 64px; height: 64px; display: grid; place-items: center;
-  background: color-mix(in srgb, #000 60%, transparent); color: #fff; font-weight: var(--weight-semibold); font-size: var(--text-sm); }
-.my-place .found-previews { grid-template-columns: repeat(4, 40px); }
-.my-place .found-previews img, .my-place .found-more { width: 40px; height: 40px; }
-.found-names { display: flex; flex-wrap: wrap; gap: var(--space-15); }
-.found-names .fchip { min-height: 32px; font-size: var(--text-sm); display: inline-flex; align-items: center; gap: var(--space-1); }
-.found-do { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-.found-name { flex: 1 1 220px; display: flex; }
-.found-name input { flex: 1; min-width: 0; font: inherit; min-height: 40px; padding: 0 var(--space-3); border-radius: var(--radius-xl); border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
-.found-check, .found-radius { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); min-height: 40px; }
-.found-radius select { font: inherit; min-height: 36px; border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--soft); color: var(--ink); padding: 0 var(--space-2); }
-@media (max-width: 640px) {
-  .found-row { grid-template-columns: 1fr; }
-  .my-place { flex-wrap: wrap; }
-  .my-place .found-previews { order: 5; margin-left: calc(17px + var(--space-3)); }
-}

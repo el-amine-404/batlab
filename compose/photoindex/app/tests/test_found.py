@@ -26,14 +26,15 @@ class FoundTest(unittest.TestCase):
         self.assertLess(found.metres(*HOME, f.groups[0]["lat"], f.groups[0]["lon"]), 15)
         self.assertEqual(len(f.groups[0]["previews"]), found.PREVIEWS)
 
-    def test_a_saved_place_takes_in_the_photos_in_its_circle_and_they_keep_their_gps(self):
-        items = around(1, 30, HOME, 30) + around(100, 5, (45.52, -7.25), 10)  # 2 km away: not at it
-        snap = types.SimpleNamespace(items=items)
-        f = found.Found(snap, [{"id": 7, "name": "Home in Testville", "lat": HOME[0], "lon": HOME[1], "error_m": 10, "radius_m": 60}])
-        self.assertEqual(len(f.files_of(7)), 30)
+    def test_photos_near_a_place_set_to_none_are_offered_under_it_not_as_a_new_spot(self):
+        items = around(1, 30, HOME, 30) + around(100, 5, (45.52, -7.25), 10)  # 2 km away: a spot of its own
+        f = found.Found(types.SimpleNamespace(items=items), [{"id": 7, "name": "Home in Testville", "lat": HOME[0], "lon": HOME[1], "error_m": 10}],
+                        set_to={1: 7})
+        self.assertEqual(len(f.files_of(7)), 1)
+        self.assertEqual(len(f.near[7]), 29)
+        self.assertEqual(f.ids_at("n7"), {i.id for i in items[1:30]})
         self.assertEqual([g["photos"] for g in f.groups], [5])
-        self.assertEqual(f.ids_at("p7"), {i.id for i in items[:30]})
-        self.assertEqual(items[0].lat, around(1, 1, HOME, 30)[0].lat)
+        self.assertEqual(len(f.groups[0]["points"]), 5)
 
     def test_set_to_a_place_by_name_counts_wherever_its_point_is(self):
         far = item(1, 46.0, -7.0)

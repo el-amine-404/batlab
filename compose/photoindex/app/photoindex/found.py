@@ -1,11 +1,12 @@
-"""Places found in the photos: every point a photo is at, matched to one's saved places or grouped into places
-not saved yet, to be named and saved from the Places page.
+"""Places found in the photos: every point a photo is at, set to one of one's saved places, near one, or grouped
+into places not saved yet, to be named and saved from the Places page.
 
-A saved place is a circle (radius_m): a photo inside it is at that place, now and later, and keeps its own GPS
-(a phone's fix wanders 10-50 m round a house: the photos of one home are not at one point). A photo set to a
-place by name (gps_set.saved_id) is at it wherever its point is. Points of no saved place are grouped round the
-densest spot first, each group within RADIUS_M of its middle, then the next densest: a group is a place not saved
-yet when it has MIN_PHOTOS. Approximate places (a town, a region: error over APPROX_M) are left out.
+A saved place is one point, as a place searched is (the Eiffel Tower is a point, so is a home). A photo is at it
+once it is set to it (gps_set.saved_id): its point becomes the place's, how sure that the place's, and what its
+file said stays in its history of places. A phone's fix wanders 10-50 m round a house: photos not set to any place
+within NEAR_M of one are offered under it, to be set to it. The others are grouped round the densest spot first,
+each group within RADIUS_M of its middle: a group is a place not saved yet when it has MIN_PHOTOS. Approximate
+places (a town, a region: error over APPROX_M) are left out.
 Nothing here asks another server; names are suggested from the folders and lab2's own map."""
 
 import collections
@@ -13,9 +14,9 @@ import math
 import re
 
 RADIUS_M = 75.0
+NEAR_M = 150.0
 MIN_PHOTOS = 3
 APPROX_M = 500.0
-DEFAULT_RADIUS_M = 40.0
 PREVIEWS = 6
 CELL_DEG = 0.0007  # about 75 m north-south
 
@@ -25,10 +26,6 @@ def metres(lat1, lon1, lat2, lon2):
     dy = (lat2 - lat1) * 111320.0
     dx = (lon2 - lon1) * 111320.0 * math.cos(math.radians((lat1 + lat2) / 2))
     return math.hypot(dx, dy)
-
-
-def radius_of(place):
-    return float(place.get("radius_m") or max(float(place.get("error_m") or 0), DEFAULT_RADIUS_M))
 
 
 def _spread(items, most=PREVIEWS):
@@ -41,7 +38,8 @@ def _spread(items, most=PREVIEWS):
 
 
 class Found:
-    """Made once per snapshot and set of saved places: at[file_id] = saved place id, groups (not saved)."""
+    """Made once per snapshot and set of saved places: at[file_id] = the saved place it is set to, near[place id] =
+    photos set to none within NEAR_M of it (the nearest), groups (not saved)."""
 
     def __init__(self, snap, saved, set_to=None, dismissed=()):
         set_to = set_to or {}
@@ -51,8 +49,8 @@ class Found:
         grid = collections.defaultdict(list)
         for p in saved:
             grid[(int(p["lat"] // CELL_DEG), int(p["lon"] // CELL_DEG))].append(p)
-        reach = max([radius_of(p) for p in saved] + [RADIUS_M])
-        cells = int(reach / 75.0) + 1
+        cells = int(NEAR_M / 75.0) + 1
+        near = collections.defaultdict(list)
         for item in snap.items:
             if item.id in set_to and set_to[item.id] in self.places:
                 self.at[item.id] = set_to[item.id]
@@ -65,12 +63,13 @@ class Found:
                 for dx in range(-cells, cells + 1):
                     for p in grid.get((cy + dy, cx + dx), ()):
                         d = metres(item.lat, item.lon, p["lat"], p["lon"])
-                        if d <= radius_of(p) and (best is None or d < best[0]):
+                        if d <= NEAR_M and (best is None or d < best[0]):
                             best = (d, p["id"])
             if best:
-                self.at[item.id] = best[1]
+                near[best[1]].append(item)
             else:
                 loose.append(item)
+        self.near = near
         self.groups, self.lone = self._group(loose, dismissed)
         self.by_place = collections.defaultdict(list)
         items = {i.id: i for i in snap.items}
@@ -107,7 +106,8 @@ class Found:
             dated = sorted(i.date for i in near if i.date)
             folders = collections.Counter(i.folder for i in near).most_common(3)
             groups.append({"key": f"{lat:.5f},{lon:.5f}", "lat": round(lat, 6), "lon": round(lon, 6),
-                           "radius_m": round(max(far[int(0.9 * (len(far) - 1))], 15.0)), "photos": len(near),
+                           "spread_m": round(max(far[int(0.9 * (len(far) - 1))], 5.0)), "photos": len(near),
+                           "points": [[round(i.lat, 6), round(i.lon, 6)] for i in near[:300]],
                            "by_hand": sum(1 for i in near if i.place_by_hand), "days": len(days),
                            "first": "%04d-%02d-%02d" % dated[0][:3] if dated else None,
                            "last": "%04d-%02d-%02d" % dated[-1][:3] if dated else None,
@@ -121,9 +121,11 @@ class Found:
         return self.by_place.get(int(place_id), [])
 
     def ids_at(self, key):
-        """p12: the photos at saved place 12; g35.12345,-5.12345: those of a group not saved."""
+        """p12: the photos set to saved place 12; n12: those near it set to none; g35.12345,-5.12345: a group's."""
         if key.startswith("p") and key[1:].isdigit():
             return {i.id for i in self.files_of(int(key[1:]))}
+        if key.startswith("n") and key[1:].isdigit():
+            return {i.id for i in self.near.get(int(key[1:]), [])}
         g = next((g for g in self.groups if g["key"] == key[1:]), None) if key.startswith("g") else None
         return set(g["ids"]) if g else set()
 
@@ -169,6 +171,6 @@ def suggest(group, saved, where=None):
             add(f"{where.get('district') + ', ' if where.get('district') else ''}{town}", "the town")
     for p in saved:
         d = metres(group["lat"], group["lon"], p["lat"], p["lon"])
-        if d <= 400:
-            add(p["name"], f"your place {round(d)} m away: widen it to take these in", join=p["id"], metres=round(d))
+        if d <= 1000:
+            add(p["name"], f"your place {round(d)} m away", join=p["id"], metres=round(d))
     return out[:6]
