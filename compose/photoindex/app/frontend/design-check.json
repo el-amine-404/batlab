@@ -169,8 +169,20 @@
   {
    "name": "photo-relate",
    "route": "#/photos",
-   "do": "(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms)); location.hash='#/photos?people=p1,p2'; await w(1800); document.querySelector('.bulk button[aria-label=Clear]')?.click(); await w(300); document.querySelector('.photo-grid .photo-cell')?.click(); await w(2200); const b=[...document.querySelectorAll('button.itp-person')]; b[b.length-2]?.click(); await w(200); b[b.length-1]?.click(); await w(300); document.querySelector('.itp-do .btn.primary')?.click()})()",
+   "do": "(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms)); location.hash='#/photos?people=p1,p2'; await w(1800); document.querySelector('.bulk button[aria-label=Clear]')?.click(); await w(300); document.querySelector('.photo-grid .photo-cell')?.click(); await w(2200); document.querySelector('.itp-chip')?.click(); await w(400); const b=[...document.querySelectorAll('button.itp-person')]; b[b.length-2]?.click(); await w(200); b[b.length-1]?.click(); await w(300); document.querySelector('.itp-do .btn.primary')?.click()})()",
    "wait": 1800
+  },
+  {
+   "name": "photo-kin-panel",
+   "route": "#/photos",
+   "do": "(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms)); location.hash='#/photos?people=p1,p2'; await w(1800); document.querySelector('.photo-grid .photo-cell')?.click(); await w(2200); [...document.querySelectorAll('.lb-tools button')].find(b=>b.textContent.startsWith('Relations'))?.click(); await w(600); document.querySelector('.itp')?.scrollIntoView({block:'start'})})()",
+   "wait": 900
+  },
+  {
+   "name": "photo-shows-panel",
+   "route": "#/photos",
+   "do": "(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms)); location.hash='#/photos?people=p1,p2'; await w(1800); document.querySelector('.photo-grid .photo-cell')?.click(); await w(2200); [...document.querySelectorAll('.lb-tools button')].find(b=>/shows/i.test(b.textContent))?.click(); await w(600); document.querySelector('.shown-panel')?.scrollIntoView({block:'start'})})()",
+   "wait": 900
   },
   {
    "name": "photo-who-tree",

@@ -38,8 +38,10 @@ export type NewPlace = { name: string; city: string; country: string; wikidata?:
 
 /** The places a photo shows (not where it was taken: that is its GPS): a chip each, and one to add. The
  * place put last is offered again, for the photos after it. Its room is kept while the photo is read. */
-export function ShownRow({ fileId, shown, ready = true, onChanged }: { fileId: number; shown: Shown[]; ready?: boolean; onChanged: (text: string) => void }) {
-  const [open, setOpen] = useState(false);
+/** What the photo shows, as the viewer's panel (its "What it shows" tool): the places said, each with a way to
+ * take it off, the one put on the photo before, and adding another (the picker opens at once when none is said). */
+export function ShownRow({ fileId, shown, ready = true, onChanged, onClose }: { fileId: number; shown: Shown[]; ready?: boolean; onChanged: (text: string) => void; onClose?: () => void }) {
+  const [open, setOpen] = useState(!!onClose && shown.length === 0);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const last = lastUsed();
@@ -49,6 +51,7 @@ export function ShownRow({ fileId, shown, ready = true, onChanged }: { fileId: n
       const out = await work();
       if (used) sessionStorage.setItem(LAST, JSON.stringify(used));
       setOpen(false);
+      onClose?.();  // as the viewer's panel, closed when done, as Place is
       onChanged(`${out.what}. History can undo it.`);
     } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
   };
@@ -59,8 +62,16 @@ export function ShownRow({ fileId, shown, ready = true, onChanged }: { fileId: n
     return out;
   });
   const off = (p: Shown) => act(() => post<Done>(`/photos/${fileId}/shown/${p.id}/remove`, {}));
+  // As the viewer's panel, the picker is the panel while it is open; its Cancel closes the panel when nothing is said.
+  if (onClose && open) return (
+    <div className="shown-panel">
+      <PlacePick fileId={fileId} exclude={shown.map((p) => p.id)} busy={busy} onPick={put} onNew={make} onCancel={() => (shown.length ? setOpen(false) : onClose())} />
+      {problem && <Problem text={problem} />}
+    </div>
+  );
   return (
-    <div className="shown-row" aria-busy={!ready}>
+    <div className={`shown-row${onClose ? " add-face shown-panel" : ""}`} aria-busy={!ready} role={onClose ? "region" : undefined} aria-label={onClose ? "What it shows" : undefined}>
+      {onClose && <button className="btn small ghost shown-close" onClick={onClose}><X size={14} aria-hidden />Close</button>}
       <span className="shown-label" title="A place the photo shows (a monument, a building, a beach), wherever it was taken from. Not the same as where it was taken: that is the GPS above">
         <Landmark size={14} aria-hidden /> What it shows:</span>
       {ready && shown.length === 0 && !open && <span className="sub">no place said yet</span>}
@@ -148,7 +159,7 @@ function PlacePick({ fileId, exclude, busy, onPick, onNew, onCancel }: {
             <input autoFocus value={text} onChange={(e) => setText(e.target.value)} maxLength={120} autoComplete="off"
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (shown[0] && shown[0].name.toLowerCase() === typed.toLowerCase()) onPick(shown[0]); else ask(); } }}
               placeholder="The place: Eiffel Tower, the old medina, grandfather's farm…" /></label>
-          <ul className="name-list in-pop shown-saved" role="listbox" aria-label="Places saved">
+          <ul className="name-list in-pop shown-saved" aria-label="Places saved">
             {shown.map((p) => (
               <li key={p.id} role="option" aria-selected={false}>
                 <button type="button" onClick={() => onPick(p)} disabled={busy}>

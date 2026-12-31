@@ -352,7 +352,12 @@ dialog.ask p { margin: 0 0 var(--space-5); line-height: 1.5; }
 .known-text { display: grid; min-width: 0; }
 .known-text .sub { overflow: hidden; text-overflow: ellipsis; }
 .link-btn { background: none; border: 0; min-height: 0; padding: 0; color: var(--acc); text-decoration: underline; font: inherit; cursor: pointer; }
-@media (max-width: 600px) { .known { grid-template-columns: 48px 1fr; } .known > .btn { grid-column: 2; justify-self: start; } }
+/* On a phone the picture and the words are one line, the buttons one line under the words (not one row each). */
+@media (max-width: 600px) {
+  .known:not(.small) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-15) var(--space-25); }
+  .known:not(.small) > .known-text { flex: 1 1 calc(100% - 48px - var(--space-25)); }
+  .known:not(.small) > .known-text + .btn { margin-left: calc(48px + var(--space-25)); }
+}
 
 /* The photo view stays where it opened: what comes below (the caption, a panel) grows downwards, never
    moving the photo; the arrows stay at the photo's middle. */

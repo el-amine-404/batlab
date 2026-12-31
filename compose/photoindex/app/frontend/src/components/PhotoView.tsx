@@ -1,5 +1,5 @@
 import "@/styles/photoview.css";
-import { Calendar, Camera, CircleHelp, Folder, Check, RotateCw, Trash2, Network, UserRound, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Search, Sparkles, UserMinus, UserX, X } from "lucide-react";
+import { Calendar, Camera, CircleHelp, Folder, Check, RotateCw, Trash2, Network, UserRound, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Landmark, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Search, Sparkles, UserMinus, UserX, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -183,6 +183,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
   fileId: number; faceId?: number; mark?: Box; onClose: () => void; onChanged?: () => void; person?: string; nav: Nav;
 }) {
   const [data, setData] = useState<InPhoto | null>(null);
+  const who = usePeople(data);
   const [problem, setProblem] = useState<string | null>(null);
   const [boxes, setBoxes] = usePersisted("photo:boxes", "on", ["on", "off"] as const);
   const [minimap, setMinimap] = usePersisted("photo:minimap", "on", ["on", "off"] as const);
@@ -201,6 +202,8 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
   const [about, setAbout] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [turning, setTurning] = useState(false);
+  const [shows, setShows] = useState(false);
+  const [kinOpen, setKinOpen] = useState(false);
   const det = useDetails(fileId);
   const [videoRatio, setVideoRatio] = useState<number | null>(null);
   useEffect(() => {
@@ -294,10 +297,12 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
   const size = fact(det.data, data?.kind === "video" ? "Frame" : "Picture", "Resolution");
   const camera = fact(det.data, "Camera", "Camera");
   const length = fact(det.data, "Video", "Length");
-  const open = (panel: "where" | "about" | "turn") => {
+  const open = (panel: "where" | "about" | "turn" | "shows" | "kin") => {
     setPicked(null); setCrowd(null); setDrawing(null); setDrawn(null); setMore(null);
     setWhere(panel === "where" ? !where : false); setAbout(panel === "about" ? !about : false); setTurning(panel === "turn" ? !turning : false);
+    setShows(panel === "shows" ? !shows : false); setKinOpen(panel === "kin" ? !kinOpen : false);
   };
+  const places = data?.shown ?? [];
   const turnBy = async (quarters: number) => {
     try {
       const out = await post<{ what: string }>("/files/turn", { files: [fileId], quarters, relative: true });
@@ -400,6 +405,12 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
               title="Turn it to stand upright: the four ways are shown to pick from"><RotateCw size={15} aria-hidden />Turn{q ? " (turned here)" : ""}</button>}
             <button className={`btn small${about ? " primary" : ""}`} onClick={() => open("about")} aria-expanded={about}
               title="Everything technical: size, resolution, camera and its settings, video and sound, and how the camera was held"><Info size={15} aria-hidden />Details</button>
+            {data && <button className={`btn small${shows ? " primary" : ""}`} onClick={() => open("shows")} aria-expanded={shows}
+              title="A place the photo shows (a monument, a building, a beach), wherever it was taken from: not where it was taken (that is Place)">
+              <Landmark size={15} aria-hidden /><span className="lb-tool-name">{places.length ? `Shows ${places[0].name}${places.length > 1 ? ` +${places.length - 1}` : ""}` : "What it shows"}</span></button>}
+            {who.linked.length >= 2 && <button className={`btn small${kinOpen ? " primary" : ""}`} onClick={() => open("kin")} aria-expanded={kinOpen}
+              title="Who each one is in the family tree and how the tree links them; say or change how two are related">
+              <Network size={15} aria-hidden />Relations{who.kin.length ? ` (${who.kin.length})` : ""}</button>}
             {nav.trash && data && <button className="btn small" onClick={() => nav.trash?.().catch((x: unknown) => setProblem(said(x)))}
               title="Put it in the trash (Delete): shown nowhere at once, Undo puts it back; the file stays on disk until you empty the trash and step 7 deletes it"><Trash2 size={15} aria-hidden />Delete</button>}
             {!video && <>
@@ -424,7 +435,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
             {" "}<button type="button" className="btn small" onClick={() => setDrawing(null)}><Check size={14} aria-hidden />Done drawing</button></p>}
           {hint && !drawing ? <p className="lb-hint sub lb-hint-tool" role="status"><Info size={13} aria-hidden /> {hint}</p>
             : !video && data && data.faces.length > 0 && !busy && <p className="lb-hint sub">Tap a face to name it, or to say it isn&apos;t one. Pinch or scroll to zoom.</p>}
-        {data && !drawing && <InThisPhoto data={data} onSaved={(text) => setNote(text)} />}
+        {!drawing && <PeopleStrip people={who.people} open={kinOpen} onOpen={() => open("kin")} />}
         {more === "asking" && <div className="add-face" aria-busy="true"><b>Looking at the whole photo again…</b> <span className="sub">Less sure faces, and small ones at the back.</span></div>}
         {Array.isArray(more) && (
           <div className="add-face more-faces" role="region" aria-label="Faces that may have been missed">
@@ -484,7 +495,8 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
         {picked !== null && data?.faces.find((f) => f.id === picked) && <FacePanel key={picked} face={data.faces.find((f) => f.id === picked)!}
           onCancel={() => setPicked(null)}
           onSaved={(text) => { setPicked(null); setNote(text); load(); onChanged?.(); }} />}
-        {<ShownRow fileId={fileId} ready={!!data} shown={data?.shown ?? []} onChanged={(text) => { setNote(text); load(); onChanged?.(); }} />}
+        {kinOpen && <RelationsPanel who={who} onClose={() => setKinOpen(false)} onSaved={(text) => setNote(text)} />}
+        {shows && data && <ShownRow fileId={fileId} shown={places} onClose={() => setShows(false)} onChanged={(text) => { setNote(text); load(); onChanged?.(); }} />}
         {note && <p className="photo-note" role="status"><Check size={14} aria-hidden />{note}<button className="icon-btn" aria-label="Close" onClick={() => setNote(null)}><X size={14} /></button></p>}
         {problem && <Problem text={problem} />}
         </div>
@@ -692,33 +704,62 @@ function FacePanel({ face, onCancel, onSaved }: { face: Face; onCancel: () => vo
   );
 }
 
-/** The people named in the photo, as a card: each one's face (in this photo), name and who they are in the
- * family tree; how the tree links them; and adding or changing that (the tree's own dialog, fetched when asked). */
+/** The people named in the photo: each one's face (in this photo), name and who they are in the family tree,
+ * and how the tree links them (fetched again by `reload`, after a change). */
 const RelateDialog = lazy(() => import("@/components/Relate"));
 type Kin = { a: string; b: string; word: string; text: string };
-function InThisPhoto({ data, onSaved }: { data: InPhoto; onSaved: (text: string) => void }) {
+type InPerson = { key: string; name: string; face?: number; tree?: TreeName };
+function usePeople(data: InPhoto | null) {
   const tree = useTreeNames(data);
   const byKey = new Map(tree.filter((t) => t.key).map((t) => [t.key!, t]));
-  const seen = new Map<string, { key: string; name: string; face?: number }>();
-  for (const f of data.faces) if (f.name && f.key && !f.stranger && !seen.has(f.key)) seen.set(f.key, { key: f.key, name: f.name, face: f.id });
-  for (const x of data.said ?? []) if (x.name && !seen.has(x.key)) seen.set(x.key, { key: x.key, name: x.name });
+  const seen = new Map<string, InPerson>();
+  for (const f of data?.faces ?? []) if (f.name && f.key && !f.stranger && !seen.has(f.key)) seen.set(f.key, { key: f.key, name: f.name, face: f.id });
+  for (const x of data?.said ?? []) if (x.name && !seen.has(x.key)) seen.set(x.key, { key: x.key, name: x.name });
   const people = [...seen.values()].map((p) => ({ ...p, tree: byKey.get(p.key) }));
-  const ids = people.map((p) => p.tree?.id).filter(Boolean).join(",");
+  const linked = people.filter((p) => p.tree);
+  const ids = linked.map((p) => p.tree!.id).join(",");
   const [kin, setKin] = useState<Kin[]>([]);
-  const [pair, setPair] = useState<string[]>([]);
-  const [open, setOpen] = useState<{ a: string; b: string; word?: string } | null>(null);
   const [again, setAgain] = useState(0);
   useEffect(() => {
     setKin([]);
-    if (ids.split(",").length < 2) return;
+    if (linked.length < 2) return;
     request<{ kin: Kin[] }>(`/tree-kin?ids=${encodeURIComponent(ids)}`).then((d) => setKin(d.kin), () => setKin([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids, again]);
-  if (!people.length) return null;
-  const byId = new Map(people.filter((p) => p.tree).map((p) => [p.tree!.id, p]));
-  const face = (p: { face?: number; name: string } | undefined, size = 40) => p?.face !== undefined
+  return { people, linked, kin, reload: () => setAgain((n) => n + 1) };
+}
+type People = ReturnType<typeof usePeople>;
+
+function faceOf(p: { face?: number; name: string } | undefined, size = 40) {
+  return p?.face !== undefined
     ? <img className="itp-face" src={faceSrc(p.face)} alt="" width={size} height={size} />
     : <span className="itp-face itp-none" style={{ width: size, height: size }} aria-hidden>{p?.name.slice(0, 1)}</span>;
-  const linked = people.filter((p) => p.tree);
+}
+
+/** Who is in the photo, always shown under the tools: a face and a name each; a tap opens the People panel. */
+function PeopleStrip({ people, open, onOpen }: { people: People["people"]; open: boolean; onOpen: () => void }) {
+  if (!people.length) return null;
+  return (
+    <div className="itp-strip" aria-label="Who is in it">
+      <ul>{people.map((p) => (
+        <li key={p.key}>
+          <button type="button" className={`itp-chip${open ? " on" : ""}`} onClick={onOpen} aria-expanded={open}
+            title={p.tree?.about ? `${p.name}: ${p.tree.about}` : `${p.name}: who they are and how they are related`}>
+            {faceOf(p, 28)}<span>{p.name}</span>
+          </button>
+        </li>
+      ))}</ul>
+    </div>
+  );
+}
+
+/** The People panel (its "Relations" tool and the faces above open it): who each is in the family tree, how the
+ * tree links them, and adding or changing that (the tree's own dialog, fetched when asked). */
+function RelationsPanel({ who, onClose, onSaved }: { who: People; onClose: () => void; onSaved: (text: string) => void }) {
+  const { people, linked, kin, reload } = who;
+  const [pair, setPair] = useState<string[]>([]);
+  const [open, setOpen] = useState<{ a: string; b: string; word?: string } | null>(null);
+  const byId = new Map(linked.map((p) => [p.tree!.id, p]));
   const toggle = (id: string) => setPair((now) => (now.includes(id) ? now.filter((x) => x !== id) : [...now.slice(-1), id]));
   const known = (a: string, b: string) => kin.find((k) => (k.a === a && k.b === b) || (k.a === b && k.b === a));
   const start = () => {
@@ -728,7 +769,10 @@ function InThisPhoto({ data, onSaved }: { data: InPhoto; onSaved: (text: string)
   };
   return (
     <section className="itp" aria-labelledby="itp-h">
-      <h3 id="itp-h">In this photo <span className="sub">{people.length}</span></h3>
+      <div className="itp-head">
+        <h3 id="itp-h">Who they are <span className="sub">{people.length}</span></h3>
+        <button type="button" className="btn small ghost" onClick={onClose}><X size={14} aria-hidden />Close</button>
+      </div>
       <ul className="itp-people">
         {people.map((p) => {
           const id = p.tree?.id;
@@ -738,12 +782,12 @@ function InThisPhoto({ data, onSaved }: { data: InPhoto; onSaved: (text: string)
               {id ? (
                 <button type="button" className={`itp-person${on ? " on" : ""}`} aria-pressed={on} onClick={() => toggle(id)}
                   title={linked.length > 1 ? "Pick two to say how they are related" : undefined}>
-                  <span className="itp-in">{face(p)}<span className="itp-text"><b>{p.name}</b><span className="sub">{p.tree?.about || "in the family tree"}</span></span>
+                  <span className="itp-in">{faceOf(p)}<span className="itp-text"><b>{p.name}</b><span className="sub">{p.tree?.about || "in the family tree"}</span></span>
                     {linked.length > 1 && <span className={`itp-check${on ? " on" : ""}`} aria-hidden>{on && <Check size={13} />}</span>}</span>
                 </button>
               ) : (
                 <span className="itp-person loose">
-                  <span className="itp-in">{face(p)}<span className="itp-text"><b>{p.name}</b><span className="sub">not in the family tree yet · <a href="#/tree">link them</a></span></span></span>
+                  <span className="itp-in">{faceOf(p)}<span className="itp-text"><b>{p.name}</b><span className="sub">not in the family tree yet · <a href="#/tree">link them</a></span></span></span>
                 </span>
               )}
             </li>
@@ -752,10 +796,11 @@ function InThisPhoto({ data, onSaved }: { data: InPhoto; onSaved: (text: string)
       </ul>
       {linked.length > 1 && (
         <div className="itp-kin">
+          <h4>How they are related</h4>
           {kin.length > 0 ? (
             <ul>{kin.map((k) => (
               <li key={`${k.a}-${k.b}`}>
-                <span className="itp-pair">{face(byId.get(k.a), 26)}{face(byId.get(k.b), 26)}</span>
+                <span className="itp-pair">{faceOf(byId.get(k.a), 26)}{faceOf(byId.get(k.b), 26)}</span>
                 <span>{k.text}</span>
                 <button type="button" className="btn small ghost" onClick={() => setOpen({ a: k.a, b: k.b, word: k.word })} aria-label={`Change: ${k.text}`}>Change</button>
               </li>
@@ -771,7 +816,7 @@ function InThisPhoto({ data, onSaved }: { data: InPhoto; onSaved: (text: string)
       {open && (
         <Suspense fallback={<span className="sub">Opening the family tree…</span>}>
           <RelateDialog a={open.a} b={open.b} word={open.word} onClose={() => setOpen(null)}
-            onSaved={(text) => { setOpen(null); setPair([]); setAgain((n) => n + 1); onSaved(text); }} />
+            onSaved={(text) => { setOpen(null); setPair([]); reload(); onSaved(text); }} />
         </Suspense>
       )}
     </section>

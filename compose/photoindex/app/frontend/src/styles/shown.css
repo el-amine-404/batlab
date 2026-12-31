@@ -4,11 +4,20 @@
 .shown-row { display: flex; gap: var(--space-15) var(--space-2); flex-wrap: wrap; align-items: center; color: #eee; }
 .shown-row > .sub { display: inline-flex; gap: var(--space-15); align-items: center; color: var(--media-muted); }
 .shown-row .btn { background: var(--media-fill); color: #fff; border-color: var(--media-edge); }
-.shown-row .btn.primary { background: var(--acc); color: #000; }
+.shown-row .btn.primary { background: var(--acc); color: var(--on-acc); }
 .shown-chip { display: inline-flex; align-items: center; gap: var(--space-05); border-radius: var(--radius-full); background: rgba(255,255,255,.14); padding: var(--space-05) var(--space-1) var(--space-05) var(--space-25); font-size: var(--text-md); }
 .shown-chip a { color: #fff; }
 .shown-chip .icon-btn { color: var(--media-ink-2); }
 .shown-row .shown-pick { flex: 1 0 100%; max-width: none; }
+/* As the viewer's panel (its "What it shows" tool): a card, its buttons the page's own. */
+.shown-row.shown-panel { color: var(--ink); align-items: center; }
+.shown-row.shown-panel > .sub { color: var(--muted); }
+.shown-row.shown-panel .btn { background: var(--card); color: var(--ink); border-color: var(--line); }
+.shown-row.shown-panel .btn.primary { background: var(--acc); color: var(--on-acc); border-color: var(--acc); }
+.shown-row.shown-panel .shown-chip { background: var(--soft); }
+.shown-row.shown-panel .shown-chip a { color: var(--ink); }
+.shown-row.shown-panel .shown-chip .icon-btn { color: var(--muted); }
+.shown-row.shown-panel .shown-close { order: 9; margin-left: auto; }
 .shown-row .shown-pick > * { max-width: 560px; }
 .shown-pick { max-width: 560px; }
 .shown-pick .tree-search-box { max-width: none; }
