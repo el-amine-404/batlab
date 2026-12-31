@@ -86,7 +86,9 @@ def main(argv=None):
         print(json.dumps(dupes.plan(db.connect(settings.database)), indent=2, ensure_ascii=False))
     elif args.command == "people":
         from . import people
-        print(json.dumps(people.cluster(db.connect(settings.database), log=log), indent=2))
+        from . import videopeople
+        connection = db.connect(settings.database)
+        print(json.dumps({"groups": people.cluster(connection, log=log), "videos": videopeople.refresh(connection, log=log)}, indent=2))
     elif args.command == "maybe":
         from . import addfaces, thermal
         if not args.folder:

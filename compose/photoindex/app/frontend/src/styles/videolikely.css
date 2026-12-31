@@ -1,0 +1,14 @@
+/* Who is likely in a video (VideoLikely.tsx): in the viewer, and the videos on a person's page. */
+.video-likely { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.video-likely-one { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line); border-radius: var(--radius-md); }
+.video-likely-one a { font-weight: var(--weight-semibold); }
+.likely-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: var(--space-2); }
+.likely-grid li { position: relative; }
+.likely-grid li.off img { opacity: .35; }
+.likely-open { padding: 0; border: 0; background: none; cursor: pointer; display: block; width: 100%; position: relative; border-radius: var(--radius-md); }
+.likely-open img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; border-radius: var(--radius-md); background: var(--soft); }
+.likely-open:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.likely-frames { position: absolute; left: var(--space-1); bottom: var(--space-1); padding: 0 var(--space-1); border-radius: var(--radius-sm);
+  background: rgb(0 0 0 / .65); color: #fff; font-size: var(--text-xs); }
+.likely-grid input { position: absolute; top: var(--space-1); right: var(--space-1); width: 22px; height: 22px; }

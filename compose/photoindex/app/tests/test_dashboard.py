@@ -213,6 +213,31 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/v1/library/files", params={"at": f"p{made['id']}", "limit": 0}).json()["total"], 4)
         self.assertEqual(self.client.post("/api/v1/places/found/save", json={"key": g["key"], "name": "x"}, headers=page).status_code, 409)
 
+    def test_a_place_s_map_shows_the_points_near_it_and_its_photos_own_gps_and_a_move_takes_them(self):
+        c = db.connect(self.settings.database)
+        ids = [add(c, f"a/2024-02-18_TRIP_TESTVILLE/{k}.jpg", lat=(45.5, 45.5, 45.5002, 45.5002, 45.5028)[k], lon=-7.25, error=8) for k in range(5)]
+        c.close()
+        self.sign_in()
+        page = {"X-Photoindex-Page": "1"}
+        made = self.client.post("/api/v1/saved-places", json={"name": "Testville Square", "lat": 45.5, "lon": -7.25, "error_m": 10},
+                                headers=page).json()
+        other = self.client.post("/api/v1/saved-places", json={"name": "Testville Port", "lat": 45.503, "lon": -7.25, "error_m": 10},
+                                 headers=page).json()
+        self.client.post(f"/api/v1/places/{made['id']}/assign", json={"ids": ids[:1]}, headers=page)
+        r = self.client.get(f"/api/v1/saved-places/{made['id']}/around").json()
+        # Near it, set to none: two points of 1 and 2 (the fifth photo is 310 m off, near the port).
+        self.assertEqual(sorted(len(p["ids"]) for p in r["near"]), [1, 2])
+        self.assertEqual((r["own_total"], [(p["lat"], p["lon"]) for p in r["own"]]), (1, [(45.5, -7.25)]))
+        self.assertEqual([(o["name"], o["metres"]) for o in r["others"]], [("Testville Port", 334)])
+        self.assertEqual(self.client.get("/api/v1/saved-places/99999/around").status_code, 404)
+        # Moved, the place takes its photo with it.
+        moved = self.client.post(f"/api/v1/saved-places/{made['id']}/edit", json={"lat": 45.5001, "lon": -7.2501}, headers=page).json()
+        self.assertEqual(moved["moved"], 1)
+        c = db.connect(self.settings.database)
+        self.assertEqual(c.execute("SELECT lat, lon, saved_id FROM gps_set WHERE file_id = ?", (ids[0],)).fetchone()[:], (45.5001, -7.2501, made["id"]))
+        c.close()
+        self.assertNotIn("moved", self.client.post(f"/api/v1/saved-places/{other['id']}/edit", json={"note": "x"}, headers=page).json())
+
     def test_only_a_key_that_reports_edits_may_send_them(self):
         from photoindex.accounts import open_accounts
         accounts, database = open_accounts(self.settings.accounts)

@@ -1,0 +1,18 @@
+/* A place of one's own on its map with the photos round it (PlaceAround.tsx). */
+.place-around { display: grid; gap: var(--space-3); }
+.place-around-map.pin-map { height: min(520px, 70vh); }
+.place-around-key { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); align-items: center; }
+.place-around-key span { display: inline-flex; gap: var(--space-1); align-items: center; }
+.key-dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: none; border: 2px solid transparent; }
+.key-dot.near { background: var(--acc2); }
+.key-dot.own { border-color: var(--good); background: color-mix(in srgb, var(--good) 35%, transparent); }
+.key-dot.other { background: var(--muted); }
+.around-bar, .around-picked { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--soft); }
+.around-bar b { display: inline-flex; gap: var(--space-1); align-items: center; }
+.around-point { display: grid; gap: var(--space-1); }
+.around-point-head { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); align-items: center; }
+.around-point-head .icon-btn { margin-left: auto; }
+.around-thumbs { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
+.around-thumb { padding: 0; border: 0; background: none; cursor: pointer; border-radius: var(--radius-md); }
+.around-thumb img { width: 64px; height: 64px; object-fit: cover; display: block; border-radius: var(--radius-md); background: var(--soft); }
+.around-thumb:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }

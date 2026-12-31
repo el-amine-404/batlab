@@ -8,7 +8,7 @@ import logging
 import os
 import time
 
-from . import changes, db, exif, faces, hashing, metadata, models, notices, people, play, scan, scrub, similar, thermal, vision, filtered, taken
+from . import changes, db, exif, faces, hashing, metadata, models, notices, people, play, scan, scrub, similar, thermal, vision, filtered, taken, videopeople
 
 log = logging.getLogger("photoindex")
 
@@ -120,6 +120,8 @@ def run(settings, should_stop=None, notify=notices.send):
         if not (should_stop and should_stop()):
             progress.phase("people")
             detail["people"] = people.cluster(connection, gate, should_stop, log, force=False)
+            if not (should_stop and should_stop()):
+                detail["video_people"] = videopeople.refresh(connection, gate, should_stop, log, force=False)
         if not (should_stop and should_stop()):
             detail["faces"] = faces.prepare_crops(connection, settings.library, settings.face_cache, gate, progress,
                                                   should_stop, log)

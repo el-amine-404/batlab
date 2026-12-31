@@ -94,6 +94,17 @@ pairs of different photos:
 - Photos are decoded at 1280 px, turned as people see them; HEIC through
   pillow-heif. Faces keep their box and 5 landmarks (0-1 of the picture), so
   they can later be written as MWG regions.
+- **Who is likely in a video** (`videopeople.py`): a video's faces have no picture of their own to name, so
+  each frame's face is compared with every face named in the photos (filtered photos left out); the person of
+  the most alike, at 60 % or more, is seen in that frame, and someone seen in 2 frames or more is likely in it.
+  The person's page lists those videos (Likely in N videos: open one to check, untick, then Yes or Not in
+  these), and the photo view of a video shows them (In it / Not). Yes says they are in it as by hand
+  (`photo_people`, in the History, found by searching for them); Not keeps them from being suggested for it
+  again (`video_marks`). Made again in the nightly run when a face was named, taken or added, and with
+  Group again; 4 s on the library. Measured 2026-12-31: 737 of 1,612 videos, 31 people; of the 1,041 in a
+  folder with named photos, 95 % name someone named in that folder's photos too. Not measured otherwise (no
+  video was named to check against). Naming faces in photos does not teach the face model anything; the
+  photo groups are made from the faces alone, and a group most of whose faces are named suggests the rest.
 - The three networks are in `${VOLUMES_ROOT}/photoindex/models` and are checked
   against their SHA-256 (in `docker-compose.yml`) before use. SSCD was turned
   into ONNX from Meta's TorchScript file, giving the same numbers (cosine 1.0);
@@ -365,6 +376,16 @@ pressed:
   again (its circles move at once) and a message at the foot of the page has Undo. The photos ticked are the
   ones set, as the page showed them, even if the list there changed since. Their GPS tags stay as they are:
   the point set is kept beside them, and step 7 writes only the point and how sure.
+- **A place on its map** (a place's row in `#/my-places`, Pick them on the map / See it on the map,
+  `GET /saved-places/{id}/around`): its pin and the 150 m round it; the photos near it set to no place as
+  numbered points, one per point their GPS says (to about a metre); its own photos at the point their files
+  say, not the place's (a cloud of them beside the pin says the pin is wrong; those over 1 km off are counted
+  and left out of the first view); your other places within 600 m, named. A tap on a numbered point picks it
+  (again: unpicks it); the photos of the points picked are listed under the map, each opens in the photo view,
+  and are set to the place, or to A new place at these points (at their middle, weighted by photos). The pin
+  dragged offers to move the place there, with how far.
+- **A place moved takes its photos**: moved on its map or with Move it or change it, each photo set to it gets
+  the new point (one change in the History per 5,000 photos; the move of the place itself is not undone there).
 - **Your places** (`#/my-places`): rename, add a note, move on the map (in Satellite too), take a name from
   lab2's map (what it names within 150 m, with the town), forget. Export as photo-tools' `places.tsv` (name,
   latitude, longitude, metres, note, private or public; tab-separated; photo-tools reads the first four) or
@@ -611,6 +632,7 @@ unstable reads. Both go to `#alerts` with the files and what to check.
     docker exec photoindex photoindex status    # the numbers, as JSON
     docker exec photoindex photoindex run       # one run now (waits for none: refused while one runs)
     docker exec photoindex photoindex borders   # after changing the border files
+    docker exec photoindex nice -n 15 photoindex people   # group the faces again and find who is in each video
     docker exec photoindex nice -n 15 photoindex maybe "01 Family/2020 Holidays/"   # the maybe faces of a folder
     docker logs photoindex
 
@@ -692,4 +714,4 @@ The page (`app/frontend`): React, Vite and ECharts, built in the image.
 - `faces`: box, landmarks, score, size and ArcFace vector; `person_id` later.
 - `similar`: candidate pairs: exact, same-picture, copy, similar-shot,
   look-alike, video-copy, video-overlap, filtered-copy.
-- `photo_filter`, `gps_set`, `circles`, `circle_members`, `circle_different`, `person_links`, `official_schools`: above.
+- `photo_filter`, `gps_set`, `circles`, `circle_members`, `circle_different`, `person_links`, `official_schools`, `video_likely`, `video_marks`: above.

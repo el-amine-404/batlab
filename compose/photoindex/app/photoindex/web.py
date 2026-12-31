@@ -27,7 +27,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import address, addfaces, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix
+from . import address, addfaces, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -1282,6 +1282,8 @@ def create_app(settings, schedule=True) -> FastAPI:
             out = people.in_photo(c, file_id)
             if out:
                 out["shown"] = shown.of_photo(c, file_id)
+                if out["kind"] == "video":
+                    out["likely"] = videopeople.of_video(c, file_id)
             return out
         found = people_call(work)
         if not found:
@@ -1460,10 +1462,23 @@ def create_app(settings, schedule=True) -> FastAPI:
         """{name?, note?, lat?, lon?, error_m?, private?, kind?, details?, auto_name?}: changes a place of one's own
         (private: only its town goes into the photos; auto_name: its name made by its kind's rule)."""
         private, auto = body.get("private"), body.get("auto_name")
-        return people_call(lambda c: myplaces.update(c, place_id, body.get("name"), body.get("note"), body.get("lat"), body.get("lon"),
-                                                     body.get("error_m"), who.name, None if private is None else bool(private),
-                                                     kind=body.get("kind"), details=body.get("details"),
-                                                     auto_name=None if auto is None else bool(auto)))
+
+        def work(c):
+            out = myplaces.update(c, place_id, body.get("name"), body.get("note"), body.get("lat"), body.get("lon"),
+                                  body.get("error_m"), who.name, None if private is None else bool(private),
+                                  kind=body.get("kind"), details=body.get("details"), auto_name=None if auto is None else bool(auto))
+            # A place moved takes its photos with it: each is at the place's point (gps_set.saved_id).
+            if body.get("lat") is not None or body.get("lon") is not None:
+                taken.ensure(c)
+                row = c.execute("SELECT name, lat, lon, error_m FROM saved_places WHERE id = ?", (place_id,)).fetchone()
+                ids = [r[0] for r in c.execute("SELECT g.file_id FROM gps_set g JOIN files f ON f.id = g.file_id "
+                                               "WHERE g.saved_id = ? AND f.present = 1 AND (g.lat != ? OR g.lon != ?)",
+                                               (place_id, row[1], row[2]))]
+                for start in range(0, len(ids), 5000):
+                    taken.set_place(c, ids[start:start + 5000], row[1], row[2], row[3] or taken.EXACT_M, "place", row[0], who.name, place_id)
+                out = {**out, "moved": len(ids)}
+            return out
+        return people_call(work)
 
     @api.get("/saved-places/{place_id}/names", tags=["Where taken"])
     def saved_place_names(place_id: int, online: bool = False):
@@ -1632,6 +1647,30 @@ def create_app(settings, schedule=True) -> FastAPI:
                 raise HTTPException(422, "No photo is ticked: tick the ones taken there, then set them.")
         change, count = people_call(lambda c: to_place(c, ids, place, who.name))
         return {"id": place_id, "name": place["name"], "photos": count, "change": getattr(change, "change", None)}
+
+    @api.get("/saved-places/{place_id}/around", tags=["Where taken"])
+    def saved_place_around(place_id: int):
+        """A place of one's own and what is round it, for its map (found.around): the photos near it set to no
+        place by their point, its own photos by the point their files say, the other places within 600 m."""
+        f = kept_found()
+        own = [i.id for i in f.files_of(place_id)][:20000]
+
+        def gps(c):
+            out = {}
+            for start in range(0, len(own), 900):
+                part = own[start:start + 900]
+                for r in c.execute(
+                        "SELECT f.id, COALESCE(s.gps_lat, m.gps_lat), COALESCE(s.gps_lon, m.gps_lon) FROM files f "
+                        "LEFT JOIN meta m ON m.file_id = f.id "
+                        "LEFT JOIN files x ON x.sidecar_of = f.id AND x.present = 1 AND lower(x.ext) = 'xmp' "
+                        f"LEFT JOIN meta s ON s.file_id = x.id WHERE f.id IN ({','.join('?' * len(part))})", part):
+                    if r[1] is not None and r[2] is not None:
+                        out[r[0]] = (r[1], r[2])
+            return out
+        out = found.around(f, place_id, people_call(gps) if own else {})
+        if out is None:
+            raise HTTPException(404, "No such place.")
+        return out
 
     @api.post("/places/found/dismiss", tags=["Where taken"])
     def places_found_dismiss(body: dict, who=Depends(gate.principal)):
@@ -2013,6 +2052,22 @@ def create_app(settings, schedule=True) -> FastAPI:
         """Faces the finder may have missed in the whole photo (less sure ones, small ones at the back), to add
         one by one or all: [{box, score, picture}]. Changes nothing."""
         return people_call(lambda c: addfaces.more(c, settings.library, finder, file_id))
+
+    @api.get("/people/{key}/likely-videos", tags=["People"])
+    def person_likely_videos(key: str):
+        """The videos this person is likely in (videopeople.py: their faces named in the photos matched in two frames
+        or more), not answered yet."""
+        if not (key[:1] == "p" and key[1:].isdigit()):
+            return {"total": 0, "videos": []}
+        return people_call(lambda c: videopeople.of_person(c, int(key[1:])))
+
+    @api.post("/videos/likely", tags=["People"])
+    def videos_likely_answer(body: dict, who=Depends(gate.principal)):
+        """{files, person: p12, yes}: yes, they are in these videos (as said by hand, in the History); no, they are
+        not suggested for them again."""
+        files = [int(x) for x in body.get("files") or [] if isinstance(x, int) and not isinstance(x, bool)]
+        change = people_call(lambda c: videopeople.answer(c, files, str(body.get("person") or ""), bool(body.get("yes")), who.name))
+        return {"files": len(files), "change": getattr(change, "change", None)}
 
     @api.post("/photos/{file_id}/faces", tags=["People"])
     def photo_face_add(file_id: int, body: dict, who=Depends(gate.principal)):
@@ -2424,7 +2479,12 @@ def create_app(settings, schedule=True) -> FastAPI:
             raise HTTPException(409, "The faces are being grouped already.")
         try:
             heat_gate = thermal.Gate(settings.temperature_file or None, settings.pause_at, settings.resume_at)
-            return people_call(lambda c: people.cluster(c, gate=heat_gate, should_stop=stop.is_set), job=True)
+            def work(c):
+                out = people.cluster(c, gate=heat_gate, should_stop=stop.is_set)
+                if out is not None:
+                    out["videos"] = videopeople.refresh(c, heat_gate, stop.is_set)
+                return out
+            return people_call(work, job=True)
         finally:
             grouping.release()
 

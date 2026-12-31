@@ -1,4 +1,5 @@
 import "@/styles/people.css";
+import { LikelyVideos } from "@/components/VideoLikely";
 import { ArrowDownUp, Handshake, Search, Star, Users, Check, CircleHelp, SpellCheck, Info, Combine, GitBranch, GitBranchPlus, History as HistoryIcon, ImageOff, Link2, Maximize2, PenLine, RefreshCw, Save, ScanFace, Undo2, Unlink, UserMinus, UserPlus, UserX, X } from "lucide-react";
 import { Crumbs } from "@/components/Crumbs";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -579,6 +580,7 @@ function Person({ id }: { id: string }) {
               </div>}
             </NameOrSteps>
           )}
+          {data.key.startsWith("p") && data.name && <LikelyVideos id={id} name={data.name} onDone={(text, change) => setLast({ text, change, key: id })} />}
           {data.key.startsWith("p") && data.name && <AboutPanel id={id} name={data.name} kind={data.kind} note={data.note} met={data.met}
             ties={data.ties} tied={data.tied} changed={data.changed} linked={linked} tree={tree ?? null}
             everyone={everyone.data?.people ?? []} busy={busy} act={act} />}

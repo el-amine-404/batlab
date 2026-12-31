@@ -133,6 +133,46 @@ class Found:
 # ---- names to suggest -------------------------------------------------------------------------------------------
 
 _DATE = re.compile(r"^\d{4}(-\d{2}){0,2}(_TO_\d{4}(-\d{2}){0,2})?_?", re.I)
+AROUND_M = 600.0
+POINTS = 1500
+
+
+def _points(items, where):
+    """Photos by the point they are at (to about a metre): [{lat, lon, ids, photos, videos, first, last}], the
+    most photos first. where(item) is its point, or None."""
+    by = collections.defaultdict(list)
+    for item in items:
+        at = where(item)
+        if at:
+            by[(round(at[0], 5), round(at[1], 5))].append(item)
+    out = []
+    for (lat, lon), group in sorted(by.items(), key=lambda x: -len(x[1]))[:POINTS]:
+        dates = sorted("%04d-%02d-%02d" % tuple(i.date[:3]) for i in group if i.date and len(i.date) >= 3)
+        out.append({"lat": lat, "lon": lon, "ids": [i.id for i in group], "photos": sum(1 for i in group if i.kind != "video"),
+                    "videos": sum(1 for i in group if i.kind == "video"), "first": dates[0] if dates else "",
+                    "last": dates[-1] if dates else ""})
+    return out
+
+
+def around(f, place_id, file_gps):
+    """One saved place and what is round it, for its map: the photos near it set to no place, by their point; its
+    own photos by the point their files say (theirs now is the place's: these show whether the pin is right);
+    the other saved places within AROUND_M. file_gps: {file id: (lat, lon)} of its own photos. None: no such place."""
+    place = f.places.get(int(place_id))
+    if not place:
+        return None
+    others = [{"id": p["id"], "name": p["name"], "lat": p["lat"], "lon": p["lon"],
+               "metres": round(metres(place["lat"], place["lon"], p["lat"], p["lon"]))}
+              for p in f.places.values() if p["id"] != place["id"]
+              and metres(place["lat"], place["lon"], p["lat"], p["lon"]) <= AROUND_M]
+    others.sort(key=lambda p: p["metres"])
+    own = f.files_of(place["id"])
+    return {"place": {k: place[k] for k in ("id", "name", "lat", "lon")},
+            "near": _points(f.near.get(place["id"], []), lambda i: (i.lat, i.lon)),
+            "own": _points(own, lambda i: file_gps.get(i.id)), "own_total": len(own),
+            "others": others[:50], "near_m": NEAR_M}
+
+
 _SKIP = {"family", "famille", "friends", "trip", "to", "and", "the", "with", "photos", "img", "dcim", "camera", "misc", "unknown", "town"}
 
 

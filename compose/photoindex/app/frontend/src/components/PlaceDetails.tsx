@@ -1,7 +1,8 @@
-import { Check, Images, Merge, Pencil, Sparkles } from "lucide-react";
+import { Check, Images, Map as MapIcon, Merge, Pencil, Sparkles } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 
 import { NameChips, PhotoPick, said, type SavedCount } from "@/components/FoundPlaces";
+import { PlaceAround } from "@/components/PlaceAround";
 import { Problem } from "@/components/ui";
 import { post, request } from "@/lib/api";
 import { fmt, type Palette } from "@/lib/hooks";
@@ -16,7 +17,7 @@ type Place = { id: number; name: string; lat: number; lon: number; error_m: numb
 export function PlaceDetails({ place, counts, dark, p, onChanged, onEdit }: {
   place: Place; counts?: SavedCount; dark: boolean; p: Palette; onChanged: (text: string) => void; onEdit: () => void;
 }) {
-  const [show, setShow] = useState<"photos" | "near" | null>(null);
+  const [show, setShow] = useState<"photos" | "near" | "map" | null>(null);
   const [names, setNames] = useState<Names | null>(null);
   const [chosen, setChosen] = useState("");
   const [ids, setIds] = useState<number[] | null>(null);
@@ -43,6 +44,9 @@ export function PlaceDetails({ place, counts, dark, p, onChanged, onEdit }: {
             <p className="sub">{counts?.photos ? (counts.photos === 1 ? "1 photo is set to it." : `${fmt(counts.photos)} photos are set to it.`) : "No photo is set to it yet."}
               {near ? ` ${fmt(near)} more were taken within 150 m and are set to no place.` : ""}</p>
             <div className="found-toggles">
+              <button type="button" className={`btn small${show === "map" ? " primary" : ""}`} aria-expanded={show === "map"} onClick={() => setShow(show === "map" ? null : "map")}
+                title="Its pin, its photos where their files say, the photos near it by their points (pick them there), your other places">
+                <MapIcon size={14} aria-hidden />{near ? "Pick them on the map" : "See it on the map"}</button>
               {!!counts?.photos && <button type="button" className={`btn small${show === "photos" ? " primary" : ""}`} aria-expanded={show === "photos"} onClick={() => setShow(show === "photos" ? null : "photos")}>
                 <Images size={14} aria-hidden />See {counts.photos === 1 ? "it" : `its ${fmt(counts.photos)} photos`}</button>}
               {near > 0 && <button type="button" className={`btn small${show === "near" ? " primary" : ""}`} aria-expanded={show === "near"} onClick={() => setShow(show === "near" ? null : "near")}>
@@ -65,6 +69,7 @@ export function PlaceDetails({ place, counts, dark, p, onChanged, onEdit }: {
           </div>
         </div>
       </div>
+      {show === "map" && <PlaceAround placeId={place.id} dark={dark} p={p} onChanged={onChanged} />}
       {show === "photos" && counts && <PhotoPick at={`p${place.id}`} total={counts.photos} label={place.name} />}
       {show === "near" && (<>
         <PhotoPick at={`n${place.id}`} total={near} label={`near ${place.name}`} onIds={setIds} />

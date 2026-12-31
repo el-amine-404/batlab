@@ -1,4 +1,5 @@
 import "@/styles/photoview.css";
+import { VideoLikelyChips, type Likely } from "@/components/VideoLikely";
 import { Calendar, Camera, CircleHelp, Folder, Check, RotateCw, Trash2, Network, UserRound, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Landmark, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Search, Sparkles, UserMinus, UserX, X } from "lucide-react";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
@@ -15,7 +16,7 @@ import { Tip } from "@/components/Tip";
 type Box = [number, number, number, number];
 type Face = { id: number; box: Box; key: string; name: string; source: string; group: number; stranger: boolean };
 export const FILTER_TEXT = "A filter or effect changed how this photo looks (like in Snapchat or Instagram: outlines, colours, a changed face), so the person may look different here.";
-type InPhoto = { file_id: number; path: string; camera?: string; kind?: "photo" | "video"; duration?: number | null; faces: Face[]; turn?: number; said?: { key: string; name: string }[]; shown?: Shown[]; width: number | null; height: number | null;
+type InPhoto = { file_id: number; path: string; camera?: string; kind?: "photo" | "video"; duration?: number | null; faces: Face[]; turn?: number; said?: { key: string; name: string }[]; likely?: Likely[]; shown?: Shown[]; width: number | null; height: number | null;
   filter?: { filtered: boolean; found: boolean; by_hand: number | null }; gps?: { from: string; error_m: number | null } | null };
 type Named = { key: string; name: string; faces: number[] };
 type Look = { face: { box: Box; score: number; picture: string } | null; same: { id: number; name: string } | null; like: { key: string; name: string; score: number }[] };
@@ -401,6 +402,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
               {data.filter?.filtered && <li className="warn"><Sparkles size={14} aria-hidden />filter or effect</li>}
             </ul>
           )}
+          {data && video && !!data.likely?.length && <VideoLikelyChips fileId={data.file_id} likely={data.likely} onDone={() => { load(); onChanged?.(); }} />}
           <div className="lb-tools" role="toolbar" aria-label="What to do with it"
             onPointerOver={(e) => { if (e.pointerType === "mouse") setHint((e.target as HTMLElement).closest("button[title]")?.getAttribute("title") ?? null); }}
             onPointerLeave={() => setHint(null)}
