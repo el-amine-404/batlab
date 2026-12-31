@@ -10,7 +10,7 @@ the list, not a query. Filters are facets: values of one facet are OR (no place,
 import collections
 import threading
 
-from . import dashboard
+from . import dashboard, search
 from .faces import roll
 
 # A facet: its values in order, each with a label and what it means (for the chip's hover).
@@ -218,7 +218,7 @@ def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=N
     wanted = {k: set(v) for k, v in (wanted or {}).items() if k in FACETS and v}
     folder = folder.strip("/")
     camera = " ".join(str(camera or "").split()).lower()
-    words = [w for w in words.lower().split() if w]
+    words = search.words_of(words)  # matched against the folder it is shown in and its name (search.py)
     people = [int(p[1:]) for p in people if p[1:].isdigit()]
     table = _table_for(snap, x)
     key = (tuple(sorted((k, frozenset(v)) for k, v in wanted.items())), folder, deep, tuple(words), tuple(people), year, sort,
@@ -251,7 +251,7 @@ def _find(table, x, wanted, folder, deep, words, people, year, sort, camera, ids
     for item, values in table.order(sort):
         if folder and not (item.folder == folder or (deep and item.folder.startswith(inside))):
             continue
-        if words and not all(w in item.path.lower() for w in words):
+        if words and not search.matches(words, item.search_text()):
             continue
         if year and (not item.date or item.date[0] != year):
             continue

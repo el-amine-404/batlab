@@ -13,6 +13,8 @@ import { post, request } from "@/lib/api";
 import { fmt, useData, useDismiss, usePersisted, useSmall } from "@/lib/hooks";
 import { usePickGestures, type Mods } from "@/lib/pickGestures";
 import { PeopleFilter } from "@/components/PeopleFilter";
+import { SearchBox } from "@/components/SearchBox";
+import "@/styles/search.css";
 
 type Value = { id: string; label: string; hint: string; count: number };
 type Facet = { key: string; values: Value[] };
@@ -106,12 +108,7 @@ export function PhotosPage({ path }: { path: string }) {
   }, [sheet]);
   const everyone = useData<{ people: Person[] }>("/people/names", 300_000).data?.people ?? [];
   const [open, setOpen] = useState<number | null>(null);
-  const [words, setWords] = useState(q.get("q") ?? "");
-  // The words searched go into the address a moment after the last key.
-  useEffect(() => {
-    const t = setTimeout(() => { if ((q.get("q") ?? "") !== words.trim()) set({ q: words.trim() }); }, 350);
-    return () => clearTimeout(t);
-  }, [words]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setWords = (w: string) => set({ q: w.trim() || null });
   const set = (changes: Record<string, string | null>, keepPage = false) => {
     const next = new URLSearchParams(q);
     for (const [k, v] of Object.entries(changes)) { if (v) next.set(k, v); else next.delete(k); }
@@ -128,7 +125,9 @@ export function PhotosPage({ path }: { path: string }) {
   const chosen = (data?.facets ?? []).flatMap((f) => (q.get(f.key) ?? "").split(",").filter(Boolean).map((v) => ({ facet: f.key, value: f.values.find((x) => x.id === v) })))
     .filter((c): c is { facet: string; value: Value } => !!c.value);
   const camera = q.get("camera") ?? "";
-  const any = chosen.length > 0 || !!folder || people.length > 0 || !!q.get("q") || !!q.get("year") || !!camera || onlyPicked;
+  const shows = q.get("shows") ?? "";
+  const showsPlace = useData<{ name: string }>(shows ? `/shown/${shows}` : null, 3_600_000).data;
+  const any = chosen.length > 0 || !!folder || people.length > 0 || !!q.get("q") || !!q.get("year") || !!camera || onlyPicked || !!shows;
   const files = useMemo(() => [...(data?.files ?? []), ...added], [data, added]);
   const steps = useMemo(() => files.map((f) => ({ file_id: f.id })), [files]);
   const top = useRef<HTMLDivElement>(null);
@@ -213,17 +212,18 @@ export function PhotosPage({ path }: { path: string }) {
           {/* Under 900 px the filters are in a sheet (the Filters button): the side isn't made at all. */}
           {!narrow && <aside className="photos-side" aria-label="Filters">
             <div className="photos-side-head"><b><SlidersHorizontal size={16} aria-hidden />Filters</b>
-              {any && <button type="button" className="link-btn" onClick={() => { setWords(""); writeQuery(new URLSearchParams()); }}>Clear all</button>}</div>
+              {any && <button type="button" className="link-btn" onClick={() => writeQuery(new URLSearchParams())}>Clear all</button>}</div>
             {error ? null : !data ? <Skeleton height={300} /> : facetGroups}
             <FolderTree current={folder} />
           </aside>}
           <div className="photos-main">
         <div className="photos-tools" role="search">
-          <label className="tree-search-box photos-search" title="Words of the folder or the file's name: henna, 2019, IMG_20">
-            <Search size={16} aria-hidden />
-            <input value={words} onChange={(e) => setWords(e.target.value)} placeholder="Search folder or file names" aria-label="Search folder or file names" autoComplete="off" enterKeyHint="search" />
-            {words && <button type="button" className="icon-btn" onClick={() => setWords("")} aria-label="Clear the search" title="Clear the search"><X size={14} /></button>}
-          </label>
+          <SearchBox value={q.get("q") ?? ""} folder={folder} onClear={() => setWords("")} onPick={(p) => {
+            if (p.kind === "files") set({ q: p.words, folder: p.everywhere ? null : folder || null });
+            else if (p.kind === "folder") set({ folder: p.path, q: null });
+            else if (p.kind === "person") set({ people: [...new Set([...people, p.key])].join(","), q: null });
+            else set({ shows: String(p.id), q: null });
+          }} />
         </div>
         <div className="photos-bar">
           <button type="button" className="btn photos-filters-btn" onClick={() => setSheet(true)} aria-haspopup="dialog">
@@ -241,10 +241,12 @@ export function PhotosPage({ path }: { path: string }) {
             </span>
           </span>
         </div>
-        {(chosen.length > 0 || people.length > 0 || folder || q.get("q") || camera || onlyPicked) && (
+        {(chosen.length > 0 || people.length > 0 || folder || q.get("q") || camera || onlyPicked || shows) && (
           <ul className="photos-chosen" aria-label="Filters on">
             {q.get("q") && <li className="chosen-chip"><Search size={14} aria-hidden />“{q.get("q")}”
               <button type="button" className="icon-btn" onClick={() => setWords("")} aria-label="Clear the search"><X size={14} /></button></li>}
+            {shows && <li className="chosen-chip"><Landmark size={14} aria-hidden />Shows {showsPlace?.name ?? "…"}
+              <button type="button" className="icon-btn" onClick={() => set({ shows: null })} aria-label="Any place shown" title="Any place shown"><X size={14} /></button></li>}
             {folder && <li className="chosen-chip" title={folder}><FolderOpen size={14} aria-hidden />in {folderParts[folderParts.length - 1]}
               <button type="button" className="icon-btn" onClick={() => set({ folder: null })} aria-label="Every folder" title="Every folder"><X size={14} /></button></li>}
             {onlyPicked && <li className="chosen-chip"><CheckSquare size={14} aria-hidden />Only the {fmt(picked.size)} picked

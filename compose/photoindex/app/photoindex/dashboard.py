@@ -74,7 +74,14 @@ def parse_date(text):
 class Item:
     __slots__ = ("id", "path", "folder", "theme", "kind", "ext", "size", "md5", "hash_error", "verified_at",
                  "lat", "lon", "error_m", "place_by_hand", "place_from", "date", "zone", "date_by_hand", "camera", "duration", "turn",
-                 "vision", "faces", "maker", "pixels", "turn_by_hand", "moved_from")
+                 "vision", "faces", "maker", "pixels", "turn_by_hand", "moved_from", "_text")
+
+    def search_text(self):
+        """Its folder (the one it is shown in) and name as the search compares them (search.py), made once."""
+        if self._text is None:
+            from . import search
+            self._text = search.item_text(self)
+        return self._text
 
     def __init__(self, row):
         self.id, self.path, self.kind, self.size = row["id"], row["path"], row["kind"], row["size"] or 0
@@ -82,6 +89,7 @@ class Item:
         # The folder it is shown in: the one it is to go to (fixes.move_set) until step 7 moves it; path stays the file's.
         self.folder = row["move_to"] or os.path.dirname(row["path"])
         self.moved_from = os.path.dirname(row["path"]) if row["move_to"] else None
+        self._text = None
         self.theme = self.folder.split("/", 1)[0] if "/" in self.folder else self.folder
         self.md5, self.hash_error = row["data_md5"], row["hash_error"]
         # Hashing stamps verified_at too: only a later stamp is a damage check (scrub.py) reading it again.

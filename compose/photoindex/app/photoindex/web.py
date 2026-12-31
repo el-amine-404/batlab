@@ -27,7 +27,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import address, addfaces, guard, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix
+from . import address, addfaces, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -66,6 +66,8 @@ def create_app(settings, schedule=True) -> FastAPI:
             browse.warm(c, snapshot)
         finally:
             c.close()
+        for item in snapshot.items:  # the search box's first key as fast as the next ones (search.py)
+            item.search_text()
 
     cache.after = warm
     sensor = settings.temperature_file or thermal.find_sensor()
@@ -338,23 +340,46 @@ def create_app(settings, schedule=True) -> FastAPI:
     @api.get("/library/files", tags=["Library"])
     def library_files(request: Request, folder: str = "", deep: bool = True, q: str = "", people_keys: str = Query("", alias="people"),
                       year: int | None = None, sort: str = "date", offset: int = 0, limit: int = 120, camera: str = "",
-                      ids: str = "", people_any: bool = Query(False, alias="any")):
+                      ids: str = "", people_any: bool = Query(False, alias="any"), shows: int | None = None):
         """Every photo and video with what is known of it, filtered: facets as params, values comma separated
         (place=none,5km&faces=to_name; see browse.FACETS), a folder (and the ones in it, unless deep=false),
-        words of the path, people who are all in it (p1,p7), a year. Each facet value comes with its count.
-        limit=0: only {total, ids} of them all, to pick them all."""
+        words of the folder and name (search.py), people who are all in it (p1,p7), a year, a place it shows
+        (shows: its id). Each facet value comes with its count. limit=0: only {total, ids} of them all, to pick them all."""
         if sort not in browse.SORTS:
             raise HTTPException(422, f"sort is one of {', '.join(browse.SORTS)}.")
         s = snap()
         c = connection()
         try:
             x = browse.extras(c, s)
+            only = {int(i) for i in ids.split(",") if i.isdigit()} if ids else None
+            if shows is not None:
+                shown.ensure(c)
+                showing = {r[0] for r in c.execute("SELECT file_id FROM photo_places WHERE place_id = ?", (int(shows),))}
+                only = showing if only is None else only & showing
         finally:
             c.close()
         out = browse.find(s, x, browse.parse(request.query_params), folder, deep, q[:200],
                           [k for k in people_keys.split(",") if k][:10], year, sort, max(offset, 0), 0 if limit == 0 else min(max(limit, 1), 500),
-                          camera[:120], {int(i) for i in ids.split(",") if i.isdigit()} if ids else None, people_any)
+                          camera[:120], only, people_any)
         return Response(dashboard.dumps(out).encode(), media_type="application/json")
+
+    kept_search = guard.Kept(lambda: search.Index(snap()), 3600, key=lambda: id(snap()))
+
+    def shown_places():
+        def work(c):
+            shown.ensure(c)
+            return [dict(r) for r in c.execute("SELECT p.id, p.name, p.city, COUNT(pp.file_id) AS photos FROM places p "
+                                               "JOIN photo_places pp ON pp.place_id = p.id GROUP BY p.id")]
+        return people_call(work)
+
+    kept_places = guard.Kept(shown_places, 300, key=lambda: written())
+
+    @api.get("/search/suggest", tags=["Library"])
+    def search_suggest(q: str = "", folder: str = ""):
+        """What the search box offers while it is typed: how many files have the words in their folder or name (in
+        this folder, everywhere), and the folders, people and places shown they match, each with its count."""
+        names = [{**p, "rank": i} for i, p in enumerate(people_names()["people"])]  # most faces first
+        return search.suggest(kept_search(), q[:200], folder[:500], names, kept_places())
 
     @api.get("/devices/{camera:path}", tags=["Library"])
     def device_page(camera: str):
