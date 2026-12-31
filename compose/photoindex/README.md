@@ -257,6 +257,43 @@ picture once zoomed). All of it in the history.
   added with the point rounded to about 1 km (2 km around, kept within 500 m of the real point on
   lab2, answers kept a day); `PHOTOINDEX_NEARBY_ONLINE=0` turns that off.
 
+### Where, by its look
+
+For a photo with no place (a camera with no GPS), **What is this place?** in Place, two ways, each only when
+pressed:
+
+- **Compare with the public photos of its town** (`lookalike.py`, on lab2): the town is the photo's own rough
+  point, else the one its folder names (lab2's town list knows each town's other names: a folder TESTEVILLE
+  finds Testville), else the pin. Wikimedia Commons is sent that point and nothing else; its geotagged photos
+  round it (up to 500, the nearest first, at 330 px) are described once with SigLIP 2 and kept
+  (`commons_pictures`, `commons_areas`, fetched again after 90 days), so the next photo of that town takes
+  seconds. The photo and the folder's photos taken within 10 minutes of it (the same visit: the place from more
+  sides) are compared with them; the most alike are grouped by where they were taken (within 75 m; places of
+  the same name are one), each named from lab2's map (a landmark first) and Wikipedia's articles within 150 m
+  (only the point sent). It is shown to check by eye: the public photos, how alike (a percentage) and where
+  they were taken, never a word of how sure (see How good, below). Where there are more
+  than 500 public photos, the page says how far they reach, and **Look round the pin** fetches round the pin.
+  **It's this one** puts the pin there and fills the name, the kind (the map's: a fort is a landmark, castle
+  or fort) and a note (Wikipedia's first lines, its link, the public photo it was found by), and ticks the
+  same visit's photos; Save keeps the place and sets them, as any place.
+- **Search the web by image** (`byimage.py`): one's own browser sends the photo, one site a click, in a new
+  tab: Google Lens and TinEye get it posted to their upload forms; for Yandex and Bing (whose pages upload by
+  their own scripts) it is saved and their page opened, to drop it in. Always the photo as seen, 1600 px, no
+  tag at all (no GPS, camera, date). photoindex itself sends it nowhere: the engines don't let a program
+  search, and each click is one's own choice of who gets the photo.
+- SigLIP 2 (google/siglip2-base-patch16-256, its picture half exported to ONNX: the same numbers to 0.99999)
+  is in `models/siglip2_base_256_vision.onnx`, checked against `PHOTOINDEX_SHA_LOOKS`; loaded when first asked
+  (800 MB, a second) and let go after 10 minutes unused; 0.25 s a picture on 4 threads; the fetch waits while
+  lab2 is hot. Chosen over GeoCLIP, which put only 7 % of the library's folders within 25 km.
+- How good, measured on lab2 (2026-12-31, 239 photos of the library whose place is known, in 6 towns, each
+  with the other photos of its visit, leaving out the public photos taken within 150 m of it when scoring):
+  only 17 % had any public photo taken within 150 m of theirs (homes, family, streets have none); of those,
+  the first place shown was right (within 150 m) for 22 %. No cut-off of how alike, or of how far above the
+  rest of the town, is right even half the time: at 88 % alike, 38 % right, said for 3 % of the photos. Old
+  town centres full of like walls and gates (24 said, none right in three towns) do worst; a landmark seen
+  from where the public take it does best. So no "likely" is said: it is a helper, the web's image search
+  beside it.
+
 ### The Photos page (`#/photos`)
 
 - `browse.py`, `GET /library/files`: every photo and video with what is known of it, filtered by facets:

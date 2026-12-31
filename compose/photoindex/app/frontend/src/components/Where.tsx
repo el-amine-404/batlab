@@ -1,5 +1,5 @@
 import "@/styles/where.css";
-import { Bookmark, Check, ExternalLink, Globe, History, Image as ImageIcon, Link2, Lock, MapPin, Map as MapIcon, RotateCcw, ScanSearch, Search, Trash2, X } from "lucide-react";
+import { Bookmark, Check, ExternalLink, Globe, History, Image as ImageIcon, Link2, Lock, MapPin, Map as MapIcon, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 
 import type { Done } from "@/components/History";
@@ -12,6 +12,7 @@ import { fmt, palette, useDark } from "@/lib/hooks";
 import { catalogue, iconOf, type KindSpec } from "@/lib/placeKinds";
 
 const PinMap = lazy(() => import("@/components/PinMap"));
+const LookWhere = lazy(() => import("@/components/LookWhere").then((m) => ({ default: m.LookWhere })));
 
 type At = { lat: number; lon: number; alt: number | null; error_m: number | null; from: "set" | "sidecar" | "file"; how?: string;
   label?: string; at?: string; by?: string; written?: boolean; file: { lat: number; lon: number; error_m: number | null; from: string } | null };
@@ -158,7 +159,7 @@ export function WherePanel({ fileId, onClose, onSaved }: { fileId: number; onClo
         </div>
       )}
       {gps && editing && <WhereEdit fileId={fileId} gps={gps} dark={dark} p={p} onCancel={() => (gps.at ? setEditing(false) : onClose())} onSaved={onSaved} />}
-      {gps && <div className="where-foot"><PlaceHistory fileId={fileId} /><LensButton fileId={fileId} /></div>}
+      {gps && <div className="where-foot"><PlaceHistory fileId={fileId} /></div>}
       {problem && <Problem text={problem} />}
     </div>
   );
@@ -193,28 +194,7 @@ function PlaceHistory({ fileId }: { fileId: number }) {
   );
 }
 
-/** Who knows where a monument or a view is: Google Lens, only when asked. The page is on lab2, which Google can't
- * reach, so the picture is saved here and Lens opened beside, to drop it in: only then is it sent, to Google. */
-function LensButton({ fileId }: { fileId: number }) {
-  const [sent, setSent] = useState(false);
-  const go = () => {
-    const a = document.createElement("a");
-    a.href = `/api/v1/files/${fileId}/thumb.jpg?big=true`;
-    a.download = `photo-${fileId}.jpg`;
-    document.body.append(a); a.click(); a.remove();
-    window.open("https://lens.google.com/", "_blank", "noopener,noreferrer");
-    setSent(true);
-  };
-  return (
-    <div className="where-lens">
-      <button type="button" className="btn small ghost" onClick={go} title="Saves a copy of the picture and opens Google Lens in a new tab: drop the picture there. Only then is it sent, to Google.">
-        <ScanSearch size={14} aria-hidden />Where is this? Ask Google Lens</button>
-      <span className="sub">{sent ? "The picture was saved (Downloads): drop it on the Google Lens tab. Google then has this photo." : "Sends this one photo to Google, only once you drop it there."}</span>
-    </div>
-  );
-}
-
-export type Naming = { on: boolean; name: string; private: boolean };
+export type Naming = { on: boolean; name: string; private: boolean; kind?: string; details?: Record<string, string>; note?: string; kindLabel?: string };
 
 /** Under the place chosen, when it is no place of one's own yet: give the spot a name and keep it as one, at
  * once with the photos. On when a name came with it (a spot of the photos' found by its folder, a place
@@ -238,6 +218,13 @@ export function NameIt({ label, saved, value, onChange }: { label: string; saved
             onChange={(e) => onChange({ ...value, private: e.target.checked })} /><Lock size={13} aria-hidden />Private</label>
         </span>
       )}
+      {value.on && (value.kind || value.note) && (
+        <p className="sub where-name-kind">
+          {value.kind && <span>Kept as: {value.kindLabel || value.kind}</span>}
+          {value.note && <span>Its note: {value.note}</span>}
+          <button type="button" className="link-btn" onClick={() => onChange({ ...value, kind: undefined, details: undefined, note: undefined, kindLabel: undefined })}>Leave these out</button>
+        </p>
+      )}
       <span className="sub">{value.on ? "Found by its name next time, and on the Places page with its photos; photos taken within 60 m of it later are at it too." : "Not kept as a place: only these photos get the point."}</span>
     </div>
   );
@@ -247,7 +234,8 @@ export function NameIt({ label, saved, value, onChange }: { label: string; saved
  * used as it is). */
 export async function placeFor(pin: { lat: number; lon: number; error_m: number }, saved: number | null, naming: Naming): Promise<number | null> {
   if (saved !== null || !naming.on || !naming.name.trim()) return saved;
-  const made = await post<{ id: number }>("/saved-places", { name: naming.name.trim(), lat: pin.lat, lon: pin.lon, error_m: Math.min(pin.error_m, 50), private: naming.private, or_use: true, radius_m: 60 });
+  const made = await post<{ id: number }>("/saved-places", { name: naming.name.trim(), lat: pin.lat, lon: pin.lon, error_m: Math.min(pin.error_m, 50), private: naming.private, or_use: true, radius_m: 60,
+    ...(naming.kind ? { kind: naming.kind, details: naming.details ?? {} } : {}), ...(naming.note ? { note: naming.note } : {}) });
   return made.id;
 }
 
@@ -284,6 +272,14 @@ function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
   };
   return (
     <div className="where-edit">
+      <Suspense fallback={null}>
+        <LookWhere fileId={fileId} pin={pin} onChoose={(c) => {
+          setPin({ lat: c.lat, lon: c.lon, error_m: 10 }); setLabel(c.name); setHow("place"); setSavedId(null);
+          setNaming({ on: true, name: c.name, private: false, kind: c.kind || undefined, details: c.kind ? c.details : undefined, note: c.note || undefined, kindLabel: c.kindLabel || undefined });
+          const free = new Set(loose.map((f) => f.id));
+          setAlong(new Set(c.visit.filter((id) => free.has(id))));
+        }} />
+      </Suspense>
       <PlaceChooser pin={pin} label={label} dark={dark} p={p} onPin={(next, l, h, id) => { setPin(next); setLabel(l); setHow(h); setSavedId(id); }} onProblem={setProblem} folder={gps.folder} />
       {pin && <NameIt label={label} saved={savedId} value={naming} onChange={setNaming} />}
       {gps.folder_missing > 0 && (

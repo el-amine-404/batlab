@@ -138,20 +138,35 @@ def plain_name(text):
 
 
 class Towns:
-    """The nearest town of 15,000 people or more (GeoNames, CC BY 4.0), in a 1° grid."""
+    """The nearest town of 15,000 people or more (GeoNames, CC BY 4.0), in a 1° grid. Found by its name or by
+    one of its other names (Lisboa, Wien, Roma: GeoNames' alternate names, in Latin letters or Arabic, added
+    2026-12-31): a town's own name always wins over another town's other name, then the biggest; a short other
+    name counts only when it starts as the town's own (Roma for Rome, not Pets for Pécs)."""
 
     def __init__(self, path=os.path.join(os.path.dirname(__file__), "data", "cities.tsv.gz")):
         self.grid = collections.defaultdict(list)
         self.names = {}
+        others = {}
         with gzip.open(path, "rt", encoding="utf-8") as file:
             for line in file:
-                name, country, lat, lon, population = line.rstrip("\n").split("\t")
+                name, country, lat, lon, population, *more = line.rstrip("\n").split("\t")
                 lat, lon = float(lat), float(lon)
                 # Population in thousands.
-                self.grid[(math.floor(lat), math.floor(lon))].append((lat, lon, name, country, int(population) * 1000))
+                town = (lat, lon, name, country, int(population) * 1000)
+                self.grid[(math.floor(lat), math.floor(lon))].append(town)
                 key = plain_name(name)
-                if key not in self.names or self.names[key][4] < int(population) * 1000:
-                    self.names[key] = (lat, lon, name, country, int(population) * 1000)
+                if key not in self.names or self.names[key][4] < town[4]:
+                    self.names[key] = town
+                for other in (more[0].split("|") if more and more[0] else ()):
+                    key = plain_name(other)
+                    # A short one only when it starts as the town's own name: Roma for Rome, not Pets for Pécs
+                    # (a folder of pets is no town).
+                    if len(key) < 4 or (len(key) == 4 and key[:3] != plain_name(name)[:3]):
+                        continue
+                    if key not in others or others[key][4] < town[4]:
+                        others[key] = town
+        for key, town in others.items():
+            self.names.setdefault(key, town)
 
     def named(self, text):
         """A town of that name (the biggest of the name): (lat, lon, name, country) or None."""

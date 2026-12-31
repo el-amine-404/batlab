@@ -1,6 +1,8 @@
-"""The three networks, chosen by the benchmark of 2026-12-26 (README.md):
+"""The networks, chosen by the benchmark of 2026-12-26 (README.md):
 SSCD (copy detection), SCRFD-10G (face detection) and ArcFace R50 (face
-recognition), the last two from InsightFace's buffalo_l, as Immich uses.
+recognition), the last two from InsightFace's buffalo_l, as Immich uses; and
+SigLIP 2 (base, 256 px) for what a picture shows (where a photo was taken, by
+its look: lookalike.py), chosen 2026-12-31 over GeoCLIP on the library itself.
 
 They live in /config/models and are checked against their SHA-256 before
 use: a wrong or damaged file is refused, never half-used."""
@@ -16,6 +18,7 @@ FILES = {
     "sscd": ("sscd_disc_mixup.onnx", os.environ.get("PHOTOINDEX_SHA_SSCD", "")),
     "detector": ("buffalo_l/detection.onnx", os.environ.get("PHOTOINDEX_SHA_DETECTOR", "")),
     "recogniser": ("buffalo_l/recognition.onnx", os.environ.get("PHOTOINDEX_SHA_RECOGNISER", "")),
+    "looks": ("siglip2_base_256_vision.onnx", os.environ.get("PHOTOINDEX_SHA_LOOKS", "")),
 }
 ARCFACE = np.array([[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655],
                     [70.7299, 92.2041]], dtype=np.float32)
@@ -63,6 +66,24 @@ class Copies:
         x = x.transpose(2, 0, 1)[None]
         vector = self.session.run(None, {"image": x})[0][0]
         return (vector / np.linalg.norm(vector)).astype(np.float32)
+
+
+class Looks:
+    """SigLIP 2's picture half (google/siglip2-base-patch16-256, exported to ONNX: the same numbers as the
+    original to 0.99999): 768 numbers saying what a picture shows; the same place seen twice stays close, even
+    from another side or another year."""
+
+    SIZE = 256
+
+    def __init__(self, folder, threads=4):
+        self.session = session(path_of(folder, "looks"), threads)
+
+    def describe(self, images):
+        """[PIL image] -> float32 [n, 768], each of length 1."""
+        x = np.stack([np.asarray(i.convert("RGB").resize((self.SIZE, self.SIZE), resample=2), np.float32) for i in images])
+        x = ((x / 255 - 0.5) / 0.5).transpose(0, 3, 1, 2)
+        vectors = self.session.run(None, {"pixels": np.ascontiguousarray(x)})[0]
+        return (vectors / np.linalg.norm(vectors, axis=1, keepdims=True)).astype(np.float32)
 
 
 class Faces:

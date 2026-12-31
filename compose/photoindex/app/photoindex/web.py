@@ -27,17 +27,18 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import address, addfaces, found, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix
+from . import address, addfaces, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
 
 gate = Gate("photoindex", PERMISSIONS, user_default=[], key_default=KEY_DEFAULT, key_for="Homepage, a script")
 
-# The page loads only its own files; the face crops are its own too.
+# The page loads only its own files; the face crops are its own too. Its forms post to itself, and to the web's image
+# search engines' upload forms only (byimage.py: a photo one sends there oneself, a click each).
 PAGE_POLICY = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
                "script-src 'self'; worker-src 'self' blob:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
-               "form-action 'self'; object-src 'none'")
+               f"form-action 'self' {' '.join(byimage.sites())}; object-src 'none'")
 
 FIX_NAMES = {"gps": "photos-without-an-exact-place", "date": "photos-without-a-date"}
 
@@ -1642,6 +1643,130 @@ def create_app(settings, schedule=True) -> FastAPI:
         """Every place the photo was at, oldest first: what its file said, then each place set, taken back or put
         back (kept for good, beyond the History's last 2,000 changes)."""
         return {"history": people_call(lambda c: taken.history(c, file_id))}
+
+    # ---- where it was taken, by its look (lookalike.py) and by the web's image search (byimage.py) ----------------
+
+    looks_kept, looks_lock = {"model": None, "used": 0.0}, threading.Lock()
+    LOOKS_IDLE_S = 600
+
+    def looks_model():
+        """SigLIP 2, loaded when first asked (a second) and let go after 10 minutes unused (its 800 MB back)."""
+        with looks_lock:
+            if looks_kept["model"] is None:
+                looks_kept["model"] = models.Looks(settings.models, 4)
+            looks_kept["used"] = time.time()
+            return looks_kept["model"]
+
+    def looks_release():
+        with looks_lock:
+            if looks_kept["model"] is not None and time.time() - looks_kept["used"] >= LOOKS_IDLE_S:
+                looks_kept["model"] = None
+
+    def photo_jpeg(c, file_id):
+        """The photo as one sees it (turned as set here), 1280 px."""
+        try:
+            data = faces.thumbnail(c, settings.library, settings.thumb_cache, file_id, True)
+        except FileNotFoundError:
+            data = None
+        if data is None:
+            raise HTTPException(404, "No such photo.")
+        quarters = fixes.turns(c, [file_id]).get(int(file_id), 0)
+        return faces.turned(data, quarters, "JPEG", quality=88) if quarters else data
+
+    def look_centre(c, file_id):
+        """Where to look round: the photo's own point (a rough one), else the town its folder names: (lat, lon, said)."""
+        row = c.execute("SELECT path FROM files WHERE id = ? AND present = 1", (file_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "No such photo.")
+        at = taken.position(c, file_id)
+        if at:
+            return at["lat"], at["lon"], "its own point"
+        towns = dashboard.towns()
+        for part in reversed(os.path.dirname(row["path"]).split("/")[:8]):
+            town = towns.named(part.replace("_", " "))
+            if town:
+                return town[0], town[1], f"{town[2]}, the town its folder names"
+        return None
+
+    def look_where(file_id, progress, lat=None, lon=None):
+        c = connection(True)
+        try:
+            data = photo_jpeg(c, file_id)
+            centre = (lat, lon, "where the pin is") if lat is not None and lon is not None else look_centre(c, file_id)
+            if centre is None:
+                raise ValueError("Which town? Its folder names none: put the pin near where it was taken, then look again.")
+            looks = looks_model()
+            cool = thermal.Gate(sensor, settings.pause_at, settings.resume_at, check_every=10)
+            if not lookalike.fresh(c, centre[0], centre[1]):
+                lookalike.fetch(c, centre[0], centre[1], looks, progress=progress, cool=cool.wait)
+            progress(0, 0, "Comparing it with them")
+            from PIL import Image
+            visit = lookalike.visit(c, file_id)
+            pictures = [data] + [photo_jpeg(c, mate) for mate in visit]
+            vectors = []
+            for one in pictures:
+                with Image.open(io.BytesIO(one)) as image:
+                    vectors.extend(looks.describe(lookalike.views(image.convert("RGB"))))
+            places = lookalike.match(c, vectors, centre[0], centre[1])
+            public = c.execute("SELECT files, reach_m FROM commons_areas WHERE key = ?", (lookalike.area_key(centre[0], centre[1]),)).fetchone()
+            archive = maps.get("detail")
+            problems = []
+            for i, place in enumerate(places):
+                place["map"] = lookalike.name_on_map(archive, place["lat"], place["lon"])
+                place["wikipedia"] = []
+                if i < 3:
+                    progress(0, 0, "Asking Wikipedia what is there (only the point)")
+                    try:
+                        place["wikipedia"] = lookalike.name_online(place["lat"], place["lon"])
+                    except lookup.Unreachable as error:
+                        problems.append(str(error))
+            places = lookalike.merged(places)
+            for place in places:
+                place["names"] = lookalike.names_of(place)
+                place["note"] = lookalike.note_for(place)
+                for pic in place["pictures"]:
+                    pic["picture"] = lookup._picture(pic["thumb"])
+            return {"centre": {"lat": centre[0], "lon": centre[1], "said": centre[2]}, "public": public[0] if public else 0, "reach_m": public[1] if public else 0, "visit": visit,
+                    "places": places, "problems": list(dict.fromkeys(problems))}
+        finally:
+            c.close()
+            later = threading.Timer(LOOKS_IDLE_S + 5, looks_release)
+            later.daemon = True
+            later.start()
+
+    look_jobs = lookalike.Jobs(look_where)
+
+    @api.post("/photos/{file_id}/look-where", tags=["Where taken"])
+    def photo_look_where(file_id: int, body: dict | None = None):
+        """{lat?, lon?}: starts looking for where the photo was taken by its look: the public photos of its town
+        (its folder's, or round the point given) fetched from Wikimedia Commons once (only the point is sent),
+        then compared with it, on lab2. One photo at a time; GET says how far it is and the answer."""
+        body = body or {}
+        try:
+            lat = float(body["lat"]) if body.get("lat") is not None else None
+            lon = float(body["lon"]) if body.get("lon") is not None else None
+        except (TypeError, ValueError) as error:
+            raise HTTPException(422, "lat and lon: numbers.") from error
+        state = look_jobs.start(int(file_id), lat=lat, lon=lon)
+        if state is None:
+            raise HTTPException(409, "Another photo is being looked at: try again in a minute.")
+        return state
+
+    @api.get("/photos/{file_id}/look-where", tags=["Where taken"])
+    def photo_look_where_state(file_id: int):
+        """{state: none | working | done | failed, step, done, of, result: {centre, public, places, problems}}."""
+        return look_jobs.get(int(file_id))
+
+    @api.get("/photos/{file_id}/for-search.jpg", tags=["Where taken"])
+    def photo_for_search(file_id: int):
+        """The photo for the web's image search, which one's browser sends (byimage.py): 1600 px, no tag at all."""
+        data = people_call(lambda c: byimage.prepared(photo_jpeg(c, file_id)))
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+    @api.get("/by-image/engines", tags=["Where taken"])
+    def by_image_engines():
+        """The web's image search engines, each its upload form: [{name, action, field, fields, base64}]."""
+        return list(byimage.ENGINES)
 
     @api.get("/shown/lookup/{qid}", tags=["Places shown"])
     def place_known(qid: str):
