@@ -364,6 +364,7 @@ def create_app(settings, schedule=True) -> FastAPI:
         return Response(dashboard.dumps(out).encode(), media_type="application/json")
 
     kept_search = guard.Kept(lambda: search.Index(snap()), 3600, key=lambda: id(snap()))
+    kept_spots_used = guard.Kept(lambda: search.Spots(snap()), 3600, key=lambda: id(snap()))
 
     def shown_places():
         def work(c):
@@ -1316,14 +1317,15 @@ def create_app(settings, schedule=True) -> FastAPI:
         return place_call(mark)
 
     @api.get("/where/search", tags=["Where taken"])
-    def where_search(q: str, lat: float | None = None, lon: float | None = None, online: str = "auto"):
+    def where_search(q: str, lat: float | None = None, lon: float | None = None, online: str = "no", folder: str = ""):
         """What was typed or pasted to set where a photo was taken: coordinates or a map site's link (a short
-        link is opened once at the site); one's saved places; places of the map on lab2 named so, round the
-        town typed (… testville) or the point given; then Wikipedia and OpenStreetMap (only the words typed, and
-        the town, are sent), only when nothing was found here (online=auto) or when asked (online=yes): a saved
-        place's name (House …) never leaves lab2 unless asked. {point, saved, map, online, town, problem, asked}."""
+        link is opened once at the site); one's saved places; the spots photos are already at whose folders the
+        words name (used); places of lab2's own map named so, round the town typed (… testville), else the point
+        given, the town in the photos' folder, or the spot found; Wikipedia and OpenStreetMap only when asked
+        (online=yes: only the words typed, and the town, are sent). Nothing leaves lab2 while typing.
+        {point, saved, used, map, online, town, problem, asked}."""
         text = " ".join(q.split())[:300]
-        out = {"point": None, "saved": [], "map": [], "online": [], "town": "", "problem": "", "asked": False}
+        out = {"point": None, "saved": [], "used": [], "map": [], "online": [], "town": "", "problem": "", "asked": False}
         if not text:
             return out
         point = myplaces.from_text(text)
@@ -1339,6 +1341,10 @@ def create_app(settings, schedule=True) -> FastAPI:
         if "://" in text:
             raise HTTPException(422, "No point found in that link: paste a map site's link of a place (Share, then Copy link), or its coordinates.")
         out["saved"] = people_call(lambda c: myplaces.search(c, text))
+        out["used"] = search.used_spots(kept_spots_used(), text)
+        for spot in out["used"]:
+            near = dashboard.towns().near(spot["lat"], spot["lon"])
+            spot["town"] = f"{near[0]}, {near[1]}" if near else ""
         words = text.split()
         towns = dashboard.towns()
         town, rest = None, text
@@ -1349,12 +1355,19 @@ def create_app(settings, schedule=True) -> FastAPI:
         if town is None and len(words) > 1 and towns.named(words[0]):  # or at the start: testville mosque …
             town, rest = towns.named(words[0]), " ".join(words[1:])
         archive = maps.get("detail")
-        centre = (town[0], town[1]) if town else (lat, lon) if lat is not None and lon is not None else None
+        if town is None and folder:  # the photos' folder says the town: 06_TRIPS/…/TESTVILLE/2014-08-04_FAMILY
+            for part in reversed(folder.split("/")[:8]):
+                found = towns.named(part.replace("_", " "))
+                if found:
+                    town = found
+                    break
+        centre = ((town[0], town[1]) if town else (lat, lon) if lat is not None and lon is not None
+                  else (out["used"][0]["lat"], out["used"][0]["lon"]) if out["used"] else None)
         if town:
             out["town"] = f"{town[2]}, {town[3]}"
         if archive is not None and centre:
             out["map"] = nearby.search_map(archive, rest, *centre, radius=8000 if town else 5000)
-        if online == "yes" or (online == "auto" and not out["saved"] and not out["map"]):
+        if online == "yes":
             out["asked"] = True
             try:
                 out["online"] = lookup.search(rest if town else text, town[2] if town else "", town[3] if town else "")["found"]

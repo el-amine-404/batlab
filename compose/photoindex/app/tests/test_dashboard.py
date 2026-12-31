@@ -168,6 +168,20 @@ class WebTest(unittest.TestCase):
         self.client.__exit__(None, None, None)
         shutil.rmtree(self.tmp)
 
+    def test_typing_a_place_never_asks_the_internet_unless_asked(self):
+        self.sign_in()
+        from photoindex import lookup
+        with mock.patch.object(lookup, "search", side_effect=AssertionError("asked online")) as online:
+            r = self.client.get("/api/v1/where/search", params={"q": "nothing like it here"})
+            self.assertEqual(r.status_code, 200)
+            self.assertFalse(r.json()["asked"])
+            self.assertEqual(r.json()["used"], [])
+            online.assert_not_called()
+        with mock.patch.object(lookup, "search", return_value={"found": []}) as online:
+            r = self.client.get("/api/v1/where/search", params={"q": "nothing like it here", "online": "yes"})
+            self.assertTrue(r.json()["asked"])
+            online.assert_called_once()
+
     def test_only_a_key_that_reports_edits_may_send_them(self):
         from photoindex.accounts import open_accounts
         accounts, database = open_accounts(self.settings.accounts)

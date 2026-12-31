@@ -82,3 +82,57 @@ def suggest(index, typed, folder="", people=(), places=(), most=6):
             "folders": [{"path": p, "name": name, "files": n} for p, name, n, _ in folders],
             "people": best(people, lambda p: norm(p["name"]), lambda p: p.get("rank", 0))[:4],
             "places": best(places, lambda p: norm(f"{p['name']} {p.get('city') or ''}"), lambda p: (-p["photos"], p["name"]))[:4]}
+
+
+# ---- spots already used in the photos: found by the folders their photos are in ----------------------------
+
+class Spots:
+    """Every spot photos are at (about 100 m: 3 decimals), with how many, how many set by hand, and their folders:
+    "cap testel" finds the spot the photos of …_CAP_TESTEL were put on, though no place of that name was saved."""
+
+    def __init__(self, snap):
+        spots = {}
+        for item in snap.items:
+            if item.lat is None or item.lon is None:
+                continue
+            key = (round(item.lat, 3), round(item.lon, 3))
+            s = spots.get(key)
+            if s is None:
+                s = spots[key] = {"lat": 0.0, "lon": 0.0, "photos": 0, "by_hand": 0, "folders": {}}
+            s["lat"] += item.lat
+            s["lon"] += item.lon
+            s["photos"] += 1
+            s["by_hand"] += 1 if item.place_by_hand else 0
+            s["folders"][item.folder] = s["folders"].get(item.folder, 0) + 1
+        self.spots = []
+        for s in spots.values():
+            folders = sorted(s["folders"].items(), key=lambda f: -f[1])[:5]
+            self.spots.append({"lat": s["lat"] / s["photos"], "lon": s["lon"] / s["photos"], "photos": s["photos"], "by_hand": s["by_hand"],
+                               "folders": [(path, n, norm(path.rsplit("/", 1)[-1]), norm(path)) for path, n in folders]})
+
+
+def used_spots(spots, typed, most=4):
+    """The spots whose photos' folders the words name: [{lat, lon, photos, by_hand, folder, in_folder}], best first.
+    Each folder once, at the spot with most of its photos."""
+    words = words_of(typed)
+    if not words:
+        return []
+    found = []
+    for s in spots.spots:
+        best = None
+        for path, n, name, whole in s["folders"]:
+            got = score(words, name) * 2 or (1 if matches(words, whole) else 0)
+            if got and (best is None or (got, n) > best[:2]):
+                best = (got, n, path)
+        if best:
+            found.append((best[0], s["photos"], s, best[2], best[1]))
+    found.sort(key=lambda f: (-f[0], -f[4], -f[1]))
+    out = []
+    for _, _, s, path, n in found:
+        if any(o["folder"] == path for o in out):  # a folder once: at the spot with most of its photos
+            continue
+        out.append({"lat": round(s["lat"], 6), "lon": round(s["lon"], 6), "photos": s["photos"], "by_hand": s["by_hand"],
+                    "folder": path, "in_folder": n})
+        if len(out) >= most:
+            break
+    return out

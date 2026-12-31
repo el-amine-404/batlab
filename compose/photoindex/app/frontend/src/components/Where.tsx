@@ -1,6 +1,6 @@
 import "@/styles/where.css";
-import { Bookmark, Check, ExternalLink, Globe, Link2, Lock, MapPin, Map as MapIcon, RotateCcw, Search, Trash2, X } from "lucide-react";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Bookmark, Check, ExternalLink, Globe, Image as ImageIcon, Link2, Lock, MapPin, Map as MapIcon, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 
 import type { Done } from "@/components/History";
 import { Problem } from "@/components/ui";
@@ -24,7 +24,10 @@ type Found = { key: string; name: string; about: string; lat: number; lon: numbe
   picture?: string | null; url?: string; map_url?: string; map_point?: boolean; rough_m?: number; error_m?: number | null;
   facts?: Fact[]; kind?: string; what?: string; city?: string; country?: string };
 type Saved = { id: number; name: string; lat: number; lon: number; error_m: number; used: number; private?: boolean };
-type Searched = { point: { lat: number; lon: number } | null; saved: Saved[]; map: Found[]; online: Found[]; town: string; problem: string; asked: boolean };
+type Used = { lat: number; lon: number; photos: number; by_hand: number; folder: string; in_folder: number; town: string };
+type Searched = { point: { lat: number; lon: number } | null; saved: Saved[]; used: Used[]; map: Found[]; online: Found[]; town: string; problem: string; asked: boolean };
+const titled = (t: string) => t.trim().replace(/\s+/g, " ").replace(/(^|[\s-])(\p{L})/gu, (_, a: string, b: string) => a + b.toUpperCase());
+const LIVE_MS = 200;
 // A link or coordinates pasted: read at once, no button to press.
 const POINTY = /^(https?:\/\/|geo:)|^\s*[-+]?\d{1,3}\.\d+\s*[,; ]\s*[-+]?\d{1,3}\.\d+\s*$|°/;
 
@@ -190,7 +193,7 @@ function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
   };
   return (
     <div className="where-edit">
-      <PlaceChooser pin={pin} label={label} dark={dark} p={p} onPin={(next, l, h, id) => { setPin(next); setLabel(l); setHow(h); setSavedId(id); }} onProblem={setProblem} />
+      <PlaceChooser pin={pin} label={label} dark={dark} p={p} onPin={(next, l, h, id) => { setPin(next); setLabel(l); setHow(h); setSavedId(id); }} onProblem={setProblem} folder={gps.folder} />
       {gps.folder_missing > 0 && (
         <div className="where-mates">
           <div className="where-mates-head">
@@ -290,8 +293,8 @@ function FoundRow({ name, about, onPick }: { name: string; about: string; onPick
 export type PinAt = { lat: number; lon: number; error_m: number };
 /** Where, picked: search (your places, the map on lab2, Wikipedia and OpenStreetMap), a pasted link or
  * coordinates, or a click on the map; how sure; and saving it as one of your places. */
-export function PlaceChooser({ pin, label, dark, p, onPin, onProblem }: {
-  pin: PinAt | null; label: string; dark: boolean; p: ReturnType<typeof palette>;
+export function PlaceChooser({ pin, label, dark, p, onPin, onProblem, folder = "" }: {
+  pin: PinAt | null; label: string; dark: boolean; p: ReturnType<typeof palette>; folder?: string;
   onPin: (pin: PinAt, label: string, how: "map" | "place", savedId: number | null) => void; onProblem: (text: string | null) => void;
 }) {
   const [text, setText] = useState("");
@@ -306,20 +309,39 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem }: {
   useEffect(() => { catalogue().then((c) => setKinds(c.kinds.filter((k) => k.key !== "home")), () => setKinds([])); }, []);
   const loadSaved = () => request<Saved[]>("/saved-places").then(setSaved, () => setSaved([]));
   useEffect(() => { loadSaved(); }, []);
-  const search = async (words = text, online = "auto") => {
+  // As it is typed, lab2 only (your places, the spots of your photos, lab2's map); the internet when asked.
+  const live = useRef<AbortController | null>(null);
+  const search = async (words = text, online: "no" | "yes" = "no", quiet = false) => {
     const q = words.trim();
     if (!q) return;
-    setFound("asking"); onProblem(null); setNote("");
+    live.current?.abort();
+    const stop = (live.current = new AbortController());
+    if (!quiet || found === null) setFound("asking");
+    onProblem(null); setNote("");
     const near = pin ? `&lat=${pin.lat}&lon=${pin.lon}` : "";
     try {
-      const out = await request<Searched>(`/where/search?q=${encodeURIComponent(q)}${near}&online=${online}`);
+      const out = await request<Searched>(`/where/search?q=${encodeURIComponent(q)}${near}&online=${online}${folder ? `&folder=${encodeURIComponent(folder)}` : ""}`, { signal: stop.signal });
       if (out.point) {
         onPin({ lat: out.point.lat, lon: out.point.lon, error_m: 10 }, "", "map", null); setFound(null);
         setNote(/^https?:/.test(q) ? "The point of that link is on the map: check it, then Save." : "Those coordinates are on the map: check them, then Save.");
         return;
       }
       setFound(out);
-    } catch (e) { onProblem(said(e)); setFound(null); }
+    } catch (e) { if (!stop.signal.aborted) { onProblem(said(e)); setFound(null); } }
+  };
+  useEffect(() => {
+    const q = text.trim();
+    if (!q || POINTY.test(q)) { if (!q) setFound(null); return; }
+    const t = window.setTimeout(() => search(q, "no", true), LIVE_MS);
+    return () => window.clearTimeout(t);
+  }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
+  const local = found && found !== "asking" ? found : null;
+  const firstLocal = local ? (local.saved[0] ? () => pick(local.saved[0], local.saved[0].id) : local.used[0] ? () => pickUsed(local.used[0])
+    : local.map[0] ? () => pick({ ...local.map[0], error_m: 10 }) : null) : null;
+  const pickUsed = (u: Used) => {
+    const name = titled(text);
+    onPin({ lat: u.lat, lon: u.lon, error_m: 30 }, name, "place", null); setFound(null); setChosen(null);
+    setNote(`The spot of ${fmt(u.photos)} photos (${u.folder.split("/").pop()}). Save it as one of your places to find it by its name next time.`);
   };
   const pick = (f: { name: string; lat: number; lon: number; about?: string; error_m?: number | null }, saved?: number, online?: Found) => {
     onPin({ lat: f.lat, lon: f.lon, error_m: f.error_m ?? byKind(f.about ?? "") }, f.name, "place", saved ?? null); setFound(null);
@@ -345,15 +367,20 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem }: {
   const typedSaved = text.trim() ? [] : saved.slice(0, 6);
   return (
     <>
-      <p className="sub">Click the map where it was taken (or drag the pin); type a place, a town, or one of your places; or paste a map link or coordinates.
-        Your places and the map are searched on lab2; Wikipedia and OpenStreetMap are asked (with only the words typed) when nothing is found here, or when you ask.</p>
+      <p className="sub">Click the map where it was taken (or drag the pin), paste a map link or coordinates, or type: your places, the spots your photos
+        are at and lab2's own map are searched as you type, on lab2. <b>Search the internet</b> asks Wikipedia and OpenStreetMap, sending only the words typed.</p>
       <div className="where-search">
         <label className="tree-search-box"><Search size={15} aria-hidden />
           <input value={text} onChange={(e) => setText(e.target.value)} maxLength={300} placeholder="Mosquée Al Nour testville, House …, or paste a Google Maps link" autoComplete="off"
             onPaste={(e) => { const t = e.clipboardData.getData("text"); if (POINTY.test(t)) { e.preventDefault(); setText(t); search(t); } }}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); search(); } }} /></label>
-        <button type="button" className="btn small" onClick={() => search()} disabled={found === "asking" || !text.trim()}>
-          {POINTY.test(text) ? <><Link2 size={14} aria-hidden />{found === "asking" ? "Reading…" : "Read the link"}</> : <><Globe size={14} aria-hidden />{found === "asking" ? "Searching…" : "Search"}</>}</button>
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (POINTY.test(text)) search(); else firstLocal?.(); } }}
+            aria-describedby="where-search-how" /></label>
+        {POINTY.test(text)
+          ? <button type="button" className="btn small" onClick={() => search()} disabled={found === "asking"}><Link2 size={14} aria-hidden />{found === "asking" ? "Reading…" : "Read the link"}</button>
+          : <button type="button" className="btn small" onClick={() => search(text, "yes")} disabled={found === "asking" || !text.trim()}
+              title="Asks Wikipedia and OpenStreetMap, sending only the words typed (and the town): nothing else leaves lab2">
+              <Globe size={14} aria-hidden />{found === "asking" && local === null ? "Searching…" : "Search the internet"}</button>}
+        <span id="where-search-how" className="sr-only">Your places and your photos' spots show as you type; Enter picks the first.</span>
       </div>
       {typedSaved.length > 0 && !found && (
         <div className="saved-places" aria-label="Your places">
@@ -367,15 +394,18 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem }: {
         <div className="where-found">
           {found.saved.length > 0 && <FoundGroup title="Your places" icon={<Bookmark size={13} aria-hidden />}>
             {found.saved.map((x) => <FoundRow key={`s${x.id}`} name={x.name} about={`saved${x.used ? `, used ${x.used} times` : ""}`} onPick={() => pick(x, x.id)} />)}</FoundGroup>}
-          {found.map.length > 0 && <FoundGroup title={`On the map${found.town ? `, round ${found.town}` : ""}`} icon={<MapIcon size={13} aria-hidden />}>
+          {found.used.length > 0 && <FoundGroup title="Already used in your photos" icon={<ImageIcon size={13} aria-hidden />}>
+            {found.used.map((u) => <FoundRow key={`u${u.lat},${u.lon}`} name={u.folder.split("/").pop() ?? u.folder}
+              about={`${fmt(u.photos)} ${u.photos === 1 ? "photo" : "photos"} at this spot${u.by_hand ? ", placed by hand" : ""}${u.town ? ` · ${u.town}` : ""}`} onPick={() => pickUsed(u)} />)}</FoundGroup>}
+          {found.map.length > 0 && <FoundGroup title={`On lab2's map${found.town ? `, round ${found.town}` : ""}`} icon={<MapIcon size={13} aria-hidden />}>
             {found.map.map((f) => <FoundRow key={f.key} name={f.name} about={`${f.about}${f.metres != null && found.town ? ` · ${fmt(f.metres)} m from the middle` : ""}`} onPick={() => pick({ ...f, error_m: 10 })} />)}</FoundGroup>}
           {found.online.length > 0 && <FoundGroup title="Wikipedia and OpenStreetMap" icon={<Globe size={13} aria-hidden />}>
             {found.online.slice(0, 6).map((f) => <OnlineRow key={f.key} f={f} kinds={kinds} onPick={() => pick(f, undefined, f)} />)}</FoundGroup>}
-          {!found.saved.length && !found.map.length && !found.online.length && <p className="name-list-head">Nothing by that name{found.town ? ` round ${found.town}` : ""}.
-            Try the name as written on the map (Al Nour, النور), add the town at the end, or paste the place's link from Google Maps.</p>}
+          {!found.saved.length && !found.used.length && !found.map.length && !found.online.length && <p className="name-list-head">Nothing on lab2 by that name{found.town ? ` round ${found.town}` : ""}.
+            Try the name as written on the map (Al Nour, النور), add the town at the end, or search the internet.</p>}
           {found.problem && <p className="note">{found.problem}</p>}
-          {!found.asked && <button type="button" className="link-btn" onClick={() => search(text, "yes")} title="Sends only the words typed (and the town) to Wikipedia and OpenStreetMap">
-            <Globe size={13} aria-hidden /> Search Wikipedia and OpenStreetMap too</button>}
+          {!found.asked && <button type="button" className="btn small ghost where-online" onClick={() => search(text, "yes")}>
+            <Globe size={14} aria-hidden />Search the internet for “{text.trim()}”<span className="sub">Wikipedia and OpenStreetMap: only these words are sent</span></button>}
         </div>
       )}
       {note && <p className="note" role="status"><Check size={14} aria-hidden /> {note}</p>}
@@ -392,7 +422,7 @@ export function PlaceChooser({ pin, label, dark, p, onPin, onProblem }: {
               {!SURE.some((s) => s.m === pin.error_m) && <option value={pin.error_m}>Within {fmt(pin.error_m)} m</option>}
             </select></label>
           {label && <span className="sub">{label}</span>}
-          {naming === null ? <button type="button" className="btn small ghost" onClick={() => setNaming(label || "")} title="Keep this point with a name (House …): type the name next time to use it again">
+          {naming === null ? <button type="button" className={`btn small ${label && !note.startsWith("Saved") ? "" : "ghost"}`} onClick={() => setNaming(label || "")} title="Keep this point with a name (House …): type the name next time to use it again">
             <Bookmark size={14} aria-hidden />Save as one of my places</button> : (
             <span className="saved-new">
               {kinds.length > 0 && <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="What kind of place">

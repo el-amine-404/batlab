@@ -127,3 +127,8 @@
 .about-facts dd { margin: 0; overflow-wrap: anywhere; }
 .about-links { display: flex; gap: var(--space-3); font-size: var(--text-sm); }
 .online-meta .tag { font-size: var(--text-xs); }
+
+/* Asking the internet, said plainly, under what lab2 found (components/Where PlaceChooser). */
+.where-online { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); height: auto; min-height: 44px;
+  padding-block: var(--space-15); margin-top: var(--space-2); text-align: left; white-space: normal; }
+.where-online .sub { flex-basis: 100%; padding-left: calc(14px + var(--space-2)); font-weight: var(--weight-regular); }

@@ -65,6 +65,19 @@ class Suggest(unittest.TestCase):
         self.assertEqual([p["id"] for p in out["places"]], [4])
         self.assertEqual(search.suggest(search.Index(self.snap), "  ", "")["folders"], [])
 
+    def test_the_spot_photos_were_put_on_is_found_by_their_folder(self):
+        c = db.connect(self.path)
+        c.executemany("UPDATE meta SET gps_lat = 45.5, gps_lon = -7.25 WHERE file_id = ?", [(i,) for i in self.moving])
+        c.commit()
+        snap = dashboard.Snapshot(c)
+        c.close()
+        found = search.used_spots(search.Spots(snap), "cap testel")
+        self.assertEqual(len(found), 1)
+        self.assertEqual((found[0]["lat"], found[0]["lon"]), (45.5, -7.25))
+        self.assertEqual(found[0]["photos"], len(self.moving))
+        self.assertTrue(found[0]["folder"].endswith("_CAP_TESTEL"))
+        self.assertEqual(search.used_spots(search.Spots(snap), "nowhere at all"), [])
+
     def test_a_town_s_folder_comes_before_its_trips(self):
         out = search.suggest(search.Index(self.snap), "testv", "")
         self.assertEqual(out["folders"][0]["path"], "06_TRIPS/TESTLAND/TESTVILLE")
