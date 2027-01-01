@@ -50,6 +50,14 @@ class GapsTest(unittest.TestCase):
                          {named: "2013-01-28T15:48:50", lone: "2015-06-07T12:00:00"})
         self.assertNotIn(named, {r["id"] for r in gaps.dates(self.items())})
 
+    def test_a_place_s_label_says_the_place_of_yours_it_is_in_or_near_else_its_town(self):
+        mine = [{"name": "Home on Test Street", "lat": 45.5, "lon": -7.25, "radius_m": 50},
+                {"name": "Cap Testel", "lat": 45.33, "lon": -7.40, "radius_m": None}]
+        self.assertEqual(gaps.near_label(45.5002, -7.25, mine, "Testville, Testland"), "In Home on Test Street")  # 22 m
+        self.assertEqual(gaps.near_label(45.5015, -7.25, mine, "Testville, Testland"), "Near Home on Test Street, 170 m")
+        self.assertEqual(gaps.near_label(45.51, -7.25, mine, "Testville, Testland"), "Testville, Testland")  # 1.1 km
+        self.assertEqual(gaps.near_label(45.51, -7.25, [], None), "")
+
     def test_places_come_from_the_folder_s_photos_nearest_in_time_and_are_set_at_once(self):
         a = add(self.c, f"{F}/a.jpg", taken="2020-01-01T10:00:00", lat=45.1, lon=-7.1)
         add(self.c, f"{F}/b.jpg", taken="2020-01-01T10:30:00", lat=45.1003, lon=-7.1)  # 33 m on

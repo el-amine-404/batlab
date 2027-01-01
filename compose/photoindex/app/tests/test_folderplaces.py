@@ -151,3 +151,16 @@ class Homes(unittest.TestCase):
         self.assertEqual(out["clashes"], [{"from": 2015, "to": 2016, "homes": [9, 10]}])
         self.assertEqual(out["unguessed"], {"folders": 1, "files": 1})  # 2015: both, which one?
         self.assertEqual((out["first"], out["last"]), (2001, 2027))
+
+
+class Events(unittest.TestCase):
+    def test_a_folder_s_placeless_files_split_into_events_by_a_two_hours_gap_or_a_new_day(self):
+        def at(i, when, lat=None):
+            x = item(i, "01_FAMILY/2019_TRIP", lat=lat)
+            x.when, x.path = when, f"01_FAMILY/2019_TRIP/{i}.jpg"
+            return x
+        items = [at(1, "2019-07-20T10:00:00"), at(2, "2019-07-20T11:30:00"), at(3, "2019-07-20T14:00:00"),
+                 at(4, "2019-07-21T00:30:00"), at(5, "2019-07-20T10:10:00", lat=45.5), at(6, None)]
+        got = folderplaces.events_of(items, "01_FAMILY/2019_TRIP")
+        self.assertEqual([[f["id"] for f in e["files"]] for e in got], [[1, 2], [3], [4], [6]])
+        self.assertEqual((got[0]["first"], got[0]["last"], got[-1]["first"]), ("2019-07-20T10:00", "2019-07-20T11:30", None))

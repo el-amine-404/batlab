@@ -1,13 +1,17 @@
 import "@/styles/events.css";
-import { CalendarRange, ChevronLeft, FolderOpen, Images, MapPin, Route, Search, Video, X } from "lucide-react";
+import { CalendarClock, CalendarRange, Check, ChevronLeft, FolderOpen, Images, MapPin, Route, Search, Video, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 
 import { PhotoView } from "@/components/LazyPhotoView";
+import type { Chosen } from "@/components/PlaceMap";
+import { Toast, type Toasted } from "@/components/Toast";
+import { ApiError, post } from "@/lib/api";
 import { Problem, Skeleton } from "@/components/ui";
 import { fmt, useData, type Palette } from "@/lib/hooks";
 import type { Stop as MapStop } from "@/components/RouteMap";
 
 const RouteMap = lazy(() => import("@/components/RouteMap"));
+const PlaceMap = lazy(() => import("@/components/PlaceMap"));
 
 // ---- #/events: the outings (GET /events, photoindex/events.py) and one event's page (#/events/e123) ---------
 
@@ -18,7 +22,7 @@ type Card = {
 };
 type List = { total: number; offset: number; events: Card[]; years: { year: number; count: number }[]; all: number };
 type Stop = MapStop & { start: string; end: string; file: number; place: string };
-type Detail = Card & { files: number[]; stop_list: Stop[] };
+type Detail = Card & { files: number[]; stop_list: Stop[]; no_place: number[] };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -113,8 +117,9 @@ function EventList() {
 }
 
 function EventPage({ id, dark, p }: { id: string; dark: boolean; p: Palette }) {
-  const { data, error } = useData<Detail>(`/events/${id}`, 600_000);
+  const { data, error, reload } = useData<Detail>(`/events/${id}`, 600_000);
   const [open, setOpen] = useState<number | null>(null);
+  const [toast, setToast] = useState<Toasted | null>(null);
   const [all, setAll] = useState(false);
   const files = data ? (all ? data.files : data.files.slice(0, 120)) : [];
   const parts = data?.folder.split("/") ?? [];
@@ -141,6 +146,7 @@ function EventPage({ id, dark, p }: { id: string; dark: boolean; p: Palette }) {
             </ul>
           )}
         </section>
+        <EventFix e={data} dark={dark} p={p} onDone={(t) => { setToast(t); reload(); }} />
         {data.stop_list.length > 0 && (
           <section className="card" aria-labelledby="event-where">
             <h2 id="event-where">{data.stop_list.length > 1 ? "Where it went" : "Where it was"}</h2>
@@ -166,9 +172,87 @@ function EventPage({ id, dark, p }: { id: string; dark: boolean; p: Palette }) {
           </ul>
           {data.files.length > files.length && <button type="button" className="btn" onClick={() => setAll(true)}>Show all {fmt(data.files.length)}</button>}
         </section>
-        {open !== null && <PhotoView fileId={open} list={data.files.map((file_id) => ({ file_id }))} onClose={() => setOpen(null)} />}
+        {open !== null && <PhotoView fileId={open} list={data.files.map((file_id) => ({ file_id }))} onClose={() => setOpen(null)} onChanged={reload} />}
       </>}
+      <Toast toast={toast} above={false} onClose={() => setToast(null)} onUndone={reload} />
     </main>
+  );
+}
+
+const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
+// A shift as words: 1 h 20 min later, 2 days earlier.
+function shiftText(s: number) {
+  const a = Math.abs(s), d = Math.floor(a / 86400), h = Math.floor((a % 86400) / 3600), m = Math.round((a % 3600) / 60);
+  const parts = [d ? `${d} ${d === 1 ? "day" : "days"}` : "", h ? `${h} h` : "", m ? `${m} min` : ""].filter(Boolean);
+  return `${parts.join(" ") || "0 min"} ${s > 0 ? "later" : "earlier"}`;
+}
+
+/** What to do to a whole event: set where it was (its files with no place, or all), and fix its date (every file
+ * moved by the same time: the camera's clock was wrong). Each one change in the History, undone from the toast. */
+function EventFix({ e, dark, p, onDone }: { e: Detail; dark: boolean; p: Palette; onDone: (t: Toasted) => void }) {
+  const [panel, setPanel] = useState<"place" | "date" | null>(null);
+  const [to, setTo] = useState<Chosen | null>(null);
+  const [which, setWhich] = useState<"none" | "all">(e.no_place.length ? "none" : "all");
+  const [real, setReal] = useState(e.start.slice(0, 16));
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => { setReal(e.start.slice(0, 16)); setWhich(e.no_place.length ? "none" : "all"); }, [e.start, e.no_place.length]);
+  const files = which === "none" ? e.no_place : e.files;
+  const shift = Math.round((new Date(`${real}:00`).getTime() - new Date(`${e.start.slice(0, 16)}:00`).getTime()) / 1000);
+  const run = async (path: string, body: object) => {
+    setBusy(true); setProblem(null);
+    try {
+      const out = await post<{ what: string; change?: number | null }>(path, body);
+      setPanel(null); setTo(null);
+      onDone({ text: `${out.what || "Done"}.`, change: out.change ?? null });
+    } catch (x) { setProblem(said(x)); } finally { setBusy(false); }
+  };
+  return (
+    <section className="card event-fix" aria-labelledby="event-fix-h">
+      <div className="event-fix-head">
+        <h2 id="event-fix-h">Fix this event</h2>
+        <span className="sub">{e.no_place.length ? `${fmt(e.no_place.length)} of its ${fmt(e.files.length)} files have no place.` : "Every file has a place."}</span>
+        <span className="event-fix-do">
+          <button type="button" className={`btn small${panel === "place" ? " primary" : ""}`} aria-expanded={panel === "place"} onClick={() => setPanel(panel === "place" ? null : "place")}>
+            <MapPin size={14} aria-hidden />Set the place</button>
+          <button type="button" className={`btn small${panel === "date" ? " primary" : ""}`} aria-expanded={panel === "date"} onClick={() => setPanel(panel === "date" ? null : "date")}>
+            <CalendarClock size={14} aria-hidden />Fix the date</button>
+        </span>
+      </div>
+      {panel === "place" && (
+        <div className="event-fix-panel">
+          <div className="seg" role="radiogroup" aria-label="Which files">
+            <button type="button" role="radio" aria-checked={which === "none"} disabled={!e.no_place.length} onClick={() => setWhich("none")}>The {fmt(e.no_place.length)} with no place</button>
+            <button type="button" role="radio" aria-checked={which === "all"} onClick={() => setWhich("all")}>All {fmt(e.files.length)}</button>
+          </div>
+          {which === "all" && e.no_place.length < e.files.length && <p className="sub">The {fmt(e.files.length - e.no_place.length)} with a place get this one instead (what they had stays in their history; Undo puts it back).</p>}
+          <Suspense fallback={<Skeleton height={340} />}>
+            <PlaceMap dark={dark} p={p} height={340} value={to} onChange={setTo} folder={e.folder}
+              fit={e.stop_list.length ? e.stop_list.map((s) => ({ lat: s.lat, lon: s.lon })) : undefined} />
+          </Suspense>
+          <span className="event-fix-go">
+            <button type="button" className="btn primary" disabled={busy || !to || !files.length} onClick={() => to && void run("/files/place", {
+              files, lat: to.lat, lon: to.lon, error_m: to.error_m, label: to.label, how: to.saved !== null || to.label ? "place" : "map", saved: to.saved })}>
+              <Check size={15} aria-hidden />{busy ? "Setting…" : !to ? "Choose the place first" : `Set ${fmt(files.length)} to ${to.label || `${to.lat.toFixed(5)}, ${to.lon.toFixed(5)}`}`}</button>
+            <button type="button" className="btn ghost" onClick={() => setPanel(null)}>Cancel</button>
+          </span>
+        </div>
+      )}
+      {panel === "date" && (
+        <div className="event-fix-panel">
+          <p className="sub">The camera&apos;s clock was wrong? Say when its first photo was really taken: every one of its {fmt(e.files.length)} files moves by the same time.</p>
+          <label className="event-fix-when"><span>Its first photo, now <b>{span(e.start, e.start)}</b>, was really taken:</span>
+            <input type="datetime-local" value={real} onChange={(x) => setReal(x.target.value)} /></label>
+          {Number.isFinite(shift) && shift !== 0 && <p className="event-fix-shift"><b>Every file {shiftText(shift)}</b>: it then starts {span(real, real)}.</p>}
+          <span className="event-fix-go">
+            <button type="button" className="btn primary" disabled={busy || !Number.isFinite(shift) || shift === 0} onClick={() => void run("/files/date", { files: e.files, shift_s: shift })}>
+              <Check size={15} aria-hidden />{busy ? "Moving…" : !shift ? "Say the real time first" : `Move all ${fmt(e.files.length)} ${e.files.length === 1 ? "file" : "files"} ${shiftText(shift)}`}</button>
+            <button type="button" className="btn ghost" onClick={() => setPanel(null)}>Cancel</button>
+          </span>
+        </div>
+      )}
+      {problem && <Problem text={problem} />}
+    </section>
   );
 }
 

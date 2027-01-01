@@ -143,10 +143,31 @@ def _date(i, folder, name, at, level, why, source):
             "level": level, "why": why, "source": source}
 
 
-def places(items, saved_of=None, saved_names=None, town_of=None, dismissed=frozenset()):
+def near_label(lat, lon, saved_places, town=None):
+    """A point's label by your places: "In X" inside X's circle (its radius, 60 m when it has none), "Near X,
+    170 m" within 500 m of the nearest, else the town (or nothing)."""
+    best = None
+    for s in saved_places or ():
+        d = metres((lat, lon), (s["lat"], s["lon"]))
+        if best is None or d < best[0]:
+            best = (d, s)
+    if best:
+        d, s = best
+        if d <= max(s.get("radius_m") or 60, 15):
+            return f"In {s['name']}"
+        if d <= NEAR_LABEL_M:
+            return f"Near {s['name']}, {int(round(d, -1)) if d >= 100 else int(round(d))} m"
+    return town or ""
+
+
+NEAR_LABEL_M = 500
+
+
+def places(items, saved_of=None, saved_names=None, town_of=None, dismissed=frozenset(), saved_places=None):
     """[{id, folder, name, kind, lat, lon, error_m, level, why, from: [ids], saved, label}] for the files with a
     time and no place. saved_of: {file id: saved place id} of the photos set to one of one's places (the
-    suggestion is that place then); town_of(lat, lon): the town's name, for the label."""
+    suggestion is that place then); else the label says the place of yours it is in or near (saved_places:
+    [{name, lat, lon, radius_m}]), or town_of(lat, lon), the town's name."""
     saved_of, saved_names = saved_of or {}, saved_names or {}
     by_folder = collections.defaultdict(list)
     for i in items:
@@ -189,13 +210,11 @@ def places(items, saved_of=None, saved_names=None, town_of=None, dismissed=froze
             saved = saved_of.get(near.id)
             if saved:
                 label = saved_names.get(saved)
-            elif town_of:
-                spot = (round(near.lat, 3), round(near.lon, 3))  # a town per 100 m square, asked once
-                if spot not in towns:
-                    towns[spot] = town_of(near.lat, near.lon)
-                label = towns[spot]
             else:
-                label = None
+                spot = (round(near.lat, 4), round(near.lon, 4))  # a label per 10 m square, made once
+                if spot not in towns:
+                    towns[spot] = near_label(near.lat, near.lon, saved_places, town_of(near.lat, near.lon) if town_of else None)
+                label = towns[spot]
             out.append({"id": i.id, "folder": folder, "name": i.path.rsplit("/", 1)[-1], "kind": i.kind,
                         "lat": near.lat, "lon": near.lon, "error_m": error, "level": level, "why": why,
                         "from": [j.id for _, j, _ in sides], "saved": saved, "label": label or ""})

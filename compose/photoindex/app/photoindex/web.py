@@ -1460,6 +1460,11 @@ def create_app(settings, schedule=True) -> FastAPI:
         offset, limit = max(0, offset), max(1, min(limit, 60))
         return {"counts": counts, "homes": made["homes"], "total": len(chosen), "offset": offset, "folders": chosen[offset:offset + limit]}
 
+    @api.get("/places/folders/events", tags=["Where taken"])
+    def folder_places_events(folder: str):
+        """A folder's photos and videos with no place, as its events in time order (folderplaces.events_of)."""
+        return {"folder": folder, "events": folderplaces.events_of(snap().items, folder)}
+
     @api.post("/places/folders/set", tags=["Where taken"])
     def folder_places_set(body: dict, who=Depends(gate.principal)):
         """{folder, lat, lon, error_m, label, saved, how}: where the folder's photos and videos with no place were taken
@@ -1509,7 +1514,11 @@ def create_app(settings, schedule=True) -> FastAPI:
         found = kept["by_id"].get(event_id[:40])
         if found is None:
             raise HTTPException(404, "No such event: the photos may have moved. Open Events again.")
-        return events.detail(found, *kept["context"])
+        out = events.detail(found, *kept["context"])
+        # Those with no place, for "Set the place of this event".
+        placeless = {i.id for i in snap().items if i.lat is None}
+        out["no_place"] = [f for f in out["files"] if f in placeless]
+        return out
 
     @api.get("/people/{key}/ages", tags=["People"])
     def person_ages(key: str):
@@ -2375,10 +2384,10 @@ def create_app(settings, schedule=True) -> FastAPI:
             myplaces.ensure(c)
             saved_of = dict(c.execute("SELECT file_id, saved_id FROM gps_set WHERE saved_id IS NOT NULL").fetchall())
             names = dict(c.execute("SELECT id, name FROM saved_places").fetchall())
-            return saved_of, names, gaps.dismissed(c)
-        saved_of, names, gone = people_call(read)
+            return saved_of, names, gaps.dismissed(c), saved_rows(c)
+        saved_of, names, gone, saved = people_call(read)
         return (gaps.dates(items, gone.get("date", set())),
-                gaps.places(items, saved_of, names, dashboard.town_name, gone.get("place", set())))
+                gaps.places(items, saved_of, names, dashboard.town_name, gone.get("place", set()), saved))
 
     @api.get("/gaps", tags=["Library"])
     def gaps_list():

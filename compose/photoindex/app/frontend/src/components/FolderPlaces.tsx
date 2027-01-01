@@ -3,9 +3,10 @@
  * the toast); another of your places can be picked instead, or the folder skipped. Your homes' years make the
  * guesses for the photos taken at home, which carry no GPS: they are asked for at the top. */
 import "@/styles/folderplaces.css";
-import { Check, ChevronDown, FolderOpen, Home, Map as MapIcon, MapPin, Play, SkipForward, Undo2 } from "lucide-react";
+import { Check, ChevronDown, FolderOpen, Home, Images, Map as MapIcon, MapPin, Play, SkipForward, Undo2 } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 
+import { FolderWork } from "@/components/FolderWork";
 import { PhotoView } from "@/components/LazyPhotoView";
 import { PlacePick, type Mine } from "@/components/PlacePick";
 import { Toast, type Toasted } from "@/components/Toast";
@@ -72,7 +73,7 @@ export function FolderPlaces({ dark, p }: { dark: boolean; p: Palette }) {
           <ul className="fp-list">
             {rows.map((c) => (
               <FolderCard key={c.folder} c={c} mine={mine.data ?? []} dark={dark} p={p} doneText={done[c.folder]}
-                onSet={(t, change) => { setDone((d) => ({ ...d, [c.folder]: t })); setToast({ text: t, change }); }}
+                onSet={(t, change, partial) => { if (!partial) setDone((d) => ({ ...d, [c.folder]: t })); setToast({ text: t, change }); }}
                 onSkip={() => { setRows((r) => r.filter((x) => x.folder !== c.folder)); setToast({ text: `Skipped ${c.folder.split("/").pop()}: it is under Skipped now.` }); }}
                 onProblem={setProblem} />
             ))}
@@ -90,7 +91,7 @@ export function FolderPlaces({ dark, p }: { dark: boolean; p: Palette }) {
 
 function FolderCard({ c, mine, dark, p, doneText, onSet, onSkip, onProblem }: {
   c: Card; mine: Mine[]; dark: boolean; p: Palette; doneText?: string;
-  onSet: (text: string, change: number | null) => void; onSkip: () => void; onProblem: (t: string | null) => void;
+  onSet: (text: string, change: number | null, partial?: boolean) => void; onSkip: () => void; onProblem: (t: string | null) => void;
 }) {
   const [pick, setPick] = useState(0);
   const [other, setOther] = useState(false);
@@ -98,6 +99,8 @@ function FolderCard({ c, mine, dark, p, doneText, onSet, onSkip, onProblem }: {
   const [map, setMap] = useState(false);
   const [busy, setBusy] = useState(false);
   const [viewing, setViewing] = useState<number | null>(null);
+  // Working through it: every file by event, picked, set to a place chosen on the map.
+  const [work, setWork] = useState(false);
   const parts = c.folder.split("/");
   const s = c.suggestions[pick];
   const n = c.files;
@@ -127,6 +130,9 @@ function FolderCard({ c, mine, dark, p, doneText, onSet, onSkip, onProblem }: {
           <FolderOpen size={15} aria-hidden /><span><b>{parts[parts.length - 1]}</b>{parts.length > 1 && <span className="sub"> {parts.slice(0, -1).join(" / ")}</span>}</span></a>
         <span className="sub fp-n">{words} · {when(c)}</span>
       </div>
+      {work && <FolderWork folder={c.folder} guesses={c.suggestions} dark={dark} p={p} onClose={() => setWork(false)}
+        onSet={(text, change, left) => { if (left) onSet(text, change, true); else onSet(text, change); }} />}
+      {!work && <>
       <ul className="fp-thumbs" aria-label="Some of its photos">
         {c.sample.map((id) => (
           <li key={id}><button type="button" onClick={() => setViewing(id)} aria-label="Open this photo">
@@ -163,12 +169,14 @@ function FolderCard({ c, mine, dark, p, doneText, onSet, onSkip, onProblem }: {
         </div>
       )}
       <div className="fp-do">
-        {s && <button type="button" className="btn primary" disabled={busy} onClick={setSuggestion} aria-busy={busy}><Check size={15} aria-hidden />{busy ? "Setting…" : `Set ${words} here`}</button>}
+        <button type="button" className="btn primary" onClick={() => setWork(true)}><Images size={15} aria-hidden />See all {fmt(n)} and pick</button>
+        {s && <button type="button" className="btn" disabled={busy} onClick={setSuggestion} aria-busy={busy}><Check size={15} aria-hidden />{busy ? "Setting…" : `Set all ${words} to ${s.label || "the guess"}`}</button>}
         {s && <button type="button" className={`btn small${map ? " on" : ""}`} aria-pressed={map} onClick={() => setMap(!map)}><MapIcon size={14} aria-hidden />Map</button>}
         <button type="button" className={`btn small${other ? " on" : ""}`} aria-expanded={other} onClick={() => setOther(!other)}><MapPin size={14} aria-hidden />{s ? "Another place" : "Pick a place"}</button>
         <button type="button" className="btn small ghost" disabled={busy} onClick={() => void skip()}>
           {c.skipped ? <><Undo2 size={14} aria-hidden />Back with the others</> : <><SkipForward size={14} aria-hidden />Skip</>}</button>
       </div>
+      </>}
       {viewing !== null && <PhotoView fileId={viewing} list={c.sample.map((file_id) => ({ file_id }))} onClose={() => setViewing(null)} />}
     </li>
   );

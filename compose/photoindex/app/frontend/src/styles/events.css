@@ -67,3 +67,13 @@
   .event-files { grid-template-columns: repeat(3, 1fr); }
   .route-map { height: 300px; }
 }
+.event-fix { display: grid; gap: var(--space-3); }
+.event-fix-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+.event-fix-head h2 { margin: 0; }
+.event-fix-do { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-left: auto; }
+.event-fix-panel { display: grid; gap: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.event-fix-panel .seg { justify-self: start; max-width: 100%; flex-wrap: wrap; height: auto; }
+.event-fix-go { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.event-fix-when { display: grid; gap: var(--space-1); font-size: var(--text-sm); }
+.event-fix-when input { justify-self: start; min-height: 40px; padding: 0 var(--space-2); font: inherit; font-size: max(16px, var(--text-sm)); border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
+.event-fix-shift { margin: 0; }

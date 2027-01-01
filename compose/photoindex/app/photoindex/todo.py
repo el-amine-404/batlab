@@ -43,7 +43,7 @@ def tasks(counts):
             if sure:
                 add({"key": f"fill-{what}", "kind": SURE, "title": f"Set {_plural(sure, word, words)} worked out from the files round them",
                      "about": f"Tried on the library: right {'every time' if what == 'dates' else '97 to 99.5 % of the time'}. "
-                              "Ticked for you: look, then one press.", "count": sure, "href": href, "action": "Check and set",
+                              "Pick the ones that are right, then one press.", "count": sure, "href": href, "action": "Check and set",
                      "progress": _gain(label, done, total, sure)})
             if levels.get("check"):
                 add({"key": f"fill-{what}-check", "kind": LONG, "title": f"Check {_plural(levels['check'], word, words)} that may be right",

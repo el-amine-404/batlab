@@ -210,6 +210,28 @@ class WebTest(unittest.TestCase):
         self.assertEqual([(f["name"], f["metres"]) for f in r.json()["found"]], [("Testville School", 44)])
         self.assertEqual(self.client.get("/api/v1/places/near", params={"lat": 95, "lon": 0}).status_code, 422)
 
+    def test_an_event_says_which_of_its_files_have_no_place_and_its_place_and_dates_are_set_as_one(self):
+        c = db.connect(self.settings.database)
+        ids = [add(c, f"a/2019-07-20_TESTVILLE_FAIR/{k}.jpg", taken=f"2019:07:20 1{k}:00:00", lat=45.5 if k == 0 else None,
+                   lon=-7.25 if k == 0 else None, error=8 if k == 0 else None) for k in range(4)]
+        c.close()
+        self.sign_in()
+        page = {"X-Photoindex-Page": "1"}
+        found = self.client.get("/api/v1/events").json()["events"]
+        one = next(e for e in found if e["folder"].endswith("TESTVILLE_FAIR"))
+        got = self.client.get(f"/api/v1/events/{one['id']}").json()
+        self.assertEqual((sorted(got["files"]), sorted(got["no_place"])), (sorted(ids), sorted(ids[1:])))
+        r = self.client.post("/api/v1/files/place", json={"files": got["no_place"], "lat": 45.5001, "lon": -7.2501, "error_m": 50, "how": "map"}, headers=page)
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.client.post("/api/v1/files/date", json={"files": got["files"], "shift_s": -3600}, headers=page)
+        self.assertEqual(r.status_code, 200, r.text)
+        c = db.connect(self.settings.database)
+        self.assertEqual(len(c.execute("SELECT file_id FROM gps_set").fetchall()), 3)
+        self.assertEqual(len(c.execute("SELECT file_id FROM date_set").fetchall()), 4)
+        c.close()
+        again = next(e for e in self.client.get("/api/v1/events").json()["events"] if e["folder"].endswith("TESTVILLE_FAIR"))
+        self.assertEqual(self.client.get(f"/api/v1/events/{again['id']}").json()["no_place"], [])
+
     def test_a_spot_found_is_saved_as_a_point_and_its_photos_set_to_it(self):
         c = db.connect(self.settings.database)
         ids = [add(c, f"a/2024-02-18_FAMILY_CAP_TESTEL/{k}.jpg", lat=45.5 + k * 0.0001, lon=-7.25 - k * 0.0001, error=8) for k in range(4)]

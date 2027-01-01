@@ -45,3 +45,7 @@
   .fill-bar-word { display: none; }
   .fill-bar-n { white-space: nowrap; }
 }
+.fill-pick-level { margin-left: var(--space-2); vertical-align: middle; }
+.fill-elsewhere { display: grid; gap: var(--space-2); scroll-margin-top: 80px; }
+.fill-elsewhere h2 { margin: 0; font-size: var(--text-base); }
+.fill-elsewhere-do { display: flex; gap: var(--space-2); flex-wrap: wrap; }

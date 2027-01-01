@@ -315,3 +315,31 @@ def homes(items, saved, cards_made, now):
     years = [y for h in out for y in (h["since"], h["until"]) if y]
     return {"homes": out, "clashes": clashes, "unguessed": unguessed, "first": min(years) if years else None,
             "last": max([*years, now]) if years else None, "now": now}
+
+
+EVENT_GAP_S = 2 * 3600  # a new event after two hours with no photo, or on another day
+MOST_FILES = 3000
+
+
+def events_of(items, folder, gap_s=EVENT_GAP_S):
+    """The photos and videos of a folder with no place, in time order, as events (a run with no two hours'
+    gap, on one day); those with no time last, as one. [{first, last, files: [{id, name, kind, when}]}]"""
+    from .gaps import _time
+    timed, untimed = [], []
+    for i in items:
+        if i.folder != folder or i.kind not in ("photo", "video") or i.lat is not None:
+            continue
+        t = _time(i.when)
+        (timed if t else untimed).append((t, i))
+    timed.sort(key=lambda x: (x[0], x[1].id))
+    out, last = [], None
+    for t, i in timed[:MOST_FILES]:
+        if last is None or (t - last).total_seconds() > gap_s or t.date() != last.date():
+            out.append({"first": t.isoformat(timespec="minutes"), "last": "", "files": []})
+        out[-1]["files"].append({"id": i.id, "name": i.path.rsplit("/", 1)[-1], "kind": i.kind, "when": t.isoformat(timespec="minutes")})
+        out[-1]["last"] = t.isoformat(timespec="minutes")
+        last = t
+    if untimed:
+        out.append({"first": None, "last": None, "files": [{"id": i.id, "name": i.path.rsplit("/", 1)[-1], "kind": i.kind, "when": None}
+                                                             for _, i in sorted(untimed, key=lambda x: x[1].path)[:MOST_FILES]]})
+    return out
