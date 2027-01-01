@@ -1,11 +1,11 @@
 import "@/styles/whoisthis.css";
-import { CircleHelp, Combine, Handshake, Star, UserMinus, Users, X } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { Check, CircleHelp, Combine, ScanFace as ScanFaceIcon, Handshake, Mars, Plus, Search, Star, UserMinus, Users, Venus, X } from "lucide-react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { Done } from "@/components/History";
-import { Avatar, TreeSearch, type TreeData } from "@/components/TreeBits";
+import { Avatar, type TreeData } from "@/components/TreeBits";
 import { post, request } from "@/lib/api";
-import { fmt } from "@/lib/hooks";
+import { fmt, useDismiss } from "@/lib/hooks";
 
 /** Someone named in the photos, as the People list gives them. */
 export type Someone = { key: string; name: string; gramps_id: string; faces: number[]; named: number; suggested: number; friend_of?: string[] };
@@ -30,28 +30,73 @@ export function useOften(everyone: Someone[]) {
   }, [everyone]);
 }
 
-/** Someone to pick: a tap on one of the usual ones, or a search of the family tree and of everyone named here. */
-export function PeoplePick({ everyone, often, tree, picked, onPick, placeholder, self }: {
+/** Someone to pick, in one search box: before anything is typed it lists the usual ones (those most often
+ * picked, then those with most faces); typed, it finds them in the family tree and among everyone named here.
+ * With `add`, it is a "+ Add" button first, the box opening on a tap (a row of a form stays one line). */
+export function PeoplePick({ everyone, often, tree, picked, onPick, placeholder, self, add }: {
   everyone: Someone[]; often: Someone[]; tree: TreeData | null; picked: Pick[]; onPick: (p: Pick) => void; placeholder: string; self?: string;
+  add?: string;
 }) {
+  const [open, setOpen] = useState(!add);
+  const [text, setText] = useState("");
+  const [focus, setFocus] = useState(false);
+  const [at, setAt] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
+  useDismiss(box, focus, () => { setFocus(false); if (add && !text) setOpen(false); });
   const taken = new Set(picked.map((p) => p.to));
-  const quick = often.filter((p) => p.key !== self && !taken.has(p.gramps_id || p.key));
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = useMemo(() => {
+    const faceOf = (gid: string) => everyone.find((e) => e.gramps_id === gid);
+    const out: (Pick & { hint: string })[] = [];
+    if (!words.length) {
+      for (const p of often) if (p.key !== self && !taken.has(p.gramps_id || p.key))
+        out.push({ to: p.gramps_id || p.key, key: p.key, name: p.name, face: p.faces[0] ?? null, hint: `${fmt(p.named + p.suggested)} faces` });
+      return out;
+    }
+    const match = (name: string) => words.every((w) => name.toLowerCase().includes(w));
+    for (const p of tree?.people ?? []) {
+      if (out.length >= 8) break;
+      if (taken.has(p.id) || !match(p.name)) continue;
+      const here = faceOf(p.id);
+      if (here?.key === self) continue;
+      out.push({ to: p.id, key: here?.key ?? "", name: p.name, face: here?.faces[0] ?? p.face ?? null, hint: p.hint || "in the family tree" });
+    }
+    for (const p of everyone) {
+      if (out.length >= 10) break;
+      if (p.key === self || !p.name || p.gramps_id || taken.has(p.key) || !match(p.name)) continue;
+      out.push({ to: p.key, key: p.key, name: p.name, face: p.faces[0] ?? null, hint: `named here · ${fmt(p.named + p.suggested)} faces` });
+    }
+    return out;
+  }, [words.join(" "), everyone, often, tree, picked, self]); // eslint-disable-line react-hooks/exhaustive-deps
+  const choose = (p: Pick) => { onPick(p); setText(""); setAt(0); if (add) { setOpen(false); setFocus(false); } };
+  if (!open) {
+    return <button type="button" className="btn small ghost pick-add" onClick={() => { setOpen(true); setFocus(true); }}><Plus size={14} aria-hidden />{add}</button>;
+  }
   return (
-    <div className="people-pick">
-      {quick.length > 0 && (
-        <div className="people-pick-often" aria-label="Often picked">
-          <span className="sub">Often:</span>
-          {quick.map((p) => (
-            <button key={p.key} type="button" className="tree-chip people-pick-chip" onClick={() => onPick({ to: p.gramps_id || p.key, key: p.key, name: p.name, face: p.faces[0] ?? null })}>
-              <Avatar face={p.faces[0] ?? null} name={p.name} sex="U" size={24} />{p.name}</button>
+    <div className="people-pick" ref={box}>
+      <label className="tree-search-box">
+        <Search size={15} aria-hidden />
+        <input value={text} autoFocus={!!add} placeholder={placeholder} aria-label={placeholder} autoComplete="off" role="combobox" aria-expanded={focus && hits.length > 0}
+          onFocus={() => setFocus(true)} onChange={(e) => { setText(e.target.value); setAt(0); setFocus(true); }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") { e.preventDefault(); setAt(Math.min(at + 1, hits.length - 1)); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); setAt(Math.max(at - 1, 0)); }
+            else if (e.key === "Enter" && hits[at]) { e.preventDefault(); choose(hits[at]); }
+            else if (e.key === "Escape") { e.stopPropagation(); setFocus(false); if (add) setOpen(false); }
+          }} />
+      </label>
+      {focus && (
+        <ul className="name-list in-pop" role="listbox">
+          <li className="name-list-head" aria-hidden>{words.length ? (hits.length ? "Found" : "No one is named so here or in the family tree.") : "The usual ones · or type a name"}</li>
+          {hits.map((p, i) => (
+            <li key={p.to} role="option" aria-selected={i === at}>
+              <button type="button" className={i === at ? "on" : undefined} onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => setAt(i)} onClick={() => choose(p)}>
+                <Avatar face={p.face} name={p.name} sex="U" /><span><b>{p.name}</b><span className="sub">{p.hint}</span></span>
+              </button>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
-      {tree && <TreeSearch people={tree.people} exclude={[...taken]} placeholder={placeholder}
-        onPick={(p) => onPick({ to: p.id, key: everyone.find((e) => e.gramps_id === p.id)?.key ?? "", name: p.name, face: everyone.find((e) => e.gramps_id === p.id)?.faces[0] ?? null })}
-        more={everyone.filter((p) => p.key !== self && p.name && !p.gramps_id && !taken.has(p.key)).map((p) => ({ key: p.key, name: p.name, face: p.faces[0] ?? null, faces: p.named + p.suggested }))}
-        onMore={(key) => { const p = everyone.find((e) => e.key === key); if (p) onPick({ to: key, key, name: p.name, face: p.faces[0] ?? null }); }}
-        moreHint="named here" moreHead="Named in the photos:" />}
     </div>
   );
 }
@@ -108,37 +153,41 @@ export function WhoIsThis({ id, faces, everyone, tree, busy, act, onAside, sameN
       {answer === "family" && <div className="who-body">{children}</div>}
       {(answer === "friend" || answer === "figure") && (
         <form className="who-body who-form" onSubmit={(e) => { e.preventDefault(); if (ready && !busy) keep(answer); }}>
-          {answer === "friend" && (
-            <div className="who-field">
-              <span className="who-label">Friend of</span>
-              {friendOf.length > 0 && (
-                <span className="about-ties">{friendOf.map((p) => (
-                  <span key={p.to} className="tree-chip"><Avatar face={p.face} name={p.name} sex="U" size={24} />{p.name}
-                    <button type="button" className="icon-btn" aria-label={`Not ${p.name}'s friend`} onClick={() => setFriendOf(friendOf.filter((x) => x.to !== p.to))}><X size={14} /></button></span>
-                ))}</span>
-              )}
-              <PeoplePick everyone={everyone} often={often} tree={tree} picked={friendOf} self={id} onPick={(p) => setFriendOf([...friendOf, p])} placeholder="Search: the family tree, or anyone named here" />
+          <div className="who-grid">
+            <label className="who-field"><span className="who-label">{answer === "friend" ? "Their name" : "Their name"}{answer === "friend" && <span className="sub"> · if you know it</span>}</span>
+              <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoComplete="off" autoFocus
+                placeholder={answer === "friend" ? (stand ? `Empty: kept as “${stand}”` : "First name and family name") : "As they are known"} /></label>
+            {answer === "friend" && (
+              <div className="who-field">
+                <span className="who-label">Friend of</span>
+                <div className="who-ties">
+                  {friendOf.map((p) => (
+                    <span key={p.to} className="tree-chip"><Avatar face={p.face} name={p.name} sex="U" size={24} />{p.name}
+                      <button type="button" className="icon-btn" aria-label={`Not ${p.name}'s friend`} onClick={() => setFriendOf(friendOf.filter((x) => x.to !== p.to))}><X size={14} /></button></span>
+                  ))}
+                  <PeoplePick everyone={everyone} often={often} tree={tree} picked={friendOf} self={id} onPick={(p) => setFriendOf([...friendOf, p])}
+                    placeholder={friendOf.length ? "And of…" : "Whose friend? Search a name"} />
+                </div>
+              </div>
+            )}
+            <div className="who-field"><span className="who-label" id="who-sex">Woman or man</span>
+              <span className="seg seg-icons" role="radiogroup" aria-labelledby="who-sex">
+                {([["", "Faces say", ScanFaceIcon], ["F", "Woman", Venus], ["M", "Man", Mars]] as const).map(([v, label, Icon]) => (
+                  <button key={v} type="button" role="radio" aria-checked={sex === v} className={sex === v ? "on" : ""} onClick={() => setSex(v)} disabled={busy}
+                    title={v ? undefined : "Guessed from their faces when saved; you can change it on their page"}><Icon size={15} aria-hidden />{label}</button>
+                ))}
+              </span>
             </div>
-          )}
-          <label className="who-field"><span className="who-label">{answer === "friend" ? "Their name (if you know it)" : "Their name"}</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoComplete="off"
-              placeholder={answer === "friend" ? (stand ? `Left empty: kept as “${stand}” until you know it` : "First name and family name") : "As they are known"} /></label>
-          <div className="who-field"><span className="who-label" id="who-sex">Woman or man</span>
-            <span className="seg seg-wrap" role="radiogroup" aria-labelledby="who-sex">
-              {([["", "Let the faces say"], ["F", "Woman"], ["M", "Man"]] as const).map(([v, label]) => (
-                <button key={v} type="button" role="radio" aria-checked={sex === v} className={sex === v ? "on" : ""} onClick={() => setSex(v)} disabled={busy}>{label}</button>
-              ))}
-            </span>
-            {!sex && <span className="sub">Guessed from their faces when saved; shown on their page, where you can change it.</span>}
+            {answer === "friend" && (
+              <label className="who-field"><span className="who-label">Met<span className="sub"> · optional</span></span>
+                <input value={met} onChange={(e) => setMet(e.target.value)} maxLength={60} placeholder="2015, summer 2019, at university" /></label>
+            )}
           </div>
-          {answer === "friend" && (
-            <label className="who-field"><span className="who-label">Met (optional)</span>
-              <input value={met} onChange={(e) => setMet(e.target.value)} maxLength={60} placeholder="2015, summer 2019, at university" /></label>
-          )}
           {same && <p className="note">{same.name} is already someone here ({fmt(same.named + same.suggested)} faces): these {fmt(faces)} faces join them.</p>}
           <span className="who-do">
-            <button className="btn primary" disabled={busy || !ready}>{same ? <><Combine size={16} aria-hidden />Join to {same.name}</> : answer === "friend" && !typed && stand ? `Keep as ${stand}` : "Save"}</button>
-            {answer === "friend" && !ready && <span className="sub">Pick whose friend they are, or type their name.</span>}
+            <button className="btn primary" disabled={busy || !ready}>{same ? <><Combine size={16} aria-hidden />Join to {same.name}</> : answer === "friend" && !typed && stand ? `Keep as ${stand}` : <><Check size={16} aria-hidden />Save {typed || ""}</>}</button>
+            {answer === "friend" && !ready && <span className="sub">Type their name, or pick whose friend they are.</span>}
+            {ready && <span className="sub">Then add where they are known from and their links, on their page.</span>}
           </span>
         </form>
       )}

@@ -25,3 +25,13 @@
 .people-pick-often { align-items: center; }
 .people-pick-chip { font-size: var(--text-sm); padding: var(--space-05) var(--space-25) var(--space-05) var(--space-05); }
 .who-change { align-self: center; justify-self: start; }
+/* The friend form: two columns where there is room (name | whose friend; woman or man | met), one on a phone. */
+.who-form { max-width: 880px; gap: var(--space-3); }
+.who-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--space-3) var(--space-4); align-items: start; }
+.who-ties { display: flex; flex-wrap: wrap; gap: var(--space-15); align-items: center; }
+.who-ties .people-pick { flex: 1 1 200px; }
+.seg.seg-icons button { display: inline-flex; align-items: center; gap: var(--space-1); }
+.people-pick { position: relative; }
+.people-pick .name-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: var(--layer-popover); min-width: 280px; }
+.name-list button.on { background: color-mix(in srgb, var(--acc) 14%, transparent); }
+.pick-add { justify-self: start; }

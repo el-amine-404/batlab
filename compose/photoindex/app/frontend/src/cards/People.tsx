@@ -429,6 +429,8 @@ function Person({ id }: { id: string }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [treeMode, setTreeMode] = useState<"" | "link" | "add" | "edit">("");
   const [whole, setWhole] = useState<Face | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  useEffect(() => setRenaming(false), [id, data?.name]);
   useEffect(() => { if (data) { setName(data.name); setChosen(null); } }, [data?.key, data?.name]); // eslint-disable-line react-hooks/exhaustive-deps
   const [last, setLast] = useTabState<Last | null>("people:last", null);
   const { ask, dialog } = useAsk();
@@ -490,7 +492,11 @@ function Person({ id }: { id: string }) {
         <>
           <div className="head">
             <div>
-              <h1 id="one" style={{ fontSize: 22, margin: 0 }}>{data.name || "Who is this?"} <NameMark state={data.state} /></h1>
+              <h1 id="one" className="pd-name">
+                {data.faces[0] && data.name && <img className="pd-face" src={faceSrc(data.faces[0].id)} alt="" width={44} height={44} />}
+                {data.name || "Who is this?"} <NameMark state={data.state} />
+                {data.name && !linked && !renaming && <button type="button" className="icon-btn" onClick={() => setRenaming(true)} aria-label={`Rename ${data.name}`} title="Rename, or join to someone named so"><PenLine size={16} /></button>}
+              </h1>
               <div className="sub">{fmt(data.total)} faces{data.named ? ` · ${fmt(data.named)} named` : ""}{suggested && data.named ? ` · ${fmt(suggested)} suggested, look alike` : ""}
                 {data.aside ? " · put aside: not sure who" : ""}</div>
             </div>
@@ -522,7 +528,7 @@ function Person({ id }: { id: string }) {
             <NameOrSteps group={data.key.startsWith("g") && !data.name} id={id} faces={data.total} everyone={everyone.data?.people ?? []} tree={tree ?? null} busy={busy} act={act}
               onAside={() => aside(false)} onJoin={(key) => joinPeople([id, key], key, ask)}
               sameName={(t) => others.find((c) => c.name.trim().toLowerCase() === t.replace(/\s+/g, " ").toLowerCase())}>
-              <form className="ppl-form" onSubmit={(e) => { e.preventDefault(); save(); }}>
+              {(renaming || !data.name) && <><form className="ppl-form" onSubmit={(e) => { e.preventDefault(); save(); }} onKeyDown={(e) => { if (e.key === "Escape" && data.name) { setName(data.name); setRenaming(false); } }}>
                 <div className="name-pick">
                   <label>Name<input value={name} onChange={(e) => { setName(e.target.value); setChosen(null); setListOpen(true); }} onFocus={() => setListOpen(true)}
                     onBlur={() => setTimeout(() => setListOpen(false), 150)} onKeyDown={(e) => { if (e.key === "Escape") setListOpen(false); }}
@@ -544,12 +550,13 @@ function Person({ id }: { id: string }) {
                 {sameName
                   ? <button className="btn primary" disabled={busy}><Combine size={16} aria-hidden />Join to {sameName.name}</button>
                   : <button className="btn primary" disabled={busy || namesakes.length > 1 || name === data.name}><Save size={16} aria-hidden />Save</button>}
+                {data.name && <button type="button" className="btn ghost" onClick={() => { setName(data.name); setRenaming(false); }}>Cancel</button>}
               </form>
               <p className="note" style={{ margin: "6px 0 14px" }}>
                 {sameName ? <>{sameName.name}{told(sameName) ? ` (${told(sameName)})` : ""} is already a person ({fmt(sameName.named + sameName.suggested)} faces): this group's {fmt(data.total)} faces join them.</>
                   : namesakes.length > 1 ? <>{namesakes.length} people are named {namesakes[0].name}: pick the right one in the list, or link this group to the family tree below.</>
                   : <>A * marks a spelling you aren't sure of, a word like 3amti a name for now: both are kept, shown, and not written into the photos.</>}
-              </p>
+              </p></>}
               {linked && !data.tree && <Problem text={`${data.gramps_id} is linked, but the family tree doesn't have it any more (merged or deleted there). Link the right person below, or unlink.`} />}
               {!NOT_TREE.includes(data.kind) && <div className="tree-offer">
                 <b>Family tree</b>
@@ -583,9 +590,10 @@ function Person({ id }: { id: string }) {
           {data.key.startsWith("p") && data.name && <LikelyVideos id={id} name={data.name} onDone={(text, change) => setLast({ text, change, key: id })} />}
           {data.key.startsWith("p") && data.name && <AboutPanel id={id} name={data.name} kind={data.kind} note={data.note} met={data.met} sex={data.sex ?? null} onGuessed={reload}
             ties={data.ties} tied={data.tied} changed={data.changed} linked={linked} tree={tree ?? null}
-            everyone={everyone.data?.people ?? []} busy={busy} act={act} />}
-          {data.key.startsWith("p") && data.name && <CirclesPanel id={id} name={data.name} circles={data.circles ?? []} together={data.together ?? []} busy={busy} act={act} />}
-          {data.key.startsWith("p") && data.name && <LinksPanel id={id} name={data.name} links={data.links ?? []} busy={busy} act={act} />}
+            everyone={everyone.data?.people ?? []} busy={busy} act={act}>
+            <CirclesPanel id={id} name={data.name} circles={data.circles ?? []} together={data.together ?? []} busy={busy} act={act} />
+            <LinksPanel id={id} name={data.name} links={data.links ?? []} busy={busy} act={act} />
+          </AboutPanel>}
           {data.key.startsWith("p") && data.name && <SpellingCheck name={data.name} busy={busy}
             linkedTo={data.gramps_id || undefined} treeUrl={data.gramps_id && tree?.url ? `${tree.url}/person/${data.gramps_id}` : undefined}
             onUse={(spelling) => act(() => request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: spelling, gramps_id: data.gramps_id, expect: data.changed }) }))} />}

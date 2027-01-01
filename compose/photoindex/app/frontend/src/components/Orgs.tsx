@@ -3,7 +3,7 @@ import "@/styles/orgs.css";
 /** Organizations (circles: a school or class, a workplace, a club, a neighbourhood) and links to someone on the
  * web. A person's page has their circles (now first), who was there at the same time, and their links; the
  * Organizations page finds who was at a place in a period; admins rename, merge and delete. */
-import { Building2, Check, MapPin, ExternalLink, Globe, GraduationCap, Home, Link2, Merge, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
+import { Building2, Check, MapPin, ExternalLink, Globe, GraduationCap, Home, Merge, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { siFacebook, siGithub, siInstagram, siPinterest, siSnapchat, siTelegram, siThreads, siTiktok, siWhatsapp, siX, siYoutube } from "simple-icons";
 
@@ -191,12 +191,10 @@ export function LinksPanel({ id, name, links, busy, act }: {
   const add = () => { if (ready) { keep([...current, { url: checked!.url!, label: label.trim() }]); close(); } };
   const first = name ? name.split(" ")[0] : "them";
   return (
-    <section className="about" aria-labelledby="links-h">
-      <div className="about-head">
-        <b id="links-h"><Link2 size={16} aria-hidden /> {first} on the web</b>
-        {!adding && <button type="button" className="btn small" onClick={() => setAdding(true)} disabled={busy} title="Instagram, Facebook, LinkedIn, their own site…"><Plus size={16} aria-hidden />A link</button>}
-      </div>
-      {links.length === 0 && !adding && <p className="note">No links yet: Instagram, Facebook, LinkedIn, their own site. Only the address is kept; nothing is asked of those sites until a link is clicked.</p>}
+    <div className="pd-row top" role="group" aria-labelledby="links-h">
+      <span className="pd-label" id="links-h">On the web</span>
+      <div className="pd-stack">
+      {!adding && <button type="button" className="btn small ghost pick-add" onClick={() => setAdding(true)} disabled={busy} title="Instagram, Facebook, LinkedIn, their own site… Only the address is kept; nothing is asked of those sites until a link is clicked."><Plus size={14} aria-hidden />Add a link</button>}
       {links.length > 0 && (
         <ul className="link-list">
           {links.map((l) => (
@@ -235,7 +233,8 @@ export function LinksPanel({ id, name, links, busy, act }: {
             : <button type="button" className="link-btn" onClick={() => setNaming(true)}>Give it a name (optional), for a shop or a second account</button>}
         </form>
       )}
-    </section>
+      </div>
+    </div>
   );
 }
 
@@ -263,16 +262,15 @@ export function CirclesPanel({ id, name, circles, together, busy, act }: {
   const now = circles.filter((m) => m.now);
   const whole = (w: { name: string; parent_name: string; short_name?: string }) => (w.parent_name ? `${brief(w)}, ${w.parent_name}` : brief(w));
   return (
-    <section className="about circles" aria-labelledby="circles-h">
-      <div className="about-head">
-        <b id="circles-h"><Users size={16} aria-hidden /> Where {first} {name ? "is" : "are"} known from</b>
-        {!adding && <button type="button" className="btn small" onClick={() => setAdding(true)} disabled={busy}><Plus size={16} aria-hidden />A school, work, club or neighbourhood</button>}
-      </div>
+    <div className="pd-row top circles" role="group" aria-labelledby="circles-h">
+      <span className="pd-label" id="circles-h">Known from</span>
+      <div className="pd-stack">
       {now.length > 0 && (
         <p className="circle-now"><span className="sub">Now:</span> {now.map((m, i) => (
           <span key={`${m.circle}-${m.role}`}>{i > 0 && " · "}{role(m.role).toLowerCase()} at <a href={`#/circles/${m.circle}`}>{whole(m)}</a></span>))}</p>
       )}
-      {list.length === 0 && !adding && <p className="note">Nowhere said yet. A class, a workplace, a club or a building where you lived: one each, with the role and the dates, so a classmate who became a coworker is both.</p>}
+      {!adding && <button type="button" className="btn small ghost pick-add" onClick={() => setAdding(true)} disabled={busy}
+        title={`A class, a workplace, a club or a building where ${first} lived: one each, with the role and the dates, so a classmate who became a coworker is both.`}><Plus size={14} aria-hidden />Add a school, work, club or neighbourhood</button>}
       {list.length > 0 && (
         <ul className="circle-list">
           {list.map((w, i) => {
@@ -302,7 +300,8 @@ export function CirclesPanel({ id, name, circles, together, busy, act }: {
           ))}
         </div>
       )}
-    </section>
+      </div>
+    </div>
   );
 }
 

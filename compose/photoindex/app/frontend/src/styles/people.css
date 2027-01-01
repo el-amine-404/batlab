@@ -101,3 +101,25 @@
   .ppl-h-row { flex-wrap: wrap; gap: var(--space-2); }
 }
 .sex-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+/* A person's page: the name with their face, then one card where each row is a label and what is known,
+   kept at once (components/About.tsx, Orgs.tsx). One column on a phone. */
+.pd-name { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; font-size: var(--text-xl); margin: 0; }
+.pd-face { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
+.pd { display: grid; gap: var(--space-3); }
+.pd-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-15); margin: 0; font-size: var(--text-md); }
+.pd-title .sub { font-weight: normal; font-size: var(--text-sm); }
+.pd-row { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: var(--space-1) var(--space-3); align-items: center; }
+.pd-row.top { align-items: start; }
+.pd-row.top > .pd-label { padding-top: var(--space-15); }
+.pd-label { color: var(--muted); font-size: var(--text-sm); }
+.pd-value { display: flex; flex-wrap: wrap; gap: var(--space-15); align-items: center; min-width: 0; }
+.pd-value .people-pick { flex: 1 1 240px; max-width: 360px; }
+.pd-stack { display: grid; gap: var(--space-2); min-width: 0; justify-items: start; }
+.pd-stack > * { max-width: 100%; }
+.pd-row input, .pd-row textarea { width: 100%; max-width: 560px; font: inherit; font-size: max(16px, var(--text-sm)); }
+.pd .circle-list, .pd .link-list { margin: 0; }
+@media (max-width: 640px) {
+  .pd-row { grid-template-columns: 1fr; }
+  .pd-row.top > .pd-label { padding-top: 0; }
+}
+.pd .seg { justify-self: start; width: fit-content; max-width: 100%; }
