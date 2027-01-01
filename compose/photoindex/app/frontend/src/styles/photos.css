@@ -352,3 +352,4 @@ body.picking-band { cursor: crosshair; user-select: none; }
 .photos-age:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
 .photos-age.on { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
 .photos-age.on span { color: inherit; opacity: .85; }
+.turn-fix { justify-self: start; min-height: 32px; font-size: var(--text-xs); }

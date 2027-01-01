@@ -27,6 +27,8 @@ type File = {
   moved_from?: string | null;
   /** Quarters turned right here (step 7 writes it). */
   turn: number;
+  /** Maybe turned: the quarters clockwise the turn model would turn it (turns.py). */
+  turn_fix?: number;
 };
 type Found = { total: number; offset: number; facets: Facet[]; files: File[]; people?: { key: string; count: number }[] };
 type Person = { key: string; name: string; faces: number[] };
@@ -39,7 +41,7 @@ const FACET: Record<string, { label: string; icon: typeof MapPin; hint: string }
   date: { label: "Date", icon: Calendar, hint: "When it was taken, and how much of it is known" },
   faces: { label: "Faces", icon: ScanFace, hint: "The faces found or drawn, and whether they are named" },
   filter: { label: "Filter", icon: Sparkles, hint: "A filter or effect (like Snapchat's) changed how it looks" },
-  turn: { label: "Turned", icon: RotateCw, hint: "A guess from the faces: lying sideways or upside down means the photo may be turned wrong" },
+  turn: { label: "Turned", icon: RotateCw, hint: "The turn model's guess: maybe turned (to look at), turned by itself (two checks agreed), or upright" },
   shown: { label: "Shows", icon: Landmark, hint: "A monument or building it shows, said here" },
 };
 // What can be shown on each photo: chosen with Labels, kept in this browser.
@@ -478,7 +480,8 @@ const GridCard = memo(function GridCard({ f, rank = 99, on, picking, turn, label
       </div>
       <div className="photo-info">
         <span className="photo-name" title={f.path}>{f.name}</span>
-        <Marks f={f} labels={labels} />
+        <Marks f={f} labels={labels} turn={turn} />
+        {f.kind === "photo" && <TurnFix f={f} turn={turn} acts={acts} />}
       </div>
     </li>
   );
@@ -494,14 +497,33 @@ const ListRow = memo(function ListRow({ f, on, picking, turn, labels, acts }: Ca
         {f.kind === "photo" && <span className="row-turn" onClick={(e) => e.stopPropagation()}>
           <button type="button" onClick={() => acts.turn([f.id], 3)} aria-label="Turn left" title="Turn left (Shift+R)"><RotateCcw size={13} /></button>
           <button type="button" onClick={() => acts.turn([f.id], 1)} aria-label="Turn right" title="Turn right (R)"><RotateCw size={13} /></button></span>}</td>
-      <td className="photo-name" title={f.path}><span className="photo-row-name">{f.name}</span><span className="photo-row-marks"><Marks f={f} labels={labels} /></span></td>
+      <td className="photo-name" title={f.path}><span className="photo-row-name">{f.name}</span><span className="photo-row-marks"><Marks f={f} labels={labels} turn={turn} /></span>
+        {f.kind === "photo" && <span onClick={(e) => e.stopPropagation()}><TurnFix f={f} turn={turn} acts={acts} /></span>}</td>
       {LABELS.filter(([k]) => labels.has(k)).map(([k]) => <td key={k} className="photo-row-label"><Mark f={f} k={k} /></td>)}
     </tr>
   );
 });
 
-function Marks({ f, labels }: { f: File; labels: Set<Label> }) {
-  return <span className="photo-marks">{LABELS.filter(([k]) => labels.has(k)).map(([k]) => <Mark key={k} f={f} k={k} small />)}</span>;
+function Marks({ f, labels, turn }: { f: File; labels: Set<Label>; turn?: number }) {
+  // Turned here since the page was read: no "Maybe turned" any more.
+  const shown = turn !== undefined && turn !== (f.turn ?? 0) ? { ...f, is: { ...f.is, turn: "ok" } } : f;
+  return <span className="photo-marks">{LABELS.filter(([k]) => labels.has(k)).map(([k]) => <Mark key={k} f={shown} k={k} small />)}</span>;
+}
+
+const TURN_WORDS: Record<number, string> = { 1: "Turn it right", 2: "Turn it upside down", 3: "Turn it left" };
+/** Maybe turned: one press turns it the way the turn model says. Turned by itself: one press puts it back. */
+function TurnFix({ f, turn, acts }: { f: File; turn: number; acts: CardActs }) {
+  if (turn !== (f.turn ?? 0)) return null;
+  if (f.is.turn === "maybe" && f.turn_fix) {
+    const Icon = f.turn_fix === 3 ? RotateCcw : RotateCw;
+    return <button type="button" className="btn small turn-fix" onClick={(e) => { e.stopPropagation(); acts.turn([f.id], f.turn_fix!); }}
+      title="The turn the turn model says: one press (undo in the History)"><Icon size={13} aria-hidden />{TURN_WORDS[f.turn_fix]}</button>;
+  }
+  if (f.is.turn === "auto" && f.turn) {
+    return <button type="button" className="btn small ghost turn-fix" onClick={(e) => { e.stopPropagation(); acts.turn([f.id], (4 - f.turn) % 4); }}
+      title="Put it back as the file has it: it will not be turned by itself again"><RotateCcw size={13} aria-hidden />Put it back</button>;
+  }
+  return null;
 }
 
 /** One thing known of a photo: an icon and a word, and a hover that says it in full. Nothing when there is
@@ -531,7 +553,8 @@ function Mark({ f, k, small }: { f: File; k: Label; small?: boolean }) {
       return <span className="mark people" title={f.people.map((p) => p.name).join(", ")}><Users size={s} aria-hidden />
         {f.people.slice(0, 2).map((p) => p.name.split(" ")[0]).join(", ")}{f.people.length > 2 ? ` +${f.people.length - 2}` : ""}</span>;
     case "turn":
-      return f.is.turn === "maybe" ? <span className="mark warn" title="Its faces lie sideways or upside down: the photo may be turned wrong (or the people were lying down)"><RotateCw size={s} aria-hidden />Maybe turned</span> : null;
+      return f.is.turn === "maybe" ? <span className="mark warn" title="The turn model says it is shown turned: look, and turn it (a person lying down or a shot from above is left as it is)"><RotateCw size={s} aria-hidden />Maybe turned</span>
+        : f.is.turn === "auto" ? <span className="mark" title="Turned by photoindex: the turn model sure and Qwen3-VL choosing the same turn. Put it back if it is wrong."><RotateCw size={s} aria-hidden />Turned by itself</span> : null;
     case "filter":
       return f.is.filter === "yes" ? <span className="mark" title="A filter or effect changed how it looks"><Sparkles size={s} aria-hidden />Filter</span> : null;
     case "shown":

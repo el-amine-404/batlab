@@ -75,7 +75,7 @@ def serve(settings):
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     parser = argparse.ArgumentParser(prog="photoindex")
-    parser.add_argument("command", choices=["serve", "run", "status", "dupes", "borders", "people", "maybe", "measure-videos"], nargs="?", default="serve")
+    parser.add_argument("command", choices=["serve", "run", "status", "dupes", "borders", "people", "maybe", "measure-videos", "import-turns"], nargs="?", default="serve")
     parser.add_argument("folder", nargs="?", default="")
     args = parser.parse_args(argv)
     settings = config.load()
@@ -89,6 +89,23 @@ def main(argv=None):
         from . import videopeople
         connection = db.connect(settings.database)
         print(json.dumps({"groups": people.cluster(connection, log=log), "videos": videopeople.refresh(connection, log=log)}, indent=2))
+    elif args.command == "import-turns":
+        # One guess a line on stdin, numbers only (made on the laptop, turns.py):
+        # [file_id, data_md5, [p0, p1, p2, p3], lying, qwen3-vl quarters or -1 or null]; then the sure ones are turned.
+        from . import turns
+        connection = db.connect(settings.database)
+        known = dict(connection.execute("SELECT id, data_md5 FROM files WHERE present = 1").fetchall())
+        rows, stale = [], 0
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            f, md5, p, lying, llm = json.loads(line)
+            if known.get(f) != md5:
+                stale += 1
+                continue
+            rows.append((f, md5, p, lying, llm))
+        turns.store(connection, rows)
+        print(json.dumps({"stored": len(rows), "stale": stale, **turns.turn_sure(connection)}))
     elif args.command == "measure-videos":
         from . import videopeople
         print(json.dumps(videopeople.measure(db.connect(settings.database)), indent=2))

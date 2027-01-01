@@ -8,7 +8,7 @@ import logging
 import os
 import time
 
-from . import changes, db, exif, faces, hashing, metadata, models, notices, people, play, scan, scrub, similar, thermal, vision, filtered, taken, videopeople, words
+from . import changes, db, exif, faces, hashing, metadata, models, notices, people, play, scan, scrub, similar, thermal, vision, filtered, taken, videopeople, turns, words
 
 log = logging.getLogger("photoindex")
 
@@ -139,6 +139,13 @@ def run(settings, should_stop=None, notify=notices.send):
                 detail["looks"] = {"skipped": str(error)}
             else:
                 detail["looks"] = words.describe(connection, settings.thumb_cache, looks, gate, should_stop, progress, log)
+                # Which way up the new photos are (turns.py): a guess to look at, never turned by itself here.
+                try:
+                    turn_model = turns.Model(settings.models)
+                except models.Missing as error:
+                    detail["turns"] = {"skipped": str(error)}
+                else:
+                    detail["turns"] = turns.guess_new(connection, settings.thumb_cache, looks, turn_model, gate, should_stop, progress, log)
         if not (should_stop and should_stop()):
             copies = play.Copies(os.path.join(os.path.dirname(settings.thumb_cache), "play"), temperature=gate.temperature,
                                  pause_at=settings.pause_at, resume_at=settings.resume_at)

@@ -36,9 +36,11 @@ FACETS = {
                                                "sometimes the only face of an old phone photo")],
     "filter": [("yes", "Filtered", "A filter or effect changed how it looks (found, or said by hand)"),
                ("no", "No filter", "")],
-    "turn": [("maybe", "Maybe turned", "Its faces lie sideways or upside down: the photo may be turned wrong "
-                                       "(or the people were lying down)"),
-             ("ok", "Upright", "Upright faces, or no face to tell")],
+    "turn": [("maybe", "Maybe turned", "The turn model says it is shown turned: look, and turn it the way it says "
+                                       "(a person lying down or a shot from above is left as it is)"),
+             ("auto", "Turned by itself", "Turned by photoindex: the turn model sure and Qwen3-VL choosing the same turn. "
+                                          "Look, and undo any in the History"),
+             ("ok", "Upright", "Upright, lying down or seen from above, or not sure")],
     "shown": [("yes", "A place shown", "A monument or building it shows is said"), ("no", "Nothing shown said", "")],
 }
 SORTS = ("date", "date_desc", "name", "faces", "size", "match")  # match: with shows (words), the closest first
@@ -88,7 +90,13 @@ class Extras:
                 _rolls[(fid, size)] = abs(roll(found.pop(fid), *size[1]))
             (turned if _rolls.get((fid, size), 0) > SIDEWAYS else upright)[file_id] += 1
         self.names = names
-        self.turned = {f for f, n in turned.items() if n > upright[f]}
+        # The turn model's guess where there is one (turns.py); the faces' old guess only for the photos not guessed yet.
+        from . import turns
+        guessed = turns.verdicts(connection)
+        self.turned = {f for f, (v, _) in guessed.items() if v in ("maybe", "sure")}
+        self.turned |= {f for f, n in turned.items() if n > upright[f] and f not in guessed}
+        self.turn_fix = {f: q for f, (v, q) in guessed.items() if v in ("maybe", "sure")}
+        self.turned_auto = turns.turned_by_itself(connection)
         self.filtered = {r[0] for r in connection.execute(
             "SELECT file_id FROM photo_filter WHERE COALESCE(by_hand, found) = 1")}
         self.shown = {r[0] for r in connection.execute("SELECT DISTINCT file_id FROM photo_places")}
@@ -108,13 +116,16 @@ STAMP = """SELECT (SELECT COUNT(*) FROM faces), (SELECT COALESCE(MAX(id), 0) FRO
                   (SELECT COUNT(*) FROM photo_filter), (SELECT COUNT(*) FROM photo_places),
                   (SELECT COUNT(*) FROM photo_people), (SELECT COALESCE(MAX(rowid), 0) FROM photo_people),
                   (SELECT COALESCE(MAX(rowid), 0) FROM face_marks), (SELECT COALESCE(MAX(rowid), 0) FROM photo_filter),
-                  (SELECT COALESCE(MAX(rowid), 0) FROM photo_places)"""
+                  (SELECT COALESCE(MAX(rowid), 0) FROM photo_places),
+                  (SELECT COUNT(*) FROM turn_guess), (SELECT COALESCE(MAX(rowid), 0) FROM turn_guess),
+                  (SELECT COUNT(*) FROM turn_auto), (SELECT COALESCE(MAX(rowid), 0) FROM turn_set)"""
 
 
 def extras(connection, snap):
     """Extras, made again only when the faces, the names, the marks, the filters or the places shown changed."""
-    from . import filtered, fixes, people, shown
+    from . import filtered, fixes, people, shown, turns
     people.ensure(connection)
+    turns.ensure(connection)
     fixes.ensure(connection)
     filtered.ensure(connection)
     shown.ensure(connection)
@@ -197,7 +208,8 @@ def _values(item, x):
     faces = x.faces[item.id]
     return {"kind": item.kind, "place": place, "from": item.place_from or "none", "date": date,
             "faces": "none" if not faces else "to_name" if x.to_name[item.id] else "small" if x.small[item.id] else "named",
-            "filter": "yes" if item.id in x.filtered else "no", "turn": "maybe" if item.id in x.turned and not item.turn_by_hand else "ok",
+            "filter": "yes" if item.id in x.filtered else "no",
+            "turn": "auto" if item.id in x.turned_auto else "maybe" if item.id in x.turned and not item.turn_by_hand else "ok",
             "shown": "yes" if item.id in x.shown else "no"}
 
 
@@ -208,6 +220,8 @@ def _row(item, values, x, shows=None):
             "people": [{"key": f"p{p}", "name": x.names[p]} for p in x.people[item.id]],
             "size": item.size, "duration": round(item.duration) if item.duration else None, "camera": item.camera,
             "turn": item.turn, "moved_from": item.moved_from}
+    if values.get("turn") == "maybe" and item.id in x.turn_fix:
+        row["turn_fix"] = x.turn_fix[item.id]  # quarters clockwise the turn model would turn it
     if shows:
         row["match"] = round(shows.score[item.id], 3)
     return row
