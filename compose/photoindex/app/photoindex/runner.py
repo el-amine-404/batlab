@@ -8,7 +8,7 @@ import logging
 import os
 import time
 
-from . import changes, db, exif, faces, hashing, metadata, models, notices, people, play, scan, scrub, similar, thermal, vision, filtered, taken, videopeople, turns, words
+from . import changes, db, exif, faces, hashing, metadata, models, notices, people, play, scan, scrub, similar, thermal, vision, filtered, taken, videopeople, sexguess, turns, words
 
 log = logging.getLogger("photoindex")
 
@@ -146,6 +146,13 @@ def run(settings, should_stop=None, notify=notices.send):
                     detail["turns"] = {"skipped": str(error)}
                 else:
                     detail["turns"] = turns.guess_new(connection, settings.thumb_cache, looks, turn_model, gate, should_stop, progress, log)
+                # Woman or man, for the people named here and not in the tree (sexguess.py): from their faces.
+                try:
+                    judge = sexguess.Judge(looks, models.Words(settings.models, words.THREADS))
+                except models.Missing as error:
+                    detail["sex"] = {"skipped": str(error)}
+                else:
+                    detail["sex"] = sexguess.guess(connection, settings.library, settings.face_cache, judge, gate, should_stop, log)
         if not (should_stop and should_stop()):
             copies = play.Copies(os.path.join(os.path.dirname(settings.thumb_cache), "play"), temperature=gate.temperature,
                                  pause_at=settings.pause_at, resume_at=settings.resume_at)

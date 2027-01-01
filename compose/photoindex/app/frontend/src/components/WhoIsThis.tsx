@@ -73,6 +73,7 @@ export function WhoIsThis({ id, faces, everyone, tree, busy, act, onAside, sameN
   const [name, setName] = useState("");
   const [friendOf, setFriendOf] = useState<Pick[]>([]);
   const [met, setMet] = useState("");
+  const [sex, setSex] = useState<"" | "F" | "M">("");
   const often = useOften(everyone);
   const typed = name.trim();
   const same = typed ? sameName(typed) : undefined;
@@ -84,8 +85,11 @@ export function WhoIsThis({ id, faces, everyone, tree, busy, act, onAside, sameN
   const keep = (kind: "friend" | "figure") => act(async () => {
     if (same) return onJoin(same.key);
     const named = await request<Done>(`/people/${id}`, { method: "PUT", body: JSON.stringify({ name: typed || stand, gramps_id: "" }) });
-    return request<Done>(`/people/${named.key}/about`, { method: "PUT", body: JSON.stringify({
-      kind, met: met.trim(), ties: kind === "friend" ? friendOf.map((p) => ({ rel: "friend_of", to: p.to })) : [] }) });
+    const saved = await request<Done>(`/people/${named.key}/about`, { method: "PUT", body: JSON.stringify({
+      kind, met: met.trim(), sex, ties: kind === "friend" ? friendOf.map((p) => ({ rel: "friend_of", to: p.to })) : [] }) });
+    // Not said: the faces say it now (a few seconds); a failure leaves it to the nightly run.
+    if (!sex) await post(`/people/${named.key}/sex-guess`, {}).catch(() => null);
+    return saved;
   });
   const strangers = () => act(() => post<Done>(`/people/${id}/remove`, { all: true, not_family: true }));
   const ready = answer === "friend" ? !!(typed || friendOf.length) : answer === "figure" ? !!typed : false;
@@ -119,6 +123,14 @@ export function WhoIsThis({ id, faces, everyone, tree, busy, act, onAside, sameN
           <label className="who-field"><span className="who-label">{answer === "friend" ? "Their name (if you know it)" : "Their name"}</span>
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoComplete="off"
               placeholder={answer === "friend" ? (stand ? `Left empty: kept as “${stand}” until you know it` : "First name and family name") : "As they are known"} /></label>
+          <div className="who-field"><span className="who-label" id="who-sex">Woman or man</span>
+            <span className="seg seg-wrap" role="radiogroup" aria-labelledby="who-sex">
+              {([["", "Let the faces say"], ["F", "Woman"], ["M", "Man"]] as const).map(([v, label]) => (
+                <button key={v} type="button" role="radio" aria-checked={sex === v} className={sex === v ? "on" : ""} onClick={() => setSex(v)} disabled={busy}>{label}</button>
+              ))}
+            </span>
+            {!sex && <span className="sub">Guessed from their faces when saved; shown on their page, where you can change it.</span>}
+          </div>
           {answer === "friend" && (
             <label className="who-field"><span className="who-label">Met (optional)</span>
               <input value={met} onChange={(e) => setMet(e.target.value)} maxLength={60} placeholder="2015, summer 2019, at university" /></label>

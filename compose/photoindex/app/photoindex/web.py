@@ -30,7 +30,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import folderplaces, words, todo, writeplan, ages, events, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
+from . import folderplaces, sexguess, words, todo, writeplan, ages, events, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -978,8 +978,37 @@ def create_app(settings, schedule=True) -> FastAPI:
             out["circles"] = circles.of_person(c, int(key[1:])) if key.startswith("p") else []
             out["together"] = circles.together(c, int(key[1:])) if key.startswith("p") else []
             out["links"] = links.of_person(c, int(key[1:])) if key.startswith("p") else []
+            out["sex"] = sexguess.of_person(c, int(key[1:]), person["sex"] if person else "") if key.startswith("p") else None
             return out
         return people_call(work)
+
+    sex_lock = threading.Lock()
+
+    @api.post("/people/{key}/sex-guess", tags=["People"])
+    def person_sex_guess(key: str, who=Depends(gate.principal)):
+        """Guesses now, from at most 24 of their faces (a few seconds; one at a time)."""
+        key = person_key(key)
+        if not key.startswith("p"):
+            raise HTTPException(422, "Name them first.")
+        if not sex_lock.acquire(blocking=False):
+            raise HTTPException(409, "Another guess is being made: try again in a few seconds.")
+        try:
+            def work(c):
+                sexguess.guess(c, settings.library, settings.face_cache, sex_judge(), only={int(key[1:])})
+                return sexguess.of_person(c, int(key[1:]))
+            return people_call(work)
+        finally:
+            sex_lock.release()
+
+    judge = []
+
+    def sex_judge():
+        if not judge:
+            try:
+                judge.append(sexguess.Judge(models.Looks(settings.models, 2), models.Words(settings.models, 2)))
+            except models.Missing as error:
+                raise HTTPException(503, f"The SigLIP 2 model is missing: {error}") from error
+        return judge[0]
 
     @api.get("/people-kinds", tags=["People"])
     def people_kinds():
@@ -1118,13 +1147,13 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @api.put("/people/{key}/about", tags=["People"])
     def person_about(key: str, body: dict, who=Depends(gate.principal)):
-        """{kind, note, met, ties: [{rel, to: I0012 | p12}], expect}: who someone is; what is left out stays."""
+        """{kind, note, met, sex: F|M|'', ties: [{rel, to: I0012 | p12}], expect}: who someone is; what is left out stays."""
         key = person_key(key)
         ties = body.get("ties")
         if ties is not None and not (isinstance(ties, list) and all(isinstance(t, dict) for t in ties)):
             raise HTTPException(422, "ties: [{rel, to}].")
         return done(people_call(lambda c: people.set_about(
-            c, key, who.name, kind=body.get("kind"), note=body.get("note"), met=body.get("met"), ties=ties,
+            c, key, who.name, kind=body.get("kind"), note=body.get("note"), met=body.get("met"), ties=ties, sex=body.get("sex"),
             expect=str(body["expect"]) if body.get("expect") is not None else None)))
 
     @api.post("/changes", summary="Files just edited, to read again (the photo tools)")

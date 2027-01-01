@@ -149,6 +149,19 @@ class PeopleTest(unittest.TestCase):
         self.assertIn("join this group", str(said.exception))
         self.assertEqual(people.name(self.c, a, "Person A", "I0003", "tester"), a)  # the same person again is fine
 
+    def test_many_known_only_by_who_they_are(self):
+        # Two friends of Karim, names not known: two people, the second numbered; the first keeps its name.
+        name = lambda key, n: people.name(self.c, key, n, "", "tester")  # noqa: E731
+        a = name(f"g{self.group_of(self.faces['A'][0])}", "Karim's friend (name not known)")
+        b = name(f"g{self.group_of(self.faces['B'][0])}", "Karim's friend (name not known)")
+        names = lambda: dict(self.c.execute("SELECT id, name FROM people").fetchall())  # noqa: E731
+        self.assertEqual((names()[int(a[1:])], names()[int(b[1:])]), ("Karim's friend (name not known)", "Karim's friend 2 (name not known)"))
+        self.assertEqual(name(a, "Karim's friend (name not known)"), a)  # named again as it is: unchanged
+        self.assertEqual(names()[int(a[1:])], "Karim's friend (name not known)")
+        name(b, "Lina Test")
+        with self.assertRaises(people.Refused):  # a real name is still one person
+            name(a, "lina test")
+
     def test_a_gone_group_is_refused(self):
         with self.assertRaises(people.Refused):
             people.name(self.c, "g999", "x", "", "tester")

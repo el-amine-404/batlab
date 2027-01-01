@@ -16,6 +16,7 @@ after the plan is shown and agreed.
 """
 
 import json
+import re
 import sqlite3
 import random
 import time
@@ -24,7 +25,7 @@ import zlib
 import numpy as np
 
 from . import db
-from .tree import proper
+from .tree import NOT_KNOWN, proper
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS people (
@@ -78,7 +79,8 @@ CREATE TABLE IF NOT EXISTS people_changes (
 COLUMNS = {
     "people": [("kind", "TEXT NOT NULL DEFAULT ''"),   # KINDS
                ("note", "TEXT NOT NULL DEFAULT ''"),   # how they are known: how and where met
-               ("met", "TEXT NOT NULL DEFAULT ''")],   # when first met, as said: 2015, summer 2019
+               ("met", "TEXT NOT NULL DEFAULT ''"),    # when first met, as said: 2015, summer 2019
+               ("sex", "TEXT NOT NULL DEFAULT ''")],   # said here (not in the tree): M, F; '' not said (sexguess.py guesses)
     "people_changes": [("files", "TEXT"), ("places", "TEXT")],  # json: the photos and places a change touched
 }
 # Who someone is. Family: of the family (in the tree, or to be); a friend; a known figure (met, or seen in
@@ -86,7 +88,8 @@ COLUMNS = {
 KINDS = {"": "Not said", "family": "Family", "friend": "Friend", "figure": "Known figure"}
 NOT_TREE = ("friend", "figure")
 TIES = {"friend_of": "Friend of", "met_through": "Met through"}  # schema.org: knows (with how, in the note)
-PEOPLE_COLUMNS = "id, name, gramps_id, created, changed, by_whom, kind, note, met"
+PEOPLE_COLUMNS = "id, name, gramps_id, created, changed, by_whom, kind, note, met, sex"
+SEXES = {"": "Not said", "F": "Woman", "M": "Man"}
 
 MIN_PX = 40
 MIN_SCORE = 0.6
@@ -647,10 +650,12 @@ def undo(connection, change_id, by):
                           "Changed since (the faces were found again in a changed photo): it can't be undone.")
         before = _unpack(row["before"])
         # A change from before kinds and notes: what it kept is put back, a person's kind and note as they are.
+        # A change kept before a column was added: that column as it is now.
+        width = len(PEOPLE_COLUMNS.split(","))
         kept = {r[0]: r[6:] for r in now["people"]}
-        rows = [list(r) + list(kept.get(r[0], ["", "", ""]))[len(r) - 6:] if len(r) < 9 else r for r in before["people"]]
+        rows = [list(r) + list(kept.get(r[0], [""] * (width - 6)))[len(r) - 6:] if len(r) < width else r for r in before["people"]]
         connection.executemany("DELETE FROM people WHERE id = ?", [(p,) for p in people])
-        connection.executemany(f"INSERT INTO people ({PEOPLE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        connection.executemany(f"INSERT INTO people ({PEOPLE_COLUMNS}) VALUES ({', '.join('?' * width)})", rows)
         if "ties" in before:
             connection.executemany("DELETE FROM person_ties WHERE person_id = ?", [(p,) for p in people])
             connection.executemany("DELETE FROM person_ties WHERE to_person = ?", [(p,) for p in people])
@@ -721,6 +726,22 @@ class Sure(Refused):
     """Asks first: the page shows the question and sends sure=True."""
 
 
+def _free_not_known(connection, new_name, key):
+    """Someone known only by who they are (Karim's friend (name not known)) is many people: the second is
+    Karim's friend 2 (name not known), then 3… the first number no one else has. A real name is left as it is."""
+    if not new_name.endswith(NOT_KNOWN):
+        return new_name
+    bare = re.sub(r" \d+$", "", new_name[:-len(NOT_KNOWN)].strip())
+    taken = {r["name"].lower() for r in connection.execute("SELECT id, name FROM people WHERE substr(name, 1, ?) = ? COLLATE NOCASE",
+                                                           (len(bare), bare)) if f"p{r['id']}" != key}
+    if new_name.lower() not in taken:
+        return new_name
+    n = 2
+    while f"{bare} {n} {NOT_KNOWN}".lower() in taken:
+        n += 1
+    return f"{bare} {n} {NOT_KNOWN}"
+
+
 def name(connection, key, new_name, gramps_id, by, tree_name=None, expect=None):
     """Names a person or a group (which then becomes a person with all its faces), and links them to the
     family tree by their Gramps id. A linked person is named as the tree names them (tree_name). A name is
@@ -745,6 +766,7 @@ def name(connection, key, new_name, gramps_id, by, tree_name=None, expect=None):
             if any(f"p{r['id']}" != key for r in linked):
                 raise Refused(f"{linked[0]['name'] or 'Someone'} is already linked to {gramps_id} in the family tree: "
                               "join this group to them instead.")
+        new_name = _free_not_known(connection, new_name, key)
         same = connection.execute("SELECT id, gramps_id FROM people WHERE name = ? COLLATE NOCASE AND name != ''",
                                   (new_name,)).fetchall() if new_name else []
         # Two people of one name are two only when the family tree says so: each linked to their own person
@@ -810,11 +832,14 @@ def ties_of(connection, pid, known=None):
     return mine, theirs
 
 
-def set_about(connection, key, by, kind=None, note=None, met=None, ties=None, expect=None):
-    """Who someone is: their kind (KINDS), a note (how and where met), when met, and their ties
-    ([{rel, to}], to: I0012 or p12): a friend of these people. What is None is left as it is."""
+def set_about(connection, key, by, kind=None, note=None, met=None, ties=None, expect=None, sex=None):
+    """Who someone is: their kind (KINDS), a note (how and where met), when met, their sex (SEXES; the family
+    tree's for someone linked to it) and their ties ([{rel, to}], to: I0012 or p12): a friend of these people.
+    What is None is left as it is."""
     if kind is not None and kind not in KINDS:
         raise Refused(f"Kind: one of {', '.join(k for k in KINDS if k)}.")
+    if sex is not None and sex not in SEXES:
+        raise Refused("Sex: F (woman), M (man) or '' (not said).")
     if note is not None:  # lines kept, spaces in them tidied
         note = "\n".join(" ".join(line.split()) for line in str(note).replace("\r\n", "\n").split("\n")).strip()
         if len(note) > 4000:
@@ -829,8 +854,10 @@ def set_about(connection, key, by, kind=None, note=None, met=None, ties=None, ex
         people, faces = _scope(connection, [key])
         before = _snap(connection, people, faces)
         pid = _person_for(connection, key, by)
-        row = connection.execute("SELECT name, gramps_id, kind, note, met FROM people WHERE id = ?", (pid,)).fetchone()
+        row = connection.execute("SELECT name, gramps_id, kind, note, met, sex FROM people WHERE id = ?", (pid,)).fetchone()
         new_kind = row["kind"] if kind is None else kind
+        if sex is not None and sex != row["sex"] and row["gramps_id"]:
+            raise Refused(f"{row['name'] or 'They'} are in the family tree: their sex is the tree's (change it there).")
         if new_kind in NOT_TREE and row["gramps_id"]:
             raise Refused(f"{row['name'] or 'They'} are linked to the family tree ({row['gramps_id']}): someone of the "
                           f"tree is family. Unlink them first to make them a {KINDS[new_kind].lower()}.")
@@ -841,9 +868,11 @@ def set_about(connection, key, by, kind=None, note=None, met=None, ties=None, ex
             said.append("note changed")
         if met is not None and met != row["met"]:
             said.append(f"met {met}" if met else "when met cleared")
-        connection.execute("UPDATE people SET kind = ?, note = ?, met = ?, changed = ?, by_whom = ? WHERE id = ?",
+        if sex is not None and sex != row["sex"]:
+            said.append(SEXES[sex].lower() if sex else "sex not said")
+        connection.execute("UPDATE people SET kind = ?, note = ?, met = ?, sex = ?, changed = ?, by_whom = ? WHERE id = ?",
                            (new_kind, row["note"] if note is None else note, row["met"] if met is None else met,
-                            db.now(), by, pid))
+                            row["sex"] if sex is None else sex, db.now(), by, pid))
         if ties is not None or new_kind != "friend":
             wanted = []
             for t in ties or []:
@@ -938,13 +967,14 @@ def merge(connection, keys, into, by, sure=False):
             connection.execute("UPDATE faces SET person_id = ? WHERE person_id = ?", (target, source))
             connection.execute("UPDATE OR IGNORE face_marks SET person_id = ? WHERE person_id = ?", (target, source))
             connection.execute("DELETE FROM face_marks WHERE person_id = ?", (source,))
-            old = connection.execute("SELECT name, gramps_id, kind, note, met FROM people WHERE id = ?", (source,)).fetchone()
-            kept = connection.execute("SELECT name, gramps_id, kind, note, met FROM people WHERE id = ?", (target,)).fetchone()
+            old = connection.execute("SELECT name, gramps_id, kind, note, met, sex FROM people WHERE id = ?", (source,)).fetchone()
+            kept = connection.execute("SELECT name, gramps_id, kind, note, met, sex FROM people WHERE id = ?", (target,)).fetchone()
             # A name, family tree id, kind or when met only the merged one had is kept; both notes are.
             note = "\n\n".join(n for n in (kept["note"], old["note"]) if n) if kept["note"] != old["note"] else kept["note"]
-            connection.execute("UPDATE people SET name = ?, gramps_id = ?, kind = ?, note = ?, met = ?, changed = ?, by_whom = ? "
+            connection.execute("UPDATE people SET name = ?, gramps_id = ?, kind = ?, note = ?, met = ?, sex = ?, changed = ?, by_whom = ? "
                                "WHERE id = ?", (kept["name"] or old["name"], kept["gramps_id"] or old["gramps_id"],
-                                                kept["kind"] or old["kind"], note, kept["met"] or old["met"], db.now(), by, target))
+                                                kept["kind"] or old["kind"], note, kept["met"] or old["met"], kept["sex"] or old["sex"],
+                                                db.now(), by, target))
             connection.execute("UPDATE OR IGNORE person_ties SET person_id = ? WHERE person_id = ?", (target, source))
             connection.execute("UPDATE OR IGNORE person_ties SET to_person = ? WHERE to_person = ?", (target, source))
             connection.execute("DELETE FROM person_ties WHERE person_id = ? OR to_person = ?", (source, source))

@@ -14,7 +14,7 @@ import { Pager } from "@/components/Pager";
 import { Maybes } from "@/components/Maybes";
 import { FILTER_TEXT, PhotoView } from "@/components/PhotoView";
 import { AddToTree } from "@/components/TreeForm";
-import { AboutPanel, type Tie, type Tied } from "@/components/About";
+import { AboutPanel, type SexKnown, type Tie, type Tied } from "@/components/About";
 import { WhoIsThis } from "@/components/WhoIsThis";
 import { CirclesPanel, LinksPanel, type LinkRow, type Membership, type Together } from "@/components/Orgs";
 import { NameMark, TreeFreshness, TreeProfile, TreeSearch, faceSrc, type NameState, type TreeCard, type TreeData, type TreeDetail } from "@/components/TreeBits";
@@ -25,7 +25,7 @@ type Card = { key: string; name: string; gramps_id: string; kind?: string; named
 type Overview = { people: Card[]; groups: Card[]; aside: Card[]; alone: number; faces: number; named: number; found: number; in_videos: number; too_small: number };
 type Face = { id: number; file_id: number; path: string | null; named: boolean; filtered?: boolean };
 type Detail = { key: string; name: string; gramps_id: string; changed: string; by: string; total: number; offset: number; named: number; faces: Face[]; aside: boolean; state?: NameState; tree: TreeDetail | null;
-  kind: string; note: string; met: string; ties: Tie[]; tied: Tied[]; circles: Membership[]; together?: Together[]; links?: LinkRow[] };
+  kind: string; note: string; met: string; ties: Tie[]; tied: Tied[]; circles: Membership[]; together?: Together[]; links?: LinkRow[]; sex?: SexKnown | null };
 
 /** What tells two people of one name apart: the family tree's born and parents, else the faces. */
 const told = (c: Card) => c.tree?.hint || (c.gramps_id ? c.gramps_id : "");
@@ -581,7 +581,7 @@ function Person({ id }: { id: string }) {
             </NameOrSteps>
           )}
           {data.key.startsWith("p") && data.name && <LikelyVideos id={id} name={data.name} onDone={(text, change) => setLast({ text, change, key: id })} />}
-          {data.key.startsWith("p") && data.name && <AboutPanel id={id} name={data.name} kind={data.kind} note={data.note} met={data.met}
+          {data.key.startsWith("p") && data.name && <AboutPanel id={id} name={data.name} kind={data.kind} note={data.note} met={data.met} sex={data.sex ?? null} onGuessed={reload}
             ties={data.ties} tied={data.tied} changed={data.changed} linked={linked} tree={tree ?? null}
             everyone={everyone.data?.people ?? []} busy={busy} act={act} />}
           {data.key.startsWith("p") && data.name && <CirclesPanel id={id} name={data.name} circles={data.circles ?? []} together={data.together ?? []} busy={busy} act={act} />}
