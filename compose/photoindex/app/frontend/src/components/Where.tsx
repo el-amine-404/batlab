@@ -1,5 +1,5 @@
 import "@/styles/where.css";
-import { Bookmark, Check, ExternalLink, Globe, History, Image as ImageIcon, Link2, Lock, MapPin, Map as MapIcon, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { Bookmark, Check, Globe, History, Lock, MapPin, RotateCcw, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 
 import type { Done } from "@/components/History";
@@ -9,9 +9,9 @@ import { Term } from "@/components/Tip";
 import { useDetails } from "@/components/Details";
 import { ApiError, post, request } from "@/lib/api";
 import { fmt, palette, useDark } from "@/lib/hooks";
-import { catalogue, iconOf, type KindSpec } from "@/lib/placeKinds";
 
 const PinMap = lazy(() => import("@/components/PinMap"));
+const PlaceMap = lazy(() => import("@/components/PlaceMap"));
 const LookWhere = lazy(() => import("@/components/LookWhere").then((m) => ({ default: m.LookWhere })));
 
 type At = { lat: number; lon: number; alt: number | null; error_m: number | null; from: "set" | "sidecar" | "file"; how?: string;
@@ -20,28 +20,7 @@ type Gps = { at: At | null; folder: string; sure: string; city: string; country:
   writes: { tag: string; value: string; means: string }[];
   tags: { file: string; tag: string; value: unknown }[]; folder_missing: number; how: Record<string, string> };
 type FolderFile = { id: number; name: string; date: string | null; kind: string; is: Record<string, string>; error_m: number | null };
-type Fact = { label: string; value: string; url?: string };
-type Found = { key: string; name: string; about: string; lat: number; lon: number; source: string; metres?: number;
-  picture?: string | null; url?: string; map_url?: string; map_point?: boolean; rough_m?: number; error_m?: number | null;
-  facts?: Fact[]; kind?: string; what?: string; city?: string; country?: string };
-type Saved = { id: number; name: string; lat: number; lon: number; error_m: number; used: number; private?: boolean };
-type Used = { lat: number; lon: number; photos: number; by_hand: number; folder: string; in_folder: number; town: string };
-type Searched = { point: { lat: number; lon: number } | null; saved: Saved[]; used: Used[]; map: Found[]; online: Found[]; town: string; problem: string; asked: boolean };
-const titled = (t: string) => t.trim().replace(/\s+/g, " ").replace(/(^|[\s-])(\p{L})/gu, (_, a: string, b: string) => a + b.toUpperCase());
-const LIVE_MS = 200;
-// A link or coordinates pasted: read at once, no button to press.
-const POINTY = /^(https?:\/\/|geo:)|^\s*[-+]?\d{1,3}\.\d+\s*[,; ]\s*[-+]?\d{1,3}\.\d+\s*$|°/;
-
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
-// How sure, as GPSHPositioningError has it: metres.
-const SURE = [
-  { m: 10, label: "The exact spot" }, { m: 100, label: "This street" }, { m: 1000, label: "This neighbourhood (about 1 km)" },
-  { m: 5000, label: "This town (about 5 km)" }, { m: 50000, label: "This region (about 50 km)" },
-];
-const byZoom = (z: number) => (z >= 17 ? 10 : z >= 15 ? 100 : z >= 13 ? 1000 : z >= 10 ? 5000 : 50000);
-// A place searched: how sure its point is, by what it is.
-const byKind = (about: string) => (/\b(region|province|state|county|department|country|governorate)\b/i.test(about) ? 50000
-  : /\b(city|town|village|municipality|commune|capital|suburb|district|arrondissement)\b/i.test(about) ? 5000 : 100);
 // How sure, as one scale for every photo (the Map, Health and Photos pages have the same): click one to see
 // every photo that is so.
 const LEVELS = [
@@ -298,7 +277,7 @@ function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
           </div>
         } />
       </Suspense>
-      <PlaceChooser pin={pin} label={label} dark={dark} p={p} onPin={(next, l, h, id) => { setLooked(false); setPin(next); setLabel(l); setHow(h); setSavedId(id); }} onProblem={setProblem} folder={gps.folder} />
+      <PlaceChooser pin={pin} label={label} saved={savedId} dark={dark} p={p} onPin={(next, l, h, id) => { setLooked(false); setPin(next); setLabel(l); setHow(h); setSavedId(id); }} onProblem={setProblem} folder={gps.folder} />
       {pin && !looked && <NameIt label={label} saved={savedId} value={naming} onChange={setNaming} />}
       {gps.folder_missing > 0 && (
         <div className="where-mates">
@@ -343,181 +322,23 @@ function WhereEdit({ fileId, gps, dark, p, onCancel, onSaved }: {
   );
 }
 
-function FoundGroup({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
-  return <div className="found-group"><span className="org-group-title">{icon}{title}</span><ul className="known-list">{children}</ul></div>;
-}
-
-/** One place found on Wikipedia or OpenStreetMap: its picture, what it is, where its point comes from (the map's,
- * when Wikipedia's is rough), a few facts, and Here. */
-function OnlineRow({ f, kinds, onPick }: { f: Found; kinds: KindSpec[]; onPick: () => void }) {
-  const spec = kinds.find((k) => k.key === f.kind);
-  const what = spec?.fields.find((x) => x.key === "what")?.choices.find((c) => c.value === f.what)?.label;
-  const Icon = iconOf(spec?.icon);
-  const from = f.map_point ? "Wikipedia, point from the map" : f.source === "osm" ? "OpenStreetMap" : "Wikipedia";
-  return (
-    <li className="known small online-found">
-      {f.picture ? <img src={f.picture} alt="" width={56} height={56} className="online-pic" /> : <span className="online-pic none" aria-hidden><Icon size={20} /></span>}
-      <span className="known-text"><b>{f.name}</b><span className="sub">{f.about}</span>
-        <span className="online-meta">
-          {spec && <span className="tag"><Icon size={12} aria-hidden />{what ?? spec.label}</span>}
-          <span className="sub">{from}</span>
-          {f.rough_m ? <span className="sub" title="Wikipedia gives one point for the whole of it; the map's point is the place itself">Wikipedia&apos;s point was {fmt(Math.round(f.rough_m / 100) / 10)} km off</span> : null}
-          {f.error_m && f.error_m >= 1000 ? <span className="sub" title="Wikipedia's point is one for the whole place: check it on the map">rough point</span> : null}
-        </span>
-        {f.facts && f.facts.length > 0 && <span className="sub online-facts">{f.facts.slice(0, 3).map((x) => `${x.label}: ${x.value}`).join(" · ")}</span>}
-      </span>
-      <button type="button" className="btn small" onClick={onPick}>Here</button>
-    </li>
-  );
-}
-
-/** What was found of the place picked: its picture, what it is, its facts and links. */
-function AboutPlace({ f }: { f: Found }) {
-  return (
-    <div className="about-place">
-      {f.picture && <img src={f.picture} alt="" width={72} height={72} className="online-pic" />}
-      <div>
-        <b>{f.name}</b>{f.about && <span className="sub"> · {f.about}</span>}
-        {f.facts && f.facts.length > 0 && <dl className="about-facts">{f.facts.map((x) => (
-          <div key={x.label}><dt>{x.label}</dt><dd>{x.url ? <a href={x.url} target="_blank" rel="noopener noreferrer">{x.value}</a> : x.value}</dd></div>
-        ))}</dl>}
-        <span className="about-links">
-          {f.url && <a href={f.url} target="_blank" rel="noopener noreferrer"><ExternalLink size={12} aria-hidden /> {f.source === "osm" ? "OpenStreetMap" : "Wikipedia"}</a>}
-          {f.map_url && <a href={f.map_url} target="_blank" rel="noopener noreferrer"><ExternalLink size={12} aria-hidden /> OpenStreetMap</a>}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function FoundRow({ name, about, onPick }: { name: string; about: string; onPick: () => void }) {
-  return (
-    <li className="known small">
-      <span className="known-text"><b>{name}</b><span className="sub">{about}</span></span>
-      <button type="button" className="btn small" onClick={onPick}>Here</button>
-    </li>
-  );
-}
-
 export type PinAt = { lat: number; lon: number; error_m: number };
-/** Where, picked: search (your places, the map on lab2, Wikipedia and OpenStreetMap), a pasted link or
- * coordinates, or a click on the map; how sure; and saving it as one of your places. */
-export function PlaceChooser({ pin, label, dark, p, onPin, onProblem, folder = "" }: {
-  pin: PinAt | null; label: string; dark: boolean; p: ReturnType<typeof palette>; folder?: string;
-  onPin: (pin: PinAt, label: string, how: "map" | "place", savedId: number | null) => void; onProblem: (text: string | null) => void;
+/** Where, picked, on the shared map (PlaceMap): search (your places, the map on lab2, Wikipedia and
+ * OpenStreetMap), a pasted link or coordinates, a tap on the map, one of your places or a photo's spot; how
+ * exact, as named choices. */
+export function PlaceChooser({ pin, label, saved = null, dark, p, onPin, folder = "" }: {
+  pin: PinAt | null; label: string; saved?: number | null; dark: boolean; p: ReturnType<typeof palette>; folder?: string;
+  onPin: (pin: PinAt, label: string, how: "map" | "place", savedId: number | null) => void; onProblem?: (text: string | null) => void;
 }) {
-  const [text, setText] = useState("");
-  const [found, setFound] = useState<Searched | null | "asking">(null);
-  const [saved, setSaved] = useState<Saved[]>([]);
-  const [note, setNote] = useState("");
-  // The place found online that was picked (its facts), and the kinds to tell what each found is.
-  const [chosen, setChosen] = useState<Found | null>(null);
-  const [kinds, setKinds] = useState<KindSpec[]>([]);
-  useEffect(() => { catalogue().then((c) => setKinds(c.kinds.filter((k) => k.key !== "home")), () => setKinds([])); }, []);
-  const loadSaved = () => request<Saved[]>("/saved-places").then(setSaved, () => setSaved([]));
-  useEffect(() => { loadSaved(); }, []);
-  // As it is typed, lab2 only (your places, the spots of your photos, lab2's map); the internet when asked.
-  const live = useRef<AbortController | null>(null);
-  const search = async (words = text, online: "no" | "yes" = "no", quiet = false) => {
-    const q = words.trim();
-    if (!q) return;
-    live.current?.abort();
-    const stop = (live.current = new AbortController());
-    if (!quiet || found === null) setFound("asking");
-    onProblem(null); setNote("");
-    const near = pin ? `&lat=${pin.lat}&lon=${pin.lon}` : "";
-    try {
-      const out = await request<Searched>(`/where/search?q=${encodeURIComponent(q)}${near}&online=${online}${folder ? `&folder=${encodeURIComponent(folder)}` : ""}`, { signal: stop.signal });
-      if (out.point) {
-        onPin({ lat: out.point.lat, lon: out.point.lon, error_m: 10 }, "", "map", null); setFound(null);
-        setNote(/^https?:/.test(q) ? "The point of that link is on the map: check it, then Save." : "Those coordinates are on the map: check them, then Save.");
-        return;
-      }
-      setFound(out);
-    } catch (e) { if (!stop.signal.aborted) { onProblem(said(e)); setFound(null); } }
-  };
-  useEffect(() => {
-    const q = text.trim();
-    if (!q || POINTY.test(q)) { if (!q) setFound(null); return; }
-    const t = window.setTimeout(() => search(q, "no", true), LIVE_MS);
-    return () => window.clearTimeout(t);
-  }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
-  const local = found && found !== "asking" ? found : null;
-  const firstLocal = local ? (local.saved[0] ? () => pick(local.saved[0], local.saved[0].id) : local.used[0] ? () => pickUsed(local.used[0])
-    : local.map[0] ? () => pick({ ...local.map[0], error_m: 10 }) : null) : null;
-  const pickUsed = (u: Used) => {
-    const name = titled(text);
-    onPin({ lat: u.lat, lon: u.lon, error_m: 30 }, name, "place", null); setFound(null); setChosen(null);
-    setNote(`The spot of ${fmt(u.photos)} photos (${u.folder.split("/").pop()}): name it below to keep it as one of your places.`);
-  };
-  const pick = (f: { name: string; lat: number; lon: number; about?: string; error_m?: number | null }, saved?: number, online?: Found) => {
-    onPin({ lat: f.lat, lon: f.lon, error_m: f.error_m ?? byKind(f.about ?? "") }, f.name, "place", saved ?? null); setFound(null);
-    setChosen(online ?? null);
-  };
-  const forget = async (s: Saved) => {
-    if (!confirm(`Forget the place “${s.name}”? Photos already set there keep their place.`)) return;
-    await post(`/saved-places/${s.id}/delete`, {}); loadSaved();
-  };
-  const typedSaved = text.trim() ? [] : saved.slice(0, 6);
+  const value = pin ? { ...pin, label, saved } : null;
   return (
     <>
-      <p className="sub">Click the map where it was taken (or drag the pin), paste a map link or coordinates, or type: your places, the spots your photos
-        are at and lab2's own map are searched as you type, on lab2. <b>Search the internet</b> asks Wikipedia and OpenStreetMap, sending only the words typed.</p>
-      <div className="where-search">
-        <label className="tree-search-box"><Search size={15} aria-hidden />
-          <input value={text} onChange={(e) => setText(e.target.value)} maxLength={300} placeholder="Mosquée Al Nour testville, House …, or paste a Google Maps link" autoComplete="off"
-            onPaste={(e) => { const t = e.clipboardData.getData("text"); if (POINTY.test(t)) { e.preventDefault(); setText(t); search(t); } }}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (POINTY.test(text)) search(); else firstLocal?.(); } }}
-            aria-describedby="where-search-how" /></label>
-        {POINTY.test(text)
-          ? <button type="button" className="btn small" onClick={() => search()} disabled={found === "asking"}><Link2 size={14} aria-hidden />{found === "asking" ? "Reading…" : "Read the link"}</button>
-          : <button type="button" className="btn small" onClick={() => search(text, "yes")} disabled={found === "asking" || !text.trim()}
-              title="Asks Wikipedia and OpenStreetMap, sending only the words typed (and the town): nothing else leaves lab2">
-              <Globe size={14} aria-hidden />{found === "asking" && local === null ? "Searching…" : "Search the internet"}</button>}
-        <span id="where-search-how" className="sr-only">Your places and your photos' spots show as you type; Enter picks the first.</span>
-      </div>
-      {typedSaved.length > 0 && !found && (
-        <div className="saved-places" aria-label="Your places">
-          <a className="sub saved-manage" href="#/my-places" target="_blank" rel="noopener" title="Rename, note, move, export or import your places (a new tab)"><Bookmark size={13} aria-hidden /> Your places:</a>
-          {typedSaved.map((x) => <span key={x.id} className="saved-chip"><button type="button" className="chip-btn" onClick={() => pick(x, x.id)} title={`${x.lat.toFixed(5)}, ${x.lon.toFixed(5)}${x.used ? ` · used ${x.used} times` : ""}${x.private ? " · private: only its town goes into the photos" : ""}`}>{x.private && <Lock size={11} aria-label="private" />}{x.name}</button>
-            <button type="button" className="icon-btn" aria-label={`Forget ${x.name}`} title="Forget this place" onClick={() => forget(x)}><Trash2 size={12} /></button></span>)}
-        </div>
-      )}
-      {found === "asking" && <ul className="known-list" aria-busy="true">{[0, 1, 2].map((i) => <li key={i} className="known small"><span className="text-wait" style={{ width: 220, height: 14 }} /></li>)}</ul>}
-      {found && found !== "asking" && (
-        <div className="where-found">
-          {found.saved.length > 0 && <FoundGroup title="Your places" icon={<Bookmark size={13} aria-hidden />}>
-            {found.saved.map((x) => <FoundRow key={`s${x.id}`} name={x.name} about={`saved${x.used ? `, used ${x.used} times` : ""}`} onPick={() => pick(x, x.id)} />)}</FoundGroup>}
-          {found.used.length > 0 && <FoundGroup title="Already used in your photos" icon={<ImageIcon size={13} aria-hidden />}>
-            {found.used.map((u) => <FoundRow key={`u${u.lat},${u.lon}`} name={u.folder.split("/").pop() ?? u.folder}
-              about={`${fmt(u.photos)} ${u.photos === 1 ? "photo" : "photos"} at this spot${u.by_hand ? ", placed by hand" : ""}${u.town ? ` · ${u.town}` : ""}`} onPick={() => pickUsed(u)} />)}</FoundGroup>}
-          {found.map.length > 0 && <FoundGroup title={`On lab2's map${found.town ? `, round ${found.town}` : ""}`} icon={<MapIcon size={13} aria-hidden />}>
-            {found.map.map((f) => <FoundRow key={f.key} name={f.name} about={`${f.about}${f.metres != null && found.town ? ` · ${fmt(f.metres)} m from the middle` : ""}`} onPick={() => pick({ ...f, error_m: 10 })} />)}</FoundGroup>}
-          {found.online.length > 0 && <FoundGroup title="Wikipedia and OpenStreetMap" icon={<Globe size={13} aria-hidden />}>
-            {found.online.slice(0, 6).map((f) => <OnlineRow key={f.key} f={f} kinds={kinds} onPick={() => pick(f, undefined, f)} />)}</FoundGroup>}
-          {!found.saved.length && !found.used.length && !found.map.length && !found.online.length && <p className="name-list-head">Nothing on lab2 by that name{found.town ? ` round ${found.town}` : ""}.
-            Try the name as written on the map (Al Nour, النور), add the town at the end, or search the internet.</p>}
-          {found.problem && <p className="note">{found.problem}</p>}
-          {!found.asked && <button type="button" className="btn small ghost where-online" onClick={() => search(text, "yes")}>
-            <Globe size={14} aria-hidden />Search the internet for “{text.trim()}”<span className="sub">Wikipedia and OpenStreetMap: only these words are sent</span></button>}
-        </div>
-      )}
-      {note && <p className="note" role="status"><Check size={14} aria-hidden /> {note}</p>}
+      <p className="sub">Search a place (Eiffel Tower Paris, one of yours, a map link or coordinates), or tap the map and press Put the place here; drag the pin to move it.
+        lab2 is searched as you type; <b>Search the internet</b> sends only the words typed to Wikipedia and OpenStreetMap.</p>
       <Suspense fallback={<span className="pin-map pic-wait" />}>
-        <PinMap pin={pin} dark={dark} p={p} onPick={(lat, lon, zoom) => { setChosen(null); onPin({ lat, lon, error_m: byZoom(zoom) }, "", "map", null); }} />
+        <PlaceMap dark={dark} p={p} folder={folder} value={value} height={380}
+          onChange={(c) => onPin({ lat: c.lat, lon: c.lon, error_m: c.error_m }, c.label, c.saved !== null || c.label ? "place" : "map", c.saved)} />
       </Suspense>
-      {pin && chosen && <AboutPlace f={chosen} />}
-      {pin && (
-        <div className="where-sure">
-          <span className="mono">{pin.lat.toFixed(6)}, {pin.lon.toFixed(6)}</span>
-          <label className="sub">How sure
-            <select value={pin.error_m} onChange={(e) => onPin({ ...pin, error_m: Number(e.target.value) }, label, "map", null)}>
-              {SURE.map((s) => <option key={s.m} value={s.m}>{s.label}</option>)}
-              {!SURE.some((s) => s.m === pin.error_m) && <option value={pin.error_m}>Within {fmt(pin.error_m)} m</option>}
-            </select></label>
-          {label && <span className="sub">{label}</span>}
-        </div>
-      )}
     </>
   );
 }

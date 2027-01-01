@@ -107,7 +107,7 @@ function BulkPlace({ busy, onSave, onProblem }: { busy: boolean; onSave: (pin: P
   };
   return (
     <div className="bulk-place where-edit">
-      <PlaceChooser pin={pin} label={label} dark={dark} p={p} onPin={(next, l, h, id) => { setPin(next); setLabel(l); setHow(h); setSaved(id); }} onProblem={onProblem}
+      <PlaceChooser pin={pin} label={label} saved={saved} dark={dark} p={p} onPin={(next, l, h, id) => { setPin(next); setLabel(l); setHow(h); setSaved(id); }} onProblem={onProblem}
         folder={new URLSearchParams(location.hash.split("?")[1] ?? "").get("folder") ?? ""} />
       {pin && <NameIt label={label} saved={saved} value={naming} onChange={setNaming} />}
       <p className="note">The place each had is kept in its own history of places. Written into each file in step 7.</p>

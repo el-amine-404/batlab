@@ -2199,6 +2199,18 @@ def create_app(settings, schedule=True) -> FastAPI:
         """The places set here not yet in their files: for the photo tools (step 7)."""
         return people_call(taken.pending)
 
+    @api.get("/places/near", tags=["Where taken"])
+    def places_near(lat: float, lon: float, radius: int = 600, online: str = "no"):
+        """The known places near a point of a map (the shared map's layer): lab2's own map; Wikipedia's too only
+        when asked (online=yes) and allowed (asked with the point rounded to about 1 km): a map moved about asks
+        nothing of the internet. At most 20, within radius metres (at most 2 km)."""
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise HTTPException(422, "lat and lon: a point on the Earth.")
+        out = nearby.near(lat, lon, None, maps.get("detail"), settings.nearby_online and online == "yes",
+                          radius=max(50, min(int(radius), 2000)))
+        return {"found": [{k: f.get(k) for k in ("key", "source", "name", "about", "lat", "lon", "metres", "url", "picture")} for f in out["found"]],
+                "problem": out["problem"], "online": settings.nearby_online}
+
     @api.get("/photos/{file_id}/nearby", tags=["Where taken"])
     def photo_nearby(file_id: int):
         """The known places near where the photo was taken, from the map on lab2 (and, when allowed, Wikipedia's,

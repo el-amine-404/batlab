@@ -3,7 +3,6 @@ import { ArrowUp, Clapperboard, Copy, ImageOff, MapPin, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { Problem, Skeleton } from "@/components/ui";
-import { Seg } from "@/components/ViewPicker";
 import type { Places, Spot, Spots } from "@/lib/api";
 import { PlacePick, type Mine, type Picked } from "@/components/PlacePick";
 import { Toast, type Toasted } from "@/components/Toast";
@@ -11,7 +10,7 @@ import { ApiError, post, request } from "@/lib/api";
 import { fmt, useData, type Palette } from "@/lib/hooks";
 import { CopyPath, copyText, useCopyRoot } from "@/components/Actions";
 import { PhotoView } from "@/components/LazyPhotoView";
-import type { Kind, MapHandle } from "@/components/StreetMap";
+import type { PlaceMapHandle } from "@/components/PlaceMap";
 
 type SpotFile = { id: number; kind: "photo" | "video"; name: string; path: string; date: string | null };
 
@@ -113,13 +112,12 @@ function SpotToPlace({ lon, lat, level, kind, total, off, onClose, onSet }: {
 }
 
 // The map library is big: it loads only with this card.
-const StreetMap = lazy(() => import("@/components/StreetMap"));
+const PlaceMap = lazy(() => import("@/components/PlaceMap"));
 
 export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
   const places = useData<Places>("/places", 300_000);
   const spots = useData<Spots>("/places/spots", 300_000);
-  const [kind, setKind] = useState<Kind>("all");
-  const [approx, setApprox] = useState(true);
+  const kind = "all";
   // The spot itself, not its place in the list: the list is read again (after a set, every 5 minutes).
   const [spot, setSelected] = useState<Spot | null>(null);
   const [toast, setToast] = useState<Toasted | null>(null);
@@ -132,7 +130,7 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
     if (s && window.matchMedia("(max-width: 900px)").matches) window.setTimeout(() => side.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
   };
   const toMap = () => box.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-  const map = useRef<MapHandle>(null);
+  const map = useRef<PlaceMapHandle>(null);
   // The map's code (1 MB) and its drawing start only when the card comes near the screen, or when the page opens on it.
   const box = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(() => location.hash === "#map");
@@ -142,20 +140,15 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
     watch.observe(box.current);
     return () => watch.disconnect();
   }, [near]);
-  const value = (x: { photos: number; videos: number }) => (kind === "photos" ? x.photos : kind === "videos" ? x.videos : x.photos + x.videos);
+  const value = (x: { photos: number; videos: number }) => x.photos + x.videos;
   const top = useMemo(() => (places.data?.top ?? []).filter((t) => value(t) > 0).sort((a, b) => value(b) - value(a)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [places.data, kind]);
+    [places.data]);
   const error = places.error ?? spots.error;
   return (
     <section id="map" className="card" aria-labelledby="maph">
       <div className="head">
         <div><h2 id="maph">Where they were taken</h2>
-          <div className="sub">{places.data ? `${fmt(places.data.with_place)} photos and videos with a place, around ${fmt(places.data.places)} towns. ` : ""}Pinch or scroll to zoom down to the street; tap a circle to see its photos, anywhere else to see and copy that point.</div>
-        </div>
-        <div className="tools">
-          <Seg label="Show" value={kind} onChange={setKind} options={[["all", "All"], ["photos", "Photos"], ["videos", "Videos"]] as const} />
-          <button aria-pressed={approx} onClick={() => setApprox(!approx)}>{approx ? "Approximate shown" : "Approximate hidden"}</button>
+          <div className="sub">{places.data ? `${fmt(places.data.with_place)} photos and videos with a place, around ${fmt(places.data.places)} towns. ` : ""}Search a place, or tap a circle to see its photos, anywhere else to see and copy that point. Show chooses the layers, the years and the ground.</div>
         </div>
       </div>
       {error ? <Problem text={error} /> : (
@@ -163,7 +156,7 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
           <div className="map-wrap" ref={box}>
             {spots.data && near ? (
               <Suspense fallback={<Skeleton height={580} />}>
-                <StreetMap ref={map} spots={spots.data.spots} towns={spots.data.towns} kind={kind} approx={approx} dark={dark} p={p} onSelect={(i) => choose(spots.data?.spots[i] ?? null)} />
+                <PlaceMap ref={map} spots={spots.data} dark={dark} p={p} height={0} onSpot={(i) => choose(spots.data?.spots[i] ?? null)} />
               </Suspense>
             ) : <Skeleton height={580} />}
           </div>
@@ -191,12 +184,12 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
                 <b>Top places</b>
                 <div className="list" style={{ maxHeight: "none", flex: 1 }}>
                   {top.map((t) => (
-                    <button key={t.name} onClick={() => { if (!map.current?.showPlace(t.name)) map.current?.flyTo(t.lon, t.lat, 13); }} title="Show it on the map">
+                    <button key={t.name} onClick={() => map.current?.flyTo(t.lat, t.lon, 13)} title="Show it on the map">
                       <span>{t.name}</span><b className="n">{fmt(value(t))}</b>
                     </button>
                   ))}
                 </div>
-                <span className="note">Orange circles are approximate places, as big as their precision. The map is stored on lab2 and nothing is asked of any other server, so where your photos were taken never leaves home. Town names: GeoNames. Map: © OpenStreetMap, Protomaps.</span>
+                <span className="note">Approximate places (shown from Show) are circles as big as their precision. The map is stored on lab2 and nothing is asked of any other server, so where your photos were taken never leaves home. Town names: GeoNames. Map: © OpenStreetMap, Protomaps.</span>
               </>
             )}
           </div>

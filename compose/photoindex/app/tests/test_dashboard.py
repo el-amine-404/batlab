@@ -196,6 +196,20 @@ class WebTest(unittest.TestCase):
             self.assertTrue(r.json()["asked"])
             online.assert_called_once()
 
+    def test_the_known_places_near_a_point_of_a_map_are_read_on_lab2_only_unless_asked(self):
+        self.sign_in()
+        from photoindex import nearby
+        school = {"key": "m1", "source": "map", "qid": "", "name": "Testville School", "about": "school", "picture": None,
+                  "lat": 45.5004, "lon": -7.25, "url": "", "metres": 44, "rank": 14}
+        real = nearby.near
+        with mock.patch.object(nearby, "near", side_effect=lambda *a, **k: real(a[0], a[1], a[2], object(), a[4], **k)), \
+             mock.patch.object(nearby, "from_map", return_value=[school]), \
+             mock.patch.object(nearby, "from_wikipedia", side_effect=AssertionError("asked online")):
+            r = self.client.get("/api/v1/places/near", params={"lat": 45.5, "lon": -7.25})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual([(f["name"], f["metres"]) for f in r.json()["found"]], [("Testville School", 44)])
+        self.assertEqual(self.client.get("/api/v1/places/near", params={"lat": 95, "lon": 0}).status_code, 422)
+
     def test_a_spot_found_is_saved_as_a_point_and_its_photos_set_to_it(self):
         c = db.connect(self.settings.database)
         ids = [add(c, f"a/2024-02-18_FAMILY_CAP_TESTEL/{k}.jpg", lat=45.5 + k * 0.0001, lon=-7.25 - k * 0.0001, error=8) for k in range(4)]

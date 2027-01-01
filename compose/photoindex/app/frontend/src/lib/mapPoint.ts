@@ -51,7 +51,7 @@ export function showPoint(map: maplibregl.Map, lat: number, lon: number, card: P
 }
 
 /** The map's credits start folded to their (i) on a phone, where open they cover a third of a small map. */
-function foldCredits(map: maplibregl.Map) {
+export function foldCredits(map: maplibregl.Map) {
   if (!window.matchMedia("(max-width: 700px)").matches) return;
   map.once("load", () => {
     const c = map.getContainer().querySelector(".maplibregl-ctrl-attrib.maplibregl-compact-show");

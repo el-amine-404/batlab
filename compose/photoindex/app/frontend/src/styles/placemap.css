@@ -1,0 +1,34 @@
+/* The shared map (components/PlaceMap.tsx): a bar (search, what is shown) above the map, the choice's
+   exactness under it. Values from tokens.css. */
+.pm { display: grid; gap: var(--space-2); min-width: 0; }
+.pm-bar { display: flex; gap: var(--space-2); align-items: flex-start; }
+.pm-bar > .btn { flex: none; min-height: 40px; }
+.pm-bar .btn.on { border-color: var(--acc); }
+.pm-search { position: relative; flex: 1 1 auto; min-width: 0; }
+.pm-search .tree-search-box input { font-size: max(16px, var(--text-sm)); }
+.pm-found { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: var(--layer-popover); max-height: min(60vh, 420px); overflow: auto; }
+.pm-found-icon { flex: none; color: var(--muted); margin-top: 2px; }
+.pm-online { display: flex; gap: var(--space-2); align-items: flex-start; width: 100%; padding: var(--space-2) var(--space-25); border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-top: 1px solid var(--line); }
+.pm-online span { display: grid; }
+.pm-panel { display: grid; gap: var(--space-2); padding: var(--space-25); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); }
+.pm-toggles, .pm-filters { display: flex; flex-wrap: wrap; gap: var(--space-15); align-items: center; }
+.pm-toggle { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 36px; padding: 0 var(--space-25); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; font-size: var(--text-sm); }
+.pm-toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.pm-toggle.on { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 14%, transparent); }
+.pm-toggle:focus-within { outline: 2px solid var(--acc); outline-offset: 1px; }
+.pm-filters label { display: inline-flex; gap: var(--space-1); align-items: center; font-size: var(--text-sm); }
+.pm-filters select { min-height: 34px; }
+.pm-note { margin: 0; font-size: var(--text-xs); }
+.pm-key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 var(--space-05) 0 var(--space-15); vertical-align: -1px; }
+.pm-key.k-photo { background: var(--acc); } .pm-key.k-place { background: var(--acc2); } .pm-key.k-home { background: var(--good); } .pm-key.k-known { background: #8b5cf6; }
+.pm-map { position: relative; width: 100%; min-height: 260px; border-radius: var(--radius-lg); overflow: hidden; border: 1px solid var(--line); }
+.pm-exact { display: flex; flex-wrap: wrap; gap: var(--space-15) var(--space-25); align-items: center; }
+.pm-at { display: inline-flex; gap: var(--space-1); align-items: center; min-width: 0; }
+.pm-at .mono { font-size: var(--text-xs); }
+@media (max-width: 640px) { .pm-map { min-height: 300px; } }
+.pm-key.k-approx { background: transparent; border: 1.5px solid var(--muted); }
+.pm-save { display: grid; gap: var(--space-2); padding: var(--space-25); border: 1px solid var(--acc); border-radius: var(--radius-lg); background: var(--card); }
+.pm-save-name { display: grid; gap: var(--space-05); font-size: var(--text-sm); }
+.pm-save-name input { font: inherit; font-size: max(16px, var(--text-sm)); min-height: 40px; padding: 0 var(--space-2); border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
+.pm-save-do { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.pm .seg.seg-wrap { flex-wrap: wrap; height: auto; max-width: 100%; }
