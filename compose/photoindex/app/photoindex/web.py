@@ -27,7 +27,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import address, addfaces, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
+from . import address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -2068,6 +2068,52 @@ def create_app(settings, schedule=True) -> FastAPI:
         files = [int(x) for x in body.get("files") or [] if isinstance(x, int) and not isinstance(x, bool)]
         change = people_call(lambda c: videopeople.answer(c, files, str(body.get("person") or ""), bool(body.get("yes")), who.name))
         return {"files": len(files), "change": getattr(change, "change", None)}
+
+    def gap_rows():
+        """The dates and places suggested now (gaps.py), from the page's snapshot of every file."""
+        items = snap().items
+
+        def read(c):
+            gaps.ensure(c)
+            taken.ensure(c)
+            myplaces.ensure(c)
+            saved_of = dict(c.execute("SELECT file_id, saved_id FROM gps_set WHERE saved_id IS NOT NULL").fetchall())
+            names = dict(c.execute("SELECT id, name FROM saved_places").fetchall())
+            return saved_of, names, gaps.dismissed(c)
+        saved_of, names, gone = people_call(read)
+        return (gaps.dates(items, gone.get("date", set())),
+                gaps.places(items, saved_of, names, dashboard.town_name, gone.get("place", set())))
+
+    @api.get("/gaps", tags=["Library"])
+    def gaps_list():
+        """Fill the gaps: the dates and places missing that what is round them says (gaps.py), by how sure
+        (sure, likely, check), each with why; and how many files have none at all."""
+        dates, places = gap_rows()
+        items = snap().items
+        return {"dates": gaps.grouped(dates), "places": gaps.grouped(places),
+                "missing": {"date": sum(1 for i in items if not i.date), "place": sum(1 for i in items if i.lat is None)}}
+
+    @api.post("/gaps/fill", tags=["Library"])
+    def gaps_fill(body: dict, who=Depends(gate.principal)):
+        """{dates: [file ids], places: [file ids]}: sets what is suggested for them now, one change in the History.
+        Those no longer suggested (filled meanwhile, or no longer alike) are left, and counted."""
+        want_d = {int(x) for x in body.get("dates") or [] if isinstance(x, int) and not isinstance(x, bool)}
+        want_p = {int(x) for x in body.get("places") or [] if isinstance(x, int) and not isinstance(x, bool)}
+        if len(want_d) + len(want_p) > 20000:
+            raise HTTPException(422, "At most 20,000 at once.")
+        dates, places = gap_rows()
+        d = [r for r in dates if r["id"] in want_d]
+        p = [r for r in places if r["id"] in want_p]
+        change = people_call(lambda c: gaps.fill(c, d, p, who.name))
+        return {"dates": len(d), "places": len(p), "left": len(want_d) + len(want_p) - len(d) - len(p),
+                "change": getattr(change, "change", None), "what": getattr(change, "what", "")}
+
+    @api.post("/gaps/dismiss", tags=["Library"])
+    def gaps_dismiss(body: dict, who=Depends(gate.principal)):
+        """{files: [ids], what: date | place}: not these: not suggested again."""
+        files = [int(x) for x in body.get("files") or [] if isinstance(x, int) and not isinstance(x, bool)]
+        n = people_call(lambda c: gaps.dismiss(c, files, str(body.get("what") or ""), who.name))
+        return {"files": n}
 
     @api.get("/videos/{file_id}/faces", tags=["People"])
     def video_faces(file_id: int):

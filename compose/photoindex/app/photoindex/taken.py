@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS gps_set (
     written_at  TEXT                       -- the file says the same since (written by the photo tools)
 );
 """
-HOW = {"map": "put on the map", "place": "a place searched", "folder": "with the other photos of its folder"}
+HOW = {"map": "put on the map", "place": "a place searched", "folder": "with the other photos of its folder",
+       "time": "from the photos of its folder taken near the same time (Fill the gaps)"}
 # How sure, by what was given: a point on the map is as sure as the zoom it was put at; a place searched, the
 # size of what it is.
 EXACT_M, STREET_M, TOWN_M, REGION_M = 10, 100, 5000, 50000

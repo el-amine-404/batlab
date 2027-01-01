@@ -1,0 +1,47 @@
+/* Fill the gaps (Fill.tsx): the dates and places suggested, by how sure, folder by folder. */
+.fill-page { padding-bottom: calc(var(--space-20) + var(--space-4)); }
+.fill-missing { margin: 0; }
+.fill-level { display: grid; gap: var(--space-4); }
+.fill-level-head { display: grid; gap: var(--space-1); }
+.fill-level-head h2 { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-lg); }
+.fill-level-head .n { font-size: var(--text-xs); padding: 1px var(--space-2); border-radius: var(--radius-full); background: var(--soft); color: var(--muted); }
+.fill-level-head p { margin: 0; max-width: 90ch; }
+.fill-sure .fill-level-head h2::before, .fill-likely .fill-level-head h2::before, .fill-check .fill-level-head h2::before {
+  content: ""; width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.fill-sure .fill-level-head h2::before { background: var(--good); }
+.fill-likely .fill-level-head h2::before { background: var(--acc); }
+.fill-check .fill-level-head h2::before { background: var(--warn, var(--acc2)); }
+.fill-folder { display: grid; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.fill-folder-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.fill-all { display: inline-flex; align-items: center; justify-content: center; min-width: var(--space-11); min-height: var(--space-11); margin: calc(-1 * var(--space-2)) 0; cursor: pointer; }
+.fill-all input, .fill-tick input { width: 20px; height: 20px; accent-color: var(--acc); cursor: pointer; }
+.fill-folder-name { display: inline-flex; gap: var(--space-15); align-items: center; min-width: 0; color: inherit; text-decoration: none; }
+.fill-folder-name:hover b { text-decoration: underline; }
+.fill-folder-name span { overflow-wrap: anywhere; }
+.fill-folder-do { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); margin-left: auto; }
+.fill-files { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: var(--space-3); }
+.fill-files li { position: relative; display: grid; gap: var(--space-1); align-content: start; padding: var(--space-15); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.fill-files li.on { border-color: var(--acc); box-shadow: inset 0 0 0 1px var(--acc); }
+.fill-thumb { position: relative; padding: 0; border: 0; background: none; cursor: pointer; border-radius: var(--radius-sm); }
+.fill-thumb img { width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; display: block; border-radius: var(--radius-sm); background: var(--soft); }
+.fill-thumb:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.fill-files li:not(.on) .fill-thumb img { opacity: .6; }
+.fill-tick { position: absolute; top: var(--space-15); right: var(--space-15); z-index: 3; display: flex; align-items: center; justify-content: center;
+  width: var(--space-11); height: var(--space-11); cursor: pointer; }
+.fill-tick input { box-shadow: 0 0 0 3px rgb(0 0 0 / .35); border-radius: var(--radius-xs); }
+.fill-value { display: flex; gap: var(--space-1); align-items: baseline; font-weight: var(--weight-semibold); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.fill-value svg { flex: none; position: relative; top: 1px; color: var(--muted); }
+.fill-why { font-size: var(--text-xs); color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.fill-map.pin-map { height: min(360px, 55vh); }
+.fill-hint { font-size: var(--text-xs); }
+.fill-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: var(--space-4); z-index: 40; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
+  max-width: calc(100vw - var(--space-6)); padding: var(--space-25) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-xl);
+  background: var(--card, var(--bg)); box-shadow: var(--shadow-md); }
+@media (max-width: 560px) {
+  .fill-files { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+  .fill-folder-do { margin-left: 0; width: 100%; }
+  .fill-bar { left: var(--space-2); right: var(--space-2); transform: none; max-width: none; justify-content: space-between; bottom: var(--space-2);
+    flex-wrap: nowrap; padding: var(--space-2) var(--space-3); gap: var(--space-2); }
+  .fill-bar-word { display: none; }
+  .fill-bar-n { white-space: nowrap; }
+}

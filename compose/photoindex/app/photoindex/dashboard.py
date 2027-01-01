@@ -74,7 +74,7 @@ def parse_date(text):
 class Item:
     __slots__ = ("id", "path", "folder", "theme", "kind", "ext", "size", "md5", "hash_error", "verified_at",
                  "lat", "lon", "error_m", "place_by_hand", "place_from", "date", "zone", "date_by_hand", "camera", "duration", "turn",
-                 "vision", "faces", "maker", "pixels", "turn_by_hand", "moved_from", "_text")
+                 "vision", "faces", "maker", "pixels", "turn_by_hand", "moved_from", "_text", "when")
 
     def search_text(self):
         """Its folder (the one it is shown in) and name as the search compares them (search.py), made once."""
@@ -105,6 +105,7 @@ class Item:
             self.lat, self.lon, self.error_m, self.place_by_hand = row["gps_lat"], row["gps_lon"], row["gps_error_m"], False
             self.place_from = "file" if self.lat is not None else None
         text = row["set_date"] or row["side_date"] or row["date_taken"]
+        self.when = text  # as known: 2013-01-28T15:48:50, with a zone or not (gaps.py reads its time)
         self.date = parse_date(text)
         self.date_by_hand = bool((row["set_date"] or row["side_date"]) and self.date)
         self.zone = bool(row["set_zone"] if row["set_date"] else (row["date_offset"] or (text and ZONE.search(str(text).strip()))))

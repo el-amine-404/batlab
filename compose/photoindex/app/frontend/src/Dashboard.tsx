@@ -1,4 +1,4 @@
-import { Building2, CalendarDays, Copy, FileJson, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, LogOut, Map as MapIcon, MapPin, Menu, Monitor, Moon, Network, Sun, Trash2, User, Users, X, ChevronDown } from "lucide-react";
+import { Building2, CalendarDays, Copy, FileJson, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, LogOut, Map as MapIcon, MapPin, Menu, Monitor, Moon, Network, Sun, Trash2, User, Users, Wand2, X, ChevronDown } from "lucide-react";
 import { lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -17,6 +17,7 @@ const PeoplePage = lazy(() => import("@/cards/People").then((m) => ({ default: m
 const PlacesPage = lazy(() => import("@/components/Shown").then((m) => ({ default: m.PlacesPage })));
 const CirclePage = lazy(() => import("@/components/Orgs").then((m) => ({ default: m.CirclePage })));
 const OrganizationsPage = lazy(() => import("@/components/Orgs").then((m) => ({ default: m.OrganizationsPage })));
+const FillPage = lazy(() => import("@/components/Fill").then((m) => ({ default: m.FillPage })));
 const TrashPage = lazy(() => import("@/components/Trash").then((m) => ({ default: m.TrashPage })));
 const Duplicates = lazy(() => import("@/cards/Duplicates").then((m) => ({ default: m.Duplicates })));
 const MapCard = lazy(() => import("@/cards/MapCard").then((m) => ({ default: m.MapCard })));
@@ -46,17 +47,19 @@ const SECTIONS = [
   { href: "#/tree", label: "Family", icon: Network, hint: "The family tree" },
   { href: "#/my-places", label: "Places", icon: MapPin, hint: "Your places (homes, parks…) and the places photos show" },
   { href: "#/circles", label: "Organizations", icon: Building2, hint: "Schools, workplaces, clubs" },
+  { href: "#/fill", label: "Fill the gaps", icon: Wand2, hint: "Dates and places missing that the files round them say" },
   { href: "#health", label: "Health", icon: HeartPulse, hint: "Damaged, moved or unreadable files" },
   { href: "#/duplicates", label: "Duplicates", icon: Copy, hint: "Copies of the same photo" },
   { href: "#/trash", label: "Trash", icon: Trash2, hint: "Photos put in the trash: restore them, or empty it" },
 ];
 // The row on a wide screen: the pages used most; the others under More.
 const MAIN = ["#overview", "#/photos", "#map", "#time", "#/people", "#/my-places"];
-const MORE_GROUPS = [{ title: "Who", hrefs: ["#/tree", "#/circles"] }, { title: "Care", hrefs: ["#/duplicates", "#health", "#/trash"] }];
+const MORE_GROUPS = [{ title: "Who", hrefs: ["#/tree", "#/circles"] }, { title: "Tidy", hrefs: ["#/fill"] }, { title: "Care", hrefs: ["#/duplicates", "#health", "#/trash"] }];
 // The phone menu's groups.
 const GROUPS: { title: string; hrefs: string[] }[] = [
   { title: "The library", hrefs: ["#overview", "#/photos", "#map", "#time"] },
   { title: "Who and where", hrefs: ["#/people", "#/tree", "#/circles", "#/my-places"] },
+  { title: "Tidy", hrefs: ["#/fill"] },
   { title: "Care", hrefs: ["#/duplicates", "#health", "#/trash"] },
 ];
 const sectionOf = (hash: string) => (hash.startsWith("#/devices/") ? SECTIONS.find((x) => x.href === "#/photos") : hash.startsWith("#/places") ? SECTIONS.find((x) => x.href === "#/my-places") : null) ?? SECTIONS.find((x) => x.href.startsWith("#/") && (hash === x.href || hash.startsWith(`${x.href}/`) || hash.startsWith(`${x.href}?`)))
@@ -516,6 +519,14 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
         <Page fallback={<main className="wrap"><Skeleton height={560} /></main>}><FamilyPage path={hash} /></Page>
+      </>
+    );
+  }
+  if (hash.startsWith("#/fill")) {
+    return (
+      <>
+        <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
+        <Page fallback={PAGE_WAIT}><FillPage dark={dark} p={p} tab={hash.includes("tab=places") ? "places" : "dates"} /></Page>
       </>
     );
   }

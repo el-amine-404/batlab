@@ -337,6 +337,29 @@ pressed:
   sheet from the bottom, with Clear all and Show N files. The filters on are chips over the photos, each
   taken away with its ×. A computer has pages; a phone has Load more under the photos.
 
+### Fill the gaps (`#/fill`)
+
+The dates and places missing, worked out from what is round each file (`gaps.py`, `GET /gaps`), by how sure,
+each saying why. Every rule was tried on the files whose date or GPS is known, as if it were not (2027-01-01):
+
+| Fills | From | Tried | Level |
+|---|---|---|---|
+| Date | the file name with a time (`2013-01-28_15h-48m-50s`, `IMG_20130128_154850`) | 24,016 of 24,016 the same to 2 s | Sure |
+| Date | the file name with a day only (`IMG-20130128-WA0001`), set at noon | 692 of 692 the same day | Sure |
+| Date | every other dated photo of its folder on one day (2 or more), noon | 99.6 % the right day | Very likely |
+| Date | the folder's name, noon | 60 % the same day, 98 % within a week | Check each |
+| Place | the photos of its folder just before and after, 200 m apart at most, a day at most | 99.5 % within 150 m | Sure |
+| Place | a photo of its folder 10 minutes away at most | 97 % within 150 m | Very likely |
+| Place | the nearest photo of its folder, a day away at most | 55-83 % within 150 m | Check each |
+
+The place given is that photo's point (one set to a place of one's own gives that place); only an exact one is
+passed on (not one set to a town). Left out, measured: other folders' photos at the same time (80 % km away),
+the same phone in another folder (77 %), towns in folder names (almost none). On the library: 270 dates and
+1,202 places (306 sure, 162 very likely, 734 to check) of 503 files with no date and 17,351 with no place; the
+others are in folders where no photo has a place. Sure and very likely start ticked, Check each not; a folder's
+places show on a map (a tap ticks a spot). Set (`POST /gaps/fill`) is one change in the History; a date filled
+can bring a place (the file has a time then). Not these (`gap_dismissed`) keeps a suggestion from coming back.
+
 ### Fixing many at once, turning, folders, devices
 
 - **Picking** (Photos page): the box on a photo picks it, Shift picks every one between, X picks the one under the
