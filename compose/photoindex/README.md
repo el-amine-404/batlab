@@ -337,6 +337,16 @@ pressed:
   sheet from the bottom, with Clear all and Show N files. The filters on are chips over the photos, each
   taken away with its ×. A computer has pages; a phone has Load more under the photos.
 
+### Videos learn from videos
+
+A face named in a video (Faces in it, in the viewer) is then used for the other videos too: their faces are
+compared with the faces named in photos and in videos, and a guess that comes from a video says "like a video"
+(a face in a video, as small and as blurred, looks more like the same person in another video than in a photo).
+The list of videos someone is likely in is made again 20 s after a naming (5 s on lab2), not only at night. The
+photos' own suggestions stay on the faces named in photos. `photoindex measure-videos` measures it: each video with
+named faces guessed without its own names, from the photos only and from the photos and the other videos. On
+2027-01-01 no face was named in a video yet, so there is nothing to measure: run it once a few videos are named.
+
 ### Write into the files, before it runs (`#/write`)
 
 Step 7 itself waits to be asked for. This page says what it will do (`writeplan.py`, `GET /write-plan`; it

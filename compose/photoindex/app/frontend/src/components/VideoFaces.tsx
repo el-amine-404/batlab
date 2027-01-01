@@ -7,7 +7,8 @@ import { Problem } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 import { fmt } from "@/lib/hooks";
 
-export type Guess = { key: string; name: string; score: number };
+export type Guess = { key: string; name: string; score: number; from_video?: boolean };
+type Learnt = { photos: number; videos: number };
 /** One person in a video: the faces alike enough in different frames (or named to one person). */
 type Row = { faces: number[]; cover: number; at: number[]; key: string; name: string; stranger: boolean; like: Guess[] };
 export type Who = { key?: string; gramps?: string; name: string };
@@ -26,9 +27,11 @@ export function VideoFaces({ fileId, Picker, keyOf, onSaved }: {
   fileId: number; Picker: ComponentType<PickerProps>; keyOf: (who: Who) => Promise<string | undefined>; onSaved: (text: string) => void;
 }) {
   const [rows, setRows] = useState<Row[] | null>(null);
+  const [learnt, setLearnt] = useState<Learnt | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [shown, setShown] = useState(12);
-  const load = () => request<{ people: Row[] }>(`/videos/${fileId}/faces`).then((d) => setRows(d.people), () => setRows([]));
+  const load = () => request<{ people: Row[]; learnt?: Learnt }>(`/videos/${fileId}/faces`)
+    .then((d) => { setRows(d.people); setLearnt(d.learnt ?? null); }, () => setRows([]));
   useEffect(() => { setRows(null); setOpen(null); void load(); }, [fileId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!rows?.length) return null;
   const row = open !== null ? rows.find((r) => r.cover === open) : undefined;
@@ -51,14 +54,14 @@ export function VideoFaces({ fileId, Picker, keyOf, onSaved }: {
         ))}
       </ul>
       {rows.length > shown && <button type="button" className="btn small ghost" onClick={() => setShown(shown + 24)}>{fmt(rows.length - shown)} more seen in it</button>}
-      {row && <RowPanel key={row.cover} fileId={fileId} row={row} Picker={Picker} keyOf={keyOf} onCancel={() => setOpen(null)}
+      {row && <RowPanel key={row.cover} fileId={fileId} row={row} learnt={learnt} Picker={Picker} keyOf={keyOf} onCancel={() => setOpen(null)}
         onSaved={(text) => { setOpen(null); void load(); onSaved(text); }} />}
     </div>
   );
 }
 
-function RowPanel({ fileId, row, Picker, keyOf, onCancel, onSaved }: {
-  fileId: number; row: Row; Picker: ComponentType<PickerProps>; keyOf: (who: Who) => Promise<string | undefined>;
+function RowPanel({ fileId, row, learnt, Picker, keyOf, onCancel, onSaved }: {
+  fileId: number; row: Row; learnt: Learnt | null; Picker: ComponentType<PickerProps>; keyOf: (who: Who) => Promise<string | undefined>;
   onCancel: () => void; onSaved: (text: string) => void;
 }) {
   const [who, setWho] = useState<Who | null>(null);
@@ -87,7 +90,10 @@ function RowPanel({ fileId, row, Picker, keyOf, onCancel, onSaved }: {
       </div>
       <p className="sub">{row.name ? `${row.name}: ${faces(n)}, ${seen(row.at)}. Someone else? Say who.`
         : `${faces(n)} alike, ${seen(row.at)}. Check the faces are one person, then say who it is: all ${n === 1 ? "of it" : n === 2 ? "both" : `${n}`} are named.`}
-        {!row.key && row.like.length > 0 && " Below, the people named in your photos it is most like, and how alike: a guess, check by eye."}</p>
+        {!row.key && row.like.length > 0 && ` Below, the people named in your photos${learnt?.videos ? " and videos" : ""} it is most like, and how alike: a guess, check by eye.`}
+        {!row.key && row.like.some((l) => l.from_video) && " “Like a video”: most like their face named in another video."}</p>
+      {learnt && <p className="sub video-face-learnt">Guessed from {fmt(learnt.photos)} faces named in photos
+        {learnt.videos ? ` and ${fmt(learnt.videos)} in videos` : ""}. Each video named here helps with the others.</p>}
       <Picker like={row.like} who={who} setWho={setWho} />
       {problem && <Problem text={problem} />}
       <div className="add-face-do">

@@ -75,7 +75,7 @@ def serve(settings):
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     parser = argparse.ArgumentParser(prog="photoindex")
-    parser.add_argument("command", choices=["serve", "run", "status", "dupes", "borders", "people", "maybe"], nargs="?", default="serve")
+    parser.add_argument("command", choices=["serve", "run", "status", "dupes", "borders", "people", "maybe", "measure-videos"], nargs="?", default="serve")
     parser.add_argument("folder", nargs="?", default="")
     args = parser.parse_args(argv)
     settings = config.load()
@@ -89,6 +89,9 @@ def main(argv=None):
         from . import videopeople
         connection = db.connect(settings.database)
         print(json.dumps({"groups": people.cluster(connection, log=log), "videos": videopeople.refresh(connection, log=log)}, indent=2))
+    elif args.command == "measure-videos":
+        from . import videopeople
+        print(json.dumps(videopeople.measure(db.connect(settings.database)), indent=2))
     elif args.command == "maybe":
         from . import addfaces, thermal
         if not args.folder:

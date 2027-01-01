@@ -2252,7 +2252,7 @@ def create_app(settings, schedule=True) -> FastAPI:
         found = people_call(lambda c: videopeople.faces_in(c, file_id))
         if found is None:
             raise HTTPException(404, "No such video.")
-        return {"people": found}
+        return {"people": found, "learnt": people_call(videopeople.learnt_from)}
 
     @api.post("/videos/{file_id}/faces", tags=["People"])
     def video_faces_say(file_id: int, body: dict, who=Depends(gate.principal)):
@@ -2274,7 +2274,10 @@ def create_app(settings, schedule=True) -> FastAPI:
             if body.get("not_a_face"):
                 return people.remove(c, f"f{ids[0]}", ids, who.name, not_a_face=True)
             return people.set_faces(c, ids, person, who.name, str(body.get("name") or ""))
-        return done(people_call(work))
+        out = done(people_call(work))
+        # The other videos are then guessed from these faces too: video_likely made again shortly (5 s).
+        videopeople.soon(lambda: connection(job=True), log=log)
+        return out
 
     @api.post("/photos/{file_id}/faces", tags=["People"])
     def photo_face_add(file_id: int, body: dict, who=Depends(gate.principal)):

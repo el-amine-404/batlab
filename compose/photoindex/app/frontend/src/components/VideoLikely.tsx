@@ -26,7 +26,7 @@ export function VideoLikelyChips({ fileId, likely, onDone }: { fileId: number; l
   };
   return (
     <div className="video-likely" role="group" aria-label="Likely in this video">
-      <span className="sub">Likely in it, from their faces in the photos:</span>
+      <span className="sub">Likely in it, from their faces named elsewhere:</span>
       {likely.map((x) => (
         <span key={x.key} className="video-likely-one" title={`Their face in ${frames(x.frames)} of this video (${Math.round(x.best * 100)}% alike at best)`}>
           <a href={`#/people/${x.key}`}>{x.name || "someone not named"}</a><span className="sub">{frames(x.frames)}</span>

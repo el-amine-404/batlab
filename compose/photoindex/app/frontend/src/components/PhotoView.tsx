@@ -20,7 +20,7 @@ export const FILTER_TEXT = "A filter or effect changed how this photo looks (lik
 type InPhoto = { file_id: number; path: string; camera?: string; kind?: "photo" | "video"; duration?: number | null; faces: Face[]; turn?: number; said?: { key: string; name: string }[]; likely?: Likely[]; shown?: Shown[]; width: number | null; height: number | null;
   filter?: { filtered: boolean; found: boolean; by_hand: number | null }; gps?: { from: string; error_m: number | null } | null };
 type Named = { key: string; name: string; faces: number[] };
-type Look = { face: { box: Box; score: number; picture: string } | null; same: { id: number; name: string } | null; like: { key: string; name: string; score: number }[] };
+type Look = { face: { box: Box; score: number; picture: string } | null; same: { id: number; name: string } | null; like: { key: string; name: string; score: number; from_video?: boolean }[] };
 type Kind = "face" | "unseen";
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
 const ADDED: Record<string, string> = { hand: "drawn by hand", maybe: "from the maybe list", unseen: "face not visible", box: "kept as drawn" };
@@ -908,8 +908,9 @@ function WhoPicker({ named, like, who, setWho, required, scores }: {
           {like?.length === 0 && <span className="sub">No one named looks like this face.</span>}
           {(like ?? []).map((l) => {
             const p = named?.find((n) => n.key === l.key);
-            return <button key={l.key} className="btn small" onClick={() => setWho({ key: l.key, name: l.name })} title={`${Math.round(l.score * 100)}% alike, by the closest of their faces`}>
-              {p?.faces[0] !== undefined && <img src={faceSrc(p.faces[0])} alt="" width={22} height={22} />}{scores ? `Maybe ${l.name} · ${Math.round(l.score * 100)}%` : `Looks like ${l.name}`}</button>;
+            return <button key={l.key} className="btn small" onClick={() => setWho({ key: l.key, name: l.name })} title={`${Math.round(l.score * 100)}% alike, by the closest of their faces${l.from_video ? ": one named in another video" : ""}`}>
+              {p?.faces[0] !== undefined && <img src={faceSrc(p.faces[0])} alt="" width={22} height={22} />}{scores ? `Maybe ${l.name} · ${Math.round(l.score * 100)}%` : `Looks like ${l.name}`}
+              {l.from_video && <span className="sub"> · like a video</span>}</button>;
           })}
         </div>
       )}

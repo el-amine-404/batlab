@@ -8,9 +8,17 @@ fixes.add_people: in the History), no keeps them from being suggested for it aga
 
 Measured on the library (2026-12-31): a named photo face matched so with the named faces of other folders is the
 right person 99.9 % of the time; video frames, smaller and blurred, are not measured (none was named): an answer
-decides. Made again in the nightly run when a face was named, taken or added since (signature)."""
+decides. Made again in the nightly run when a face was named, taken or added since (signature), and a little
+after faces are named in a video (soon()).
+
+The faces named in a video (by hand, in the viewer: people.set_faces) count too, for the other videos: the same
+person in a video looks more like their face in another video (as small, as blurred) than in a photo. Only for
+videos: the photos' suggestions (people.py) stay on the faces named in photos. How much it helps is measured with
+`photoindex measure-videos` (measure(): each video with named faces guessed without its own, from the photos only
+and from the photos and the other videos); on 2027-01-01 no face was named in a video yet."""
 
 import collections
+import threading
 import time
 
 import numpy as np
@@ -56,24 +64,39 @@ _NAMED = """
           AND fa.vector IS NOT NULL AND length(fa.vector) = 1024
           AND NOT EXISTS (SELECT 1 FROM photo_filter pf WHERE pf.file_id = fa.file_id AND COALESCE(pf.by_hand, pf.found) = 1)
         """
+# The faces named in videos (only by hand: no video face is named otherwise).
+_NAMED_VIDEO = """
+        SELECT fa.person_id, fa.vector, fa.file_id, 1 AS in_video FROM faces fa JOIN files f ON f.id = fa.file_id
+        WHERE f.present = 1 AND f.kind = 'video' AND fa.t >= 0 AND fa.person_id IS NOT NULL
+          AND fa.vector IS NOT NULL AND length(fa.vector) = 1024
+        """
 _kept = {"sign": None, "value": None}
 
 
+def named_faces(connection):
+    """The faces named in photos and in videos: [row(person_id, vector)], and how many of each {photos, videos}."""
+    photos = connection.execute(_NAMED).fetchall()
+    videos = connection.execute(_NAMED_VIDEO).fetchall()
+    return photos + videos, {"photos": len(photos), "videos": len(videos)}
+
+
 def _references(connection):
-    """(vectors, starts, person ids) of the faces named in the photos, sorted by person (starts: where each
-    person's begin), read again only after a change of names (the History) or of the filtered photos (0.4 s for
-    26,000 faces, about 100 MB kept)."""
+    """(vectors, starts, person ids, counts) of the faces named in the photos and the videos, sorted by person
+    (starts: where each person's begin), read again only after a change of names (the History) or of the
+    filtered photos (0.4 s for 26,000 faces, about 100 MB kept)."""
     from . import filtered
     filtered.ensure(connection)
     sign = connection.execute("SELECT (SELECT COALESCE(MAX(id), 0) FROM people_changes), (SELECT COALESCE(MAX(id), 0) FROM faces), "
                               "(SELECT COUNT(*) FROM photo_filter), (SELECT COALESCE(MAX(rowid), 0) FROM photo_filter)").fetchone()
     sign = (connection.execute("PRAGMA database_list").fetchone()[2], *sign)  # the file too: tests open many
     if _kept["sign"] != sign:
-        named = sorted(connection.execute(_NAMED).fetchall(), key=lambda r: r["person_id"])
+        named, counts = named_faces(connection)
+        named = sorted(named, key=lambda r: r["person_id"])
         if named:
             who = np.array([r["person_id"] for r in named])
             starts = np.flatnonzero(np.r_[True, who[1:] != who[:-1]])
-            _kept["value"] = (_vectors(named), starts, who[starts])
+            in_video = np.array([r["in_video"] if "in_video" in r.keys() else 0 for r in named], bool)
+            _kept["value"] = (_vectors(named), starts, who[starts], counts, in_video)
         else:
             _kept["value"] = None
         _kept["sign"] = sign
@@ -131,12 +154,14 @@ def faces_in(connection, file_id):
         if refs is not None and not first["person_id"]:
             column = sims[members].max(0)  # each named face: how alike its closest face here is
             best = np.maximum.reduceat(column, refs[1])  # each person: their most alike face
-            top = [(int(refs[2][j]), float(best[j])) for j in np.argsort(-best)[:3] if best[j] >= GUESS_FROM]
-            for pid, _ in top:
+            in_video = np.maximum.reduceat(np.where(refs[4], column, -1.0), refs[1]) >= best - 1e-6  # ...named in a video
+            top = [(int(refs[2][j]), float(best[j]), bool(in_video[j])) for j in np.argsort(-best)[:3] if best[j] >= GUESS_FROM]
+            for pid, _, _ in top:
                 if pid not in names:
                     found = connection.execute("SELECT name FROM people WHERE id = ?", (pid,)).fetchone()
                     names[pid] = found["name"] if found else ""
-            like = [{"key": f"p{pid}", "name": names[pid], "score": round(score, 2)} for pid, score in top if names[pid]]
+            like = [{"key": f"p{pid}", "name": names[pid], "score": round(score, 2), "from_video": video}
+                    for pid, score, video in top if names[pid]]
         ordered = sorted(members, key=lambda m: -(rows[m]["size_px"] or 0))
         out.append({"faces": [rows[m]["id"] for m in ordered], "cover": rows[ordered[0]]["id"],
                     "at": sorted({rows[m]["t"] for m in members}),
@@ -157,7 +182,7 @@ def refresh(connection, gate=None, should_stop=None, log=None, force=True):
     if not force and db.same_input(connection, "video_people", sign):
         return {"unchanged": 1}
     started = time.monotonic()
-    named = connection.execute(_NAMED).fetchall()
+    named, _ = named_faces(connection)
     frames = connection.execute(f"""
         SELECT fa.file_id, fa.vector FROM faces fa JOIN files f ON f.id = fa.file_id
         WHERE f.present = 1 AND (f.kind = 'video' OR fa.t >= 0) AND fa.person_id IS NULL
@@ -247,3 +272,71 @@ def answer(connection, file_ids, person_key, yes, by):
         connection.executemany("INSERT OR REPLACE INTO video_marks (file_id, person_id, at, by_whom) VALUES (?, ?, ?, ?)",
                                [(f, int(person_key[1:]), now, by) for f in ids])
     return None
+
+
+def learnt_from(connection):
+    """How many named faces the guesses are made from: {photos, videos}."""
+    refs = _references(connection)
+    return refs[3] if refs is not None else {"photos": 0, "videos": 0}
+
+
+def measure(connection, cuts=(0.4, 0.5, 0.6)):
+    """How well a video's faces are guessed, each video with named faces guessed without its own names: from the
+    photos only, and from the photos and the other videos. {videos, faces, photos: {...}, with_videos: {...}},
+    each {right (top guess), by cut: {shown, right}}."""
+    photos = connection.execute(_NAMED).fetchall()
+    videos = connection.execute(_NAMED_VIDEO).fetchall()
+    if not videos or not photos:
+        return {"videos": len({r["file_id"] for r in videos}), "faces": len(videos), "note": "nothing to measure yet"}
+    P, pw = _vectors(photos), np.array([r["person_id"] for r in photos])
+    V, vw, vf = _vectors(videos), np.array([r["person_id"] for r in videos]), np.array([r["file_id"] for r in videos])
+
+    def top(q, refs, who):
+        sims = q @ refs.T
+        order = np.argsort(who, kind="stable")
+        starts = np.flatnonzero(np.r_[True, who[order][1:] != who[order][:-1]])
+        best = np.maximum.reduceat(sims[:, order], starts, axis=1)
+        k = best.argmax(1)
+        return who[order][starts][k], best[np.arange(len(q)), k]
+
+    got = {"photos": ([], []), "with_videos": ([], [])}
+    for vid in sorted(set(vf.tolist())):
+        mine = vf == vid
+        for name, (refs, who) in (("photos", (P, pw)), ("with_videos", (np.vstack([P, V[~mine]]), np.r_[pw, vw[~mine]]))):
+            person, score = top(V[mine], refs, who)
+            got[name][0].extend((person == vw[mine]).tolist())
+            got[name][1].extend(score.tolist())
+    out = {"videos": len(set(vf.tolist())), "faces": len(videos)}
+    for name, (right, score) in got.items():
+        right, score = np.array(right), np.array(score)
+        out[name] = {"right": round(float(right.mean()), 3),
+                     "by_cut": {str(c): {"shown": round(float((score >= c).mean()), 3),
+                                         "right": round(float(right[score >= c].mean()), 3) if (score >= c).any() else None} for c in cuts}}
+    return out
+
+
+_soon = {"timer": None, "lock": threading.Lock()}
+
+
+def soon(connect, delay=20, log=None):
+    """Makes video_likely again a little after faces were named in a video (several namings: once), in a thread,
+    so the other videos are suggested from them at once rather than after the night's run (5 s on lab2)."""
+    def work():
+        with _soon["lock"]:
+            _soon["timer"] = None
+        c = None
+        try:
+            c = connect()
+            refresh(c, force=False, log=log)
+        except Exception:  # noqa: BLE001 - the night's run does it again
+            if log:
+                log.exception("videos' people, after a naming")
+        finally:
+            if c is not None:
+                c.close()
+    with _soon["lock"]:
+        if _soon["timer"] is not None:
+            _soon["timer"].cancel()
+        _soon["timer"] = threading.Timer(delay, work)
+        _soon["timer"].daemon = True
+        _soon["timer"].start()

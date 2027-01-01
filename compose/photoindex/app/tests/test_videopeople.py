@@ -107,6 +107,32 @@ class VideoPeopleTest(unittest.TestCase):
         people.undo(self.c, key.change, "me")
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM faces WHERE file_id = ? AND person_id IS NOT NULL", (video,)).fetchone()[0], 0)
 
+    def test_faces_named_in_one_video_help_guess_the_others(self):
+        # Karim named in a photo (one direction); in videos he looks otherwise (smaller, blurred: another direction).
+        self.face(add(self.c, "a/2020-01-01_TESTVILLE/k.jpg"), vector(0, 0.01, 1), person=1)
+        seen = np.zeros(512, np.float32)
+        seen[0], seen[5] = 0.3, 1.0
+        blurred = lambda seed: (seen / np.linalg.norm(seen) + np.random.default_rng(seed).normal(scale=0.01, size=512)).astype(np.float16).tobytes()  # noqa: E731
+        first = add(self.c, "a/2020-01-01_TESTVILLE/v1.mp4", kind="video")
+        other = add(self.c, "a/2020-01-01_TESTVILLE/v2.mp4", kind="video")
+        for t in range(2):
+            self.face(first, blurred(10 + t), t=float(t))
+            self.face(other, blurred(20 + t), t=float(t))
+        self.assertEqual(videopeople.refresh(self.c)["videos"], 0)  # 0.29 alike his photo: no guess
+        self.assertEqual(videopeople.faces_in(self.c, other)[0]["like"], [])
+        self.assertEqual(videopeople.learnt_from(self.c), {"photos": 1, "videos": 0})
+        self.assertEqual(videopeople.measure(self.c)["note"], "nothing to measure yet")
+        rows = videopeople.faces_in(self.c, first)
+        people.set_faces(self.c, rows[0]["faces"], "p1", "me")
+        # Named in the first video: the second is guessed from those faces, and said so.
+        self.assertEqual(videopeople.learnt_from(self.c), {"photos": 1, "videos": 2})
+        like = videopeople.faces_in(self.c, other)[0]["like"]
+        self.assertEqual((like[0]["key"], like[0]["from_video"]), ("p1", True))
+        self.assertEqual([x["key"] for x in (videopeople.refresh(self.c, force=False) and videopeople.of_video(self.c, other))], ["p1"])
+        got = videopeople.measure(self.c)
+        self.assertEqual((got["videos"], got["faces"], got["photos"]["right"], got["with_videos"]["right"]), (1, 2, 1.0, 1.0))
+        self.assertEqual(got["photos"]["by_cut"]["0.4"]["shown"], 0.0)  # from the photos only: no guess shown
+
     def test_a_video_s_face_is_cut_from_its_own_frame(self):
         from unittest import mock
         from PIL import Image
