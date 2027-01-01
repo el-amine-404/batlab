@@ -27,7 +27,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
+from . import words, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -338,17 +338,51 @@ def create_app(settings, schedule=True) -> FastAPI:
             raise HTTPException(422, "kind is all, photos or videos.")
         return snap().spot_files(lon, lat, precision, kind, max(offset, 0), min(max(limit, 1), 200))
 
+    word_search = words.Search(lambda: models.Words(settings.models, 2), lambda: connection())
+
+    def by_words(text, loose=False):
+        """words.Found for the words, or a 503 saying why there is none (the text model not there)."""
+        try:
+            return word_search.find(text, words.LOOSE if loose else words.LIKELY)
+        except models.Missing as error:
+            raise HTTPException(503, f"Search by what photos show is not set up: {error}.") from error
+
+    @api.get("/search/shows", tags=["Library"])
+    def search_shows(q: str = "", folder: str = "", warm: bool = False):
+        """How many photos and videos show what the words say (SigLIP 2, words.py), everywhere and in this folder,
+        and how many are described yet, for the search box. warm: only load the model (aside), for what is typed next."""
+        if warm:
+            word_search.warm()
+            return {"words": "", "everywhere": 0, "here": None, "described": word_search.described()}
+        found = by_words(q)
+        if found is None:
+            return {"words": "", "everywhere": 0, "here": None, "described": word_search.described()}
+        folder = folder.strip("/")
+        here = None
+        if folder:
+            inside = folder + "/"
+            here = sum(1 for i in snap().items if i.id in found.score and (i.folder == folder or i.folder.startswith(inside)))
+        return {"words": found.text, "everywhere": len(found.score), "here": here, "described": word_search.described()}
+
     @api.get("/library/files", tags=["Library"])
     def library_files(request: Request, folder: str = "", deep: bool = True, q: str = "", people_keys: str = Query("", alias="people"),
                       year: int | None = None, sort: str = "date", offset: int = 0, limit: int = 120, camera: str = "",
-                      ids: str = "", people_any: bool = Query(False, alias="any"), shows: int | None = None, at: str = ""):
+                      ids: str = "", people_any: bool = Query(False, alias="any"), shows: int | None = None, at: str = "",
+                      look: str = "", loose: bool = False):
         """Every photo and video with what is known of it, filtered: facets as params, values comma separated
         (place=none,5km&faces=to_name; see browse.FACETS), a folder (and the ones in it, unless deep=false),
         words of the folder and name (search.py), people who are all in it (p1,p7), a year, a place it shows
         (shows: its id), a place found where they were taken (at: p12, a saved place; g35.12345,-5.12345, a group not
-        saved). Each facet value comes with its count. limit=0: only {total, ids} of them all, to pick them all."""
+        saved), what they show (look: words, words.py; the closest first unless sorted otherwise; loose: the less
+        alike too). Each facet value
+        comes with its count. limit=0: only {total, ids} of them all, to pick them all."""
         if sort not in browse.SORTS:
             raise HTTPException(422, f"sort is one of {', '.join(browse.SORTS)}.")
+        found = by_words(look, loose) if look.strip() else None
+        if found and "sort" not in request.query_params:
+            sort = "match"
+        if sort == "match" and not found:
+            sort = "date"
         s = snap()
         c = connection()
         try:
@@ -365,7 +399,7 @@ def create_app(settings, schedule=True) -> FastAPI:
             only = there if only is None else only & there
         out = browse.find(s, x, browse.parse(request.query_params), folder, deep, q[:200],
                           [k for k in people_keys.split(",") if k][:10], year, sort, max(offset, 0), 0 if limit == 0 else min(max(limit, 1), 500),
-                          camera[:120], only, people_any)
+                          camera[:120], only, people_any, found)
         return Response(dashboard.dumps(out).encode(), media_type="application/json")
 
     kept_search = guard.Kept(lambda: search.Index(snap()), 3600, key=lambda: id(snap()))

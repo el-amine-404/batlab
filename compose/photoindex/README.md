@@ -360,6 +360,32 @@ others are in folders where no photo has a place. Sure and very likely start tic
 places show on a map (a tap ticks a spot). Set (`POST /gaps/fill`) is one change in the History; a date filled
 can bring a place (the file has a time then). Not these (`gap_dismissed`) keeps a suggestion from coming back.
 
+### Search by what photos show
+
+Typing in the Photos page's search box offers, after the names, "Photos that show …" with its count: the photos
+and videos whose look is close to the words (`words.py`, `GET /search/shows`, then `look=` on `/library/files`),
+the closest first ("Best match"), with every other filter (a person, a folder, a year) on top. All on lab2: each
+file is described once by SigLIP 2's picture half (768 numbers, table `looks`) from its small picture, in the
+nightly run for new or changed files; the words by its text half (`siglip2_base_256_text.onnx`, exported
+2027-01-01, the same numbers as the original to 0.99999994; 1.1 GB, loaded when the search box is first used and
+let go after 10 minutes unused). A search costs 5 ms for 25,000 files once the words are described (0.2 s).
+
+How alike counts, measured by eye on 3,232 of the library's photos and 14 searches (2027-01-01):
+
+| How alike (cosine) | Show what was asked | |
+|---|---|---|
+| 0.10 and more | nearly all (wedding 10 of 10, beach 10 of 10, cake 8 of 8, baby 10 of 10) | shown |
+| 0.08 to 0.10 | about 3 in 4 (cake 7 of 8, car 8 of 10, wedding 7 of 10, baby 5 of 10) | shown |
+| 0.065 to 0.08 | about 4 in 10 | with "Show less alike ones too" |
+
+French works as well as English ("la plage" found more beaches than "a beach with the sea"), Arabic a little
+less well. Words for what no photo shows still bring the closest look-alikes ("snow": white clouds).
+
+The library's photos were first described on the laptop from its own 256 px thumbnails (Dolphin's, matched to the
+files by name and size: 25,284 of 25,285), as SigLIP 2 reads 256 px: the same photos described there and on lab2
+are 0.94 alike (0.88 at least), a search's scores 0.005 apart. Videos (Dolphin shows another frame) and new files
+are described on lab2.
+
 ### Fixing many at once, turning, folders, devices
 
 - **Picking** (Photos page): the box on a photo picks it, Shift picks every one between, X picks the one under the
@@ -744,4 +770,5 @@ The page (`app/frontend`): React, Vite and ECharts, built in the image.
 - `faces`: box, landmarks, score, size and ArcFace vector; `person_id` later.
 - `similar`: candidate pairs: exact, same-picture, copy, similar-shot,
   look-alike, video-copy, video-overlap, filtered-copy.
-- `photo_filter`, `gps_set`, `circles`, `circle_members`, `circle_different`, `person_links`, `official_schools`, `video_likely`, `video_marks`: above.
+- `photo_filter`, `gps_set`, `circles`, `circle_members`, `circle_different`, `person_links`, `official_schools`, `video_likely`, `video_marks`, `gap_dismissed`: above.
+- `looks`: per photo or video, SigLIP 2's description (768 float16, of length 1) and the data_md5 it was made from (search by what photos show).

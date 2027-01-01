@@ -1,5 +1,5 @@
 import "@/styles/photos.css";
-import { Check, Play, Maximize2, ArrowDownUp, Calendar, Camera, CheckSquare, ChevronDown, ChevronRight, Folder, RotateCcw, CircleHelp, Columns3, FolderOpen, SlidersHorizontal, Image as ImageIcon, LayoutGrid, Landmark, List, MapPin, RotateCw, ScanFace, Search, Sparkles, UserRound, Users, X } from "lucide-react";
+import { Check, Play, Maximize2, ArrowDownUp, Calendar, Camera, CheckSquare, ChevronDown, ChevronRight, Folder, RotateCcw, CircleHelp, Columns3, FolderOpen, SlidersHorizontal, Image as ImageIcon, LayoutGrid, Landmark, List, MapPin, RotateCw, ScanFace, ScanSearch, Search, Sparkles, UserRound, Users, X } from "lucide-react";
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { BulkBar, usePicked } from "@/components/Bulk";
@@ -84,7 +84,7 @@ export function PhotosPage({ path }: { path: string }) {
   if (onlyPicked) api.set("ids", [...picked].join(",") || "0");
   api.set("offset", String(page * size));
   api.set("limit", String(size));
-  const { data, error, reload } = useData<Found>(`/library/files?${api.toString()}`, 300_000);
+  const { data, error, reload, fresh } = useData<Found>(`/library/files?${api.toString()}`, 300_000);
   // "Load more" (on phones, in place of page numbers): the next pages, added under this one; gone when the
   // filters or the page change.
   const [more, setMore] = useState<{ key: string; files: File[] }>({ key: "", files: [] });
@@ -129,7 +129,9 @@ export function PhotosPage({ path }: { path: string }) {
   const shows = q.get("shows") ?? "";
   const showsPlace = useData<{ name: string }>(shows ? `/shown/${shows}` : null, 3_600_000).data;
   const at = q.get("at") ?? "";
-  const any = chosen.length > 0 || !!folder || people.length > 0 || !!q.get("q") || !!q.get("year") || !!camera || onlyPicked || !!shows || !!at;
+  const look = q.get("look") ?? "";
+  const sort = q.get("sort") ?? (look ? "match" : "date");
+  const any = chosen.length > 0 || !!folder || people.length > 0 || !!q.get("q") || !!q.get("year") || !!camera || onlyPicked || !!shows || !!at || !!look;
   const files = useMemo(() => [...(data?.files ?? []), ...added], [data, added]);
   const steps = useMemo(() => files.map((f) => ({ file_id: f.id })), [files]);
   const top = useRef<HTMLDivElement>(null);
@@ -220,8 +222,9 @@ export function PhotosPage({ path }: { path: string }) {
           </aside>}
           <div className="photos-main">
         <div className="photos-tools" role="search">
-          <SearchBox value={q.get("q") ?? ""} folder={folder} onClear={() => setWords("")} onPick={(p) => {
+          <SearchBox value={q.get("q") ?? q.get("look") ?? ""} folder={folder} onClear={() => setWords("")} onPick={(p) => {
             if (p.kind === "files") set({ q: p.words, folder: p.everywhere ? null : folder || null });
+            else if (p.kind === "look") set({ look: p.words, loose: null, q: null, sort: null, folder: p.everywhere ? null : folder || null });
             else if (p.kind === "folder") set({ folder: p.path, q: null });
             else if (p.kind === "person") set({ people: [...new Set([...people, p.key])].join(","), q: null });
             else set({ shows: String(p.id), q: null });
@@ -230,9 +233,10 @@ export function PhotosPage({ path }: { path: string }) {
         <div className="photos-bar">
           <button type="button" className="btn photos-filters-btn" onClick={() => setSheet(true)} aria-haspopup="dialog">
             <SlidersHorizontal size={16} aria-hidden />Filters{chosen.length ? <span className="count-badge">{chosen.length}</span> : null}</button>
-          <span className="photos-count" aria-live="polite">{data ? <><b>{fmt(data.total)}</b> {data.total === 1 ? "file" : "files"}{any ? " match" : ""}</> : "…"}</span>
+          <span className="photos-count" aria-live="polite">{data && fresh ? <><b>{fmt(data.total)}</b> {data.total === 1 ? "file" : "files"}{any ? " match" : ""}</> : look ? "Looking at the photos…" : "…"}</span>
           <label className="ppl-select photos-sort" title="The order of the photos"><ArrowDownUp size={16} aria-hidden /><span className="sr-only">Sort</span>
-            <select value={q.get("sort") ?? "date"} onChange={(e) => set({ sort: e.target.value === "date" ? null : e.target.value })} aria-label="Sort">
+            <select value={sort} onChange={(e) => set({ sort: e.target.value === (look ? "match" : "date") ? null : e.target.value })} aria-label="Sort">
+              {look && <option value="match">Best match</option>}
               {SORTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
             </select></label>
           <span className="photos-view">
@@ -243,8 +247,10 @@ export function PhotosPage({ path }: { path: string }) {
             </span>
           </span>
         </div>
-        {(chosen.length > 0 || people.length > 0 || folder || q.get("q") || camera || onlyPicked || shows || at) && (
+        {(chosen.length > 0 || people.length > 0 || folder || q.get("q") || camera || onlyPicked || shows || at || look) && (
           <ul className="photos-chosen" aria-label="Filters on">
+            {look && <li className="chosen-chip" title="Found by what is in them (SigLIP 2, on lab2), the closest first"><ScanSearch size={14} aria-hidden />Shows “{look}”{q.get("loose") ? ", less alike too" : ""}
+              <button type="button" className="icon-btn" onClick={() => set({ look: null, loose: null, sort: sort === "match" ? null : q.get("sort") })} aria-label={`Not only what shows “${look}”`} title="Show them all"><X size={14} /></button></li>}
             {q.get("q") && <li className="chosen-chip"><Search size={14} aria-hidden />“{q.get("q")}”
               <button type="button" className="icon-btn" onClick={() => setWords("")} aria-label="Clear the search"><X size={14} /></button></li>}
             {at && <li className="chosen-chip"><MapPin size={14} aria-hidden />Taken at {q.get("atname") || "a spot"}
@@ -282,7 +288,10 @@ export function PhotosPage({ path }: { path: string }) {
             </div>
           );
         })()}
-        {data && files.length === 0 && <p className="empty">No photo or video is so. Take a filter away above.</p>}
+        {data && files.length === 0 && (look
+          ? <p className="empty">No photo or video shows “{look}” clearly enough{any && (chosen.length || people.length || folder || camera || shows || at) ? " with the other filters on" : ""}. Try other words: what you would see in it (“a cake with candles”, “snow on a mountain”).
+            {!q.get("loose") && <button type="button" className="btn" onClick={() => set({ loose: "1" }, true)}><ScanSearch size={16} aria-hidden />Show the less alike ones</button>}</p>
+          : <p className="empty">No photo or video is so. Take a filter away above.</p>)}
         {data && view === "grid" && (
           <ul ref={setPickArea} className={`photo-grid${picked.size ? " photos-picking" : ""}`}>
             {files.map((f, i) => <GridCard key={f.id} rank={i} f={f} on={picked.has(f.id)} picking={picked.size > 0} turn={turnOf(f)} labels={labels} acts={cardActs} />)}
@@ -305,6 +314,12 @@ export function PhotosPage({ path }: { path: string }) {
               {loading ? "Loading…" : `Load ${fmt(Math.min(size, data.total - shownCount))} more`}</button>}
             <div className="photos-pages"><Pager page={page} size={size} total={data.total} onPage={turn} label="Pages of photos" sizes={SIZES} onSize={(n) => { setSizeText(String(n)); set({ page: null }, true); }} unit="a page" /></div>
           </div>
+        )}
+        {data && look && files.length > 0 && shownCount >= data.total && (
+          <p className="photos-looser sub">
+            {q.get("loose") ? <>These include the less alike ones: about 4 in 10 of the last ones show it. <button type="button" className="link-btn" onClick={() => set({ loose: null })}>Only the closest</button></>
+              : <>The closest ones only: about 3 in 4 of the last ones show it. <button type="button" className="link-btn" onClick={() => set({ loose: "1" }, true)}>Show less alike ones too</button></>}
+          </p>
         )}
           </div>
         </div>

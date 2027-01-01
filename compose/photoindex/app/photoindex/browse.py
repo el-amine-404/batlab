@@ -41,7 +41,7 @@ FACETS = {
              ("ok", "Upright", "Upright faces, or no face to tell")],
     "shown": [("yes", "A place shown", "A monument or building it shows is said"), ("no", "Nothing shown said", "")],
 }
-SORTS = ("date", "date_desc", "name", "faces", "size")
+SORTS = ("date", "date_desc", "name", "faces", "size", "match")  # match: with shows (words), the closest first
 SIDEWAYS = 65  # degrees: a face turned more than this is lying, sideways or upside down
 GOOD_FACE = 0.6
 
@@ -201,20 +201,24 @@ def _values(item, x):
             "shown": "yes" if item.id in x.shown else "no"}
 
 
-def _row(item, values, x):
-    return {"id": item.id, "path": item.path, "name": item.path.rsplit("/", 1)[-1], "folder": item.folder,
+def _row(item, values, x, shows=None):
+    row = {"id": item.id, "path": item.path, "name": item.path.rsplit("/", 1)[-1], "folder": item.folder,
             "kind": item.kind, "date": "%04d-%02d-%02d" % item.date if item.date else None, "is": values,
             "error_m": item.error_m, "faces_n": x.faces[item.id], "to_name": x.to_name[item.id], "small_faces": x.small[item.id],
             "people": [{"key": f"p{p}", "name": x.names[p]} for p in x.people[item.id]],
             "size": item.size, "duration": round(item.duration) if item.duration else None, "camera": item.camera,
             "turn": item.turn, "moved_from": item.moved_from}
+    if shows:
+        row["match"] = round(shows.score[item.id], 3)
+    return row
 
 
 def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=None, sort="date", offset=0, limit=120,
-         camera="", ids=None, people_any=False):
+         camera="", ids=None, people_any=False, shows=None):
     """The files that pass every filter, a page of them, and each facet value's count among the files the other
     facets (and the folder, the words, the people, the year) leave. people: all of them in it (people_any: one of
-    them); "people" in the answer: how many of the files the other filters leave each person is in."""
+    them); "people" in the answer: how many of the files the other filters leave each person is in. shows: what
+    they show, found by words (words.Found): only those, and with sort "match" the closest first."""
     wanted = {k: set(v) for k, v in (wanted or {}).items() if k in FACETS and v}
     folder = folder.strip("/")
     camera = " ".join(str(camera or "").split()).lower()
@@ -222,13 +226,17 @@ def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=N
     people = [int(p[1:]) for p in people if p[1:].isdigit()]
     table = _table_for(snap, x)
     key = (tuple(sorted((k, frozenset(v)) for k, v in wanted.items())), folder, deep, tuple(words), tuple(people), year, sort,
-           camera, frozenset(ids) if ids is not None else None, bool(people_any))
+           camera, frozenset(ids) if ids is not None else None, bool(people_any), shows.key if shows else None)
+    if shows:
+        ids = set(shows.score) if ids is None else ids & set(shows.score)
     with _lock:
         answer = table.answers.get(key)
         if answer is not None:
             table.answers.move_to_end(key)
     if answer is None:
-        answer = _find(table, x, wanted, folder, deep, words, people, year, sort, camera, ids, people_any)
+        answer = _find(table, x, wanted, folder, deep, words, people, year, "date" if sort == "match" else sort, camera, ids, people_any)
+        if shows and sort == "match":
+            answer[0].sort(key=lambda row: -shows.score[row[0].id])
         with _lock:
             table.answers[key] = answer
             while len(table.answers) > ANSWERS_KEPT:
@@ -240,7 +248,7 @@ def find(snap, x, wanted=None, folder="", deep=True, words="", people=(), year=N
             "facets": [{"key": k, "values": [{"id": v, "label": label, "hint": hint, "count": counts[k][v]}
                                              for v, label, hint in FACETS[k]]} for k in FACETS],
             "people": [{"key": f"p{p}", "count": n} for p, n in with_whom.most_common()],
-            "files": [_row(item, values, x) for item, values in kept[offset:offset + limit]]}
+            "files": [_row(item, values, x, shows) for item, values in kept[offset:offset + limit]]}
 
 
 def _find(table, x, wanted, folder, deep, words, people, year, sort, camera, ids, people_any=False):

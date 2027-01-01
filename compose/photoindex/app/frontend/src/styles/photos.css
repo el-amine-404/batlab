@@ -100,6 +100,7 @@
 .photos-chosen .chosen-chip .sub { font-size: inherit; }
 .photos-foot { display: grid; justify-items: center; gap: var(--space-25); padding: var(--space-35) 0 var(--space-1); }
 .photos-shown { margin: 0; }
+.photos-looser { margin: var(--space-3) 0 0; text-align: center; }
 .photos-more { display: none; min-width: 220px; }
 .filter-sheet-shade { position: fixed; inset: 0; z-index: var(--layer-sheet-top); background: rgba(0,0,0,.5); display: flex; align-items: flex-end; }
 .filter-sheet { width: 100%; max-height: 88dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--card); border-radius: var(--radius-3xl) var(--radius-3xl) 0 0;
@@ -337,3 +338,4 @@ body.picking-band { cursor: crosshair; user-select: none; }
 .move-list .move-in { width: 15px; color: var(--muted); }
 .move-recent { display: flex; flex-wrap: wrap; gap: var(--space-15); align-items: center; }
 .move-here { display: grid; gap: var(--space-25); padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.photos-main .empty { gap: var(--space-3); align-content: center; }

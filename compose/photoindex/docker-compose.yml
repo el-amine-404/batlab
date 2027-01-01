@@ -39,6 +39,9 @@ services:
       - PHOTOINDEX_SHA_RECOGNISER=4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43
       # SigLIP 2's picture half (google/siglip2-base-patch16-256 exported to ONNX, 2026-12-31): where by its look.
       - PHOTOINDEX_SHA_LOOKS=bdf47a442e47536ba854822b13d9f02adfa3d81a7e6ddcf57b03ae6678185496
+      # Its text half and tokenizer (exported 2027-01-01): search by words (words.py).
+      - PHOTOINDEX_SHA_WORDS=bfab90c08c0f98e5d3aa7871c72651f57254d145a3da00cf933ff40b864be354
+      - PHOTOINDEX_SHA_TOKENIZER=cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322
       - BATLAB_NOTIFY_BASE=http://apprise:8000/notify
       # The family tree (tree.py): photoindex's own user in Gramps Web, role Editor, made 2026-12-28. Without
       # the password the People page works as before, with no family tree.

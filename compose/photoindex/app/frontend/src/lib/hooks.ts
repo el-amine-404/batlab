@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import { ApiError, RETRY, request } from "./api";
 
@@ -8,12 +8,21 @@ export const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)")
 export function useData<T>(path: string | null, every = 60_000) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Which path the data shown is of: a slow answer to an older path is not shown over a newer one, and
+  // `fresh` says whether what is shown is of the path asked now (false while a new one is on its way).
+  const [of, setOf] = useState<string | null>(null);
+  const asked = useRef(path);
+  asked.current = path;
   const load = useCallback(async () => {
     if (!path) return;
     try {
-      setData(await request<T>(path));
+      const got = await request<T>(path);
+      if (asked.current !== path) return;
+      setData(got);
+      setOf(path);
       setError(null);
     } catch (caught) {
+      if (asked.current !== path) return;
       setError(caught instanceof ApiError ? caught.message : "Something went wrong.");
     }
   }, [path]);
@@ -25,7 +34,7 @@ export function useData<T>(path: string | null, every = 60_000) {
     window.addEventListener("online", load);
     return () => { window.clearInterval(timer); window.removeEventListener(RETRY, load); window.removeEventListener("online", load); };
   }, [load, every]);
-  return { data, error, reload: load };
+  return { data, error, reload: load, fresh: of === path };
 }
 
 export type Theme = "system" | "light" | "dark";

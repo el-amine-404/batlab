@@ -19,6 +19,8 @@ FILES = {
     "detector": ("buffalo_l/detection.onnx", os.environ.get("PHOTOINDEX_SHA_DETECTOR", "")),
     "recogniser": ("buffalo_l/recognition.onnx", os.environ.get("PHOTOINDEX_SHA_RECOGNISER", "")),
     "looks": ("siglip2_base_256_vision.onnx", os.environ.get("PHOTOINDEX_SHA_LOOKS", "")),
+    "words": ("siglip2_base_256_text.onnx", os.environ.get("PHOTOINDEX_SHA_WORDS", "")),
+    "tokenizer": ("siglip2_tokenizer.json", os.environ.get("PHOTOINDEX_SHA_TOKENIZER", "")),
 }
 ARCFACE = np.array([[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655],
                     [70.7299, 92.2041]], dtype=np.float32)
@@ -83,6 +85,27 @@ class Looks:
         x = np.stack([np.asarray(i.convert("RGB").resize((self.SIZE, self.SIZE), resample=2), np.float32) for i in images])
         x = ((x / 255 - 0.5) / 0.5).transpose(0, 3, 1, 2)
         vectors = self.session.run(None, {"pixels": np.ascontiguousarray(x)})[0]
+        return (vectors / np.linalg.norm(vectors, axis=1, keepdims=True)).astype(np.float32)
+
+
+class Words:
+    """SigLIP 2's text half (the same model, exported to ONNX 2027-01-01: the same numbers as the original to
+    0.99999994): 768 numbers for a few words, close to those of the pictures they describe (Looks). Its
+    tokenizer is the model's own (Gemma's, 256,000 pieces), read with tokenizers; 64 pieces at most."""
+
+    LENGTH = 64
+
+    def __init__(self, folder, threads=2):
+        from tokenizers import Tokenizer
+        self.tokenizer = Tokenizer.from_file(path_of(folder, "tokenizer"))
+        self.tokenizer.enable_truncation(self.LENGTH)
+        self.tokenizer.enable_padding(length=self.LENGTH, pad_id=0)
+        self.session = session(path_of(folder, "words"), threads)
+
+    def describe(self, texts):
+        """[str] -> float32 [n, 768], each of length 1."""
+        ids = np.array([e.ids for e in self.tokenizer.encode_batch(list(texts))], np.int64)
+        vectors = self.session.run(None, {"input_ids": ids})[0]
         return (vectors / np.linalg.norm(vectors, axis=1, keepdims=True)).astype(np.float32)
 
 
