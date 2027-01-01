@@ -132,3 +132,22 @@ class Guesses(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Homes(unittest.TestCase):
+    def test_each_home_says_the_folders_it_guesses_and_two_at_once_are_a_clash_left_unguessed(self):
+        later = {**HOME, "id": 10, "name": "Home on Test Avenue", "details": {"whose": "ours", "since": "2015"}}
+        aunt = {**HOME, "id": 11, "name": "Aunt Lina's home", "details": {"whose": "family", "who": "Aunt Lina", "since": "2001", "until": "2003"}}
+        bare = {**HOME, "id": 12, "name": "Home with no years", "details": {"whose": "ours"}}
+        items = [item(1, "01_FAMILY/2012_A", date=(2012, 5, 1)), item(2, "01_FAMILY/2012_A", date=(2012, 5, 1)),
+                 item(3, "01_FAMILY/2015_B", date=(2015, 5, 1)), item(4, "01_FAMILY/2019_C", date=(2019, 5, 1))]
+        saved = [HOME, later, aunt, bare, CAPE]
+        made = folderplaces.cards(items, saved, towns=Towns(), town_name=town_name)
+        out = folderplaces.homes(items, saved, made, 2027)
+        by = {h["id"]: h for h in out["homes"]}
+        self.assertEqual([h["id"] for h in out["homes"]], [9, 10, 12, 11])  # yours by year, no years after, others last
+        self.assertEqual((by[9]["folders"], by[9]["files"]), (1, 2))  # 2012: only the first
+        self.assertEqual((by[10]["folders"], by[10]["since"], by[10]["until"]), (1, 2015, None))  # 2019: only the later one
+        self.assertEqual(out["clashes"], [{"from": 2015, "to": 2016, "homes": [9, 10]}])
+        self.assertEqual(out["unguessed"], {"folders": 1, "files": 1})  # 2015: both, which one?
+        self.assertEqual((out["first"], out["last"]), (2001, 2027))

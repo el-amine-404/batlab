@@ -4,6 +4,7 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 
 import { copyText } from "@/components/Actions";
 import { FoundPlaces, type Found } from "@/components/FoundPlaces";
+import { HomesPage } from "@/components/Homes";
 import { PlaceDetails } from "@/components/PlaceDetails";
 import { PlaceForm, type Place } from "@/components/PlaceForm";
 import { PlacesTabs } from "@/components/PlacesTabs";
@@ -31,7 +32,7 @@ function about(x: Place, kinds: Catalogue | null) {
 /** #/my-places: one's own places (homes, a beach, a hotel), each of a kind with its fields and an address read
  * from lab2's map, named by its kind's rule; grouped (Homes · Testville…) and shown on the map. A tap on one
  * shows it on the map; the pencil changes it. All can be taken away as a file and brought back. */
-export function MyPlacesPage({ dark, p, tab = "mine" }: { dark: boolean; p: Palette; tab?: "mine" | "found" }) {
+export function MyPlacesPage({ dark, p, tab = "mine" }: { dark: boolean; p: Palette; tab?: "mine" | "found" | "homes" }) {
   const [places, setPlaces] = useState<Place[] | null>(null);
   const [kinds, setKinds] = useState<Catalogue | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -52,6 +53,13 @@ export function MyPlacesPage({ dark, p, tab = "mine" }: { dark: boolean; p: Pale
   };
   const counts = useMemo(() => new Map((found?.saved ?? []).map((x) => [x.id, x])), [found]);
   useEffect(() => { void load(); catalogue().then(setKinds, () => undefined); }, []);
+  // #/my-places?place=ID (from a map's card, the Homes tab): that place opened and in view.
+  const asked = Number(new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("place")) || null;
+  useEffect(() => {
+    if (!asked || !places?.some((x) => x.id === asked)) return;
+    setExpanded(asked); setSeen(asked);
+    window.setTimeout(() => document.getElementById(`my-place-${asked}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
+  }, [asked, places === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const shown = (places ?? []).filter((x) => words.every((w) => `${x.name} ${x.note} ${Object.values(x.details).join(" ")}`.toLowerCase().includes(w)));
@@ -110,6 +118,10 @@ export function MyPlacesPage({ dark, p, tab = "mine" }: { dark: boolean; p: Pale
           {!found && <Skeleton height={240} />}
           {found && found.groups_total === 0 && <p className="empty">Every spot with photos is one of your places, or near one.</p>}
           <FoundPlaces data={found} mine={places ?? []} dark={dark} p={p} onSaved={(text) => { setNote(text); void load(); }} />
+        </>)}
+        {tab === "homes" && (<>
+          <Toast toast={note ? { text: note } : null} above={false} onClose={() => setNote(null)} onUndone={() => void load()} />
+          <HomesPage dark={dark} p={p} onChanged={(text) => { setNote(text); void load(); }} />
         </>)}
         {tab === "mine" && (<>
         <div className="my-places-bar">

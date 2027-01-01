@@ -3,30 +3,24 @@
  * address (filled from lab2's map when the point is set: nothing is asked elsewhere), its name (made by the
  * kind's rule, or given by hand), a note, and public or private. */
 import "@/styles/placearound.css";
-import { Check, ExternalLink, Globe, Lock, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { Check, ExternalLink, Globe, Lock, RefreshCw, Trash2, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 
 import { copyText } from "@/components/Actions";
-import { PhotoView } from "@/components/LazyPhotoView";
-import type { Point as AroundPointBase } from "@/components/PlaceAroundMap";
-import type { Spot as MapSpot } from "@/components/PinMap";
 import { Problem } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
 import { fmt, type Palette } from "@/lib/hooks";
 import { catalogue, iconOf, type Catalogue, type Details, type FieldSpec, type KindSpec } from "@/lib/placeKinds";
 
-const PinMap = lazy(() => import("@/components/PinMap"));
+const PlaceMap = lazy(() => import("@/components/PlaceMap"));
 
 export type Place = {
   id: number; name: string; lat: number; lon: number; error_m: number; used: number; note: string; private: boolean;
-  kind: string; details: Details; auto_name: boolean; icon: string; group: string; suggested: string;
+  kind: string; details: Details; auto_name: boolean; icon: string; group: string; suggested: string; radius_m?: number | null;
 };
-type Found = { name: string; about: string; lat: number; lon: number };
-type Searched = { point: { lat: number; lon: number } | null; saved: Place[]; map: Found[]; online: Found[]; town: string; problem: string; asked: boolean };
 type Near = { name: string; kind: string; about: string; metres: number };
 type Address = Details & { near?: Near[]; details?: Details };
 type Made = { name: string; private: boolean | null; icon: string };
-type AroundPoint = AroundPointBase & { kind: "own" | "near" };
 type Person = { id: string; name: string; birth_year: number | null; death_year: number | null };
 
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
@@ -43,7 +37,8 @@ export function PlaceForm({ place, places, dark, p, onDone }: {
   // (a place with no kind yet keeps its own name until a kind is chosen)
   const [name, setName] = useState(place?.name ?? "");
   const [note, setNote] = useState(place?.note ?? "");
-  const [pin, setPin] = useState(place ? { lat: place.lat, lon: place.lon, error_m: place.error_m } : null);
+  // error_m: how wide the place is (its circle, radius_m, when it has one).
+  const [pin, setPin] = useState(place ? { lat: place.lat, lon: place.lon, error_m: place.radius_m ?? place.error_m } : null);
   const [secret, setSecret] = useState<boolean | null>(place ? place.private : null);
   const secretChosen = useRef(!!place);
   const [made, setMade] = useState<Made | null>(null);
@@ -103,7 +98,7 @@ export function PlaceForm({ place, places, dark, p, onDone }: {
   const save = async () => {
     if (missing || !pin) return;
     setBusy(true); setProblem(null);
-    const body = { name: named, note, lat: pin.lat, lon: pin.lon, error_m: pin.error_m, private: secret, kind, details, auto_name: !!(spec?.fields.length && auto) };
+    const body = { name: named, note, lat: pin.lat, lon: pin.lon, error_m: pin.error_m, radius_m: pin.error_m, private: secret, kind, details, auto_name: !!(spec?.fields.length && auto) };
     try {
       if (place) {
         const done = await post<{ id: number; name: string }>(`/saved-places/${place.id}/edit`, body);
@@ -132,8 +127,8 @@ export function PlaceForm({ place, places, dark, p, onDone }: {
         <button type="button" className="icon-btn" onClick={() => onDone()} aria-label="Close without saving" title="Close without saving"><X size={18} /></button>
       </div>
       <div className="my-place-form">
-        <Where pin={pin} setPin={setPin} around={around} dark={dark} p={p} moving={!!place} placeId={place?.id}
-          start={place ? { lat: place.lat, lon: place.lon, error_m: place.error_m } : undefined} />
+        <Where pin={pin} setPin={setPin} around={around} dark={dark} p={p} moving={!!place} name={named || place?.name || ""}
+          start={place ? { lat: place.lat, lon: place.lon, error_m: place.radius_m ?? place.error_m } : undefined} />
         <section className="editor-part">
           <span className="field-title">What it is</span>
           {!kinds && <span className="sub">…</span>}
@@ -221,91 +216,28 @@ export function PlaceForm({ place, places, dark, p, onDone }: {
   );
 }
 
-/** Where: a link, coordinates or a name, else a point of the map put on purpose (Put it here, Move the pin here,
- * or the pin dragged: a tap alone moves nothing). A place being changed keeps its photos on the map: its own
- * where their files say, and those near it set to no place, each opened from its point. */
-function Where({ pin, setPin, around, dark, p, moving, placeId, start }: {
+/** Where, on the shared map (PlaceMap): a link, coordinates or a name searched (your places, lab2's map, the
+ * internet when asked), else a point put on purpose (Put the place here on a tap's card, or the pin dragged: a
+ * tap alone moves nothing); how wide it is, as named choices (its circle: photos in it count as there). */
+function Where({ pin, setPin, around, dark, p, moving, start, name }: {
   pin: { lat: number; lon: number; error_m: number } | null; setPin: (x: { lat: number; lon: number; error_m: number }) => void;
   around?: { lat: number; lon: number; zoom: number }; dark: boolean; p: Palette; moving: boolean;
-  placeId?: number; start?: { lat: number; lon: number; error_m: number };
+  start?: { lat: number; lon: number; error_m: number }; name: string;
 }) {
-  // The place's photos round it, as on its card: they stay on the map while it is changed.
-  const [points, setPoints] = useState<AroundPoint[]>([]);
-  const [opened, setOpened] = useState<AroundPoint | null>(null);
-  const [viewing, setViewing] = useState<number | null>(null);
-  useEffect(() => {
-    if (placeId === undefined) return;
-    request<{ own: AroundPoint[]; near: AroundPoint[] }>(`/saved-places/${placeId}/around`).then(
-      (r) => setPoints([...r.own.map((x) => ({ ...x, kind: "own" as const })), ...r.near.map((x) => ({ ...x, kind: "near" as const }))]), () => setPoints([]));
-  }, [placeId]);
-  const spots: MapSpot[] = points.map((x) => ({ lat: x.lat, lon: x.lon, n: x.ids.length, kind: x.kind }));
-  const own = points.filter((x) => x.kind === "own").reduce((n, x) => n + x.ids.length, 0);
-  const nearN = points.filter((x) => x.kind === "near").reduce((n, x) => n + x.ids.length, 0);
   const moved = start && pin ? Math.round(Math.hypot((pin.lat - start.lat) * 111320, (pin.lon - start.lon) * 111320 * Math.cos((pin.lat * Math.PI) / 180))) : 0;
-  const [q, setQ] = useState("");
-  const [found, setFound] = useState<Searched | null>(null);
-  const [looking, setLooking] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const search = async (online: "no" | "yes", text = q.trim()) => {
-    if (!text) return;
-    setLooking(true); setProblem(null);
-    const at = pin ?? around;
-    try {
-      const out = await request<Searched>(`/where/search?q=${encodeURIComponent(text)}${at ? `&lat=${at.lat}&lon=${at.lon}` : ""}&online=${online}`);
-      if (out.point) { setPin({ lat: out.point.lat, lon: out.point.lon, error_m: 10 }); setFound(null); setQ(""); }
-      else setFound(out);
-    } catch (e) { setProblem(said(e)); setFound(null); } finally { setLooking(false); }
-  };
-  const results = found ? [...found.map, ...found.online] : [];
   return (
     <section className="editor-part">
-      <span className="field-title">Where <span className="sub">{moving ? "paste a link or coordinates, or drag the pin; a tap on the map only shows a point" : "paste a map link or coordinates, or type its name; or tap the map and press Put it here"}</span></span>
-      <form className="my-place-find" onSubmit={(e) => { e.preventDefault(); void search("no"); }}>
-        <label className="tree-search-box"><Search size={15} aria-hidden />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="A Google Maps link, 45.5, -7.25, or a name" aria-label="Find the place"
-            autoFocus={!moving} onPaste={(e) => { const text = e.clipboardData.getData("text").trim(); if (/^(https?:|geo:)|^-?\d+\.\d+\s*[, ]\s*-?\d+\.\d+$/.test(text)) { e.preventDefault(); setQ(text); void search("no", text); } }} /></label>
-        <button type="submit" className="btn small" disabled={looking || !q.trim()}>{looking ? "Looking…" : "Find"}</button>
-      </form>
-      {found && (
-        <div className="my-place-names" aria-label="Found">
-          {found.saved.length > 0 && <span className="sub">Already yours: {found.saved.map((x) => x.name).join(", ")}.</span>}
-          {results.map((f) => <button key={`${f.name}${f.lat}${f.lon}`} type="button" className="fchip" onClick={() => { setPin({ lat: f.lat, lon: f.lon, error_m: 10 }); setFound(null); }}
-            title={f.about}>{f.name}<span className="sub"> · {f.about}</span></button>)}
-          {results.length === 0 && <span className="sub">Nothing of that name on lab2&apos;s map{found.town ? ` round ${found.town}` : ""}.</span>}
-          {!found.asked && <button type="button" className="btn small ghost" onClick={() => void search("yes")} disabled={looking}
-            title="Sends the words typed (nothing else) to Wikipedia and OpenStreetMap"><Globe size={14} aria-hidden />Search online too</button>}
-          {found.problem && <span className="sub warn">{found.problem}</span>}
-        </div>
-      )}
-      {problem && <Problem text={problem} />}
+      <span className="field-title">Where <span className="sub">{moving ? "search, or drag the pin; a tap on the map only shows a point" : "search its name, paste a map link or coordinates, or tap the map and press Put the place here"}</span></span>
       <Suspense fallback={<span className="pin-map pic-wait" />}>
-        <PinMap pin={pin} dark={dark} p={p} nearZoom={17} around={around} spots={spots} onSpot={(i) => setOpened(points[i] ?? null)}
-          onPick={(lat, lon) => setPin({ lat, lon, error_m: pin?.error_m ?? 10 })} />
+        <PlaceMap dark={dark} p={p} height={340} around={pin ? null : around} value={pin ? { ...pin, label: name, saved: null } : null}
+          onChange={(c) => setPin({ lat: c.lat, lon: c.lon, error_m: c.error_m })} />
       </Suspense>
-      {points.length > 0 && (
-        <p className="sub place-form-key"><span><i className="key-dot own" aria-hidden /> Its {fmt(own)} {own === 1 ? "photo" : "photos"}, where their files say</span>
-          {nearN > 0 && <span><i className="key-dot near" aria-hidden /> {fmt(nearN)} near it, set to no place</span>}
-          <span>Tap a point to see its photos</span></p>
-      )}
-      <span className="sub n">{pin ? `${pin.lat.toFixed(6)}, ${pin.lon.toFixed(6)}` : "No point yet: tap the map where it is and press Put it here."}
-        {pin && <button type="button" className="link-btn place-form-copy" onClick={() => void copyText(`${pin.lat.toFixed(6)}, ${pin.lon.toFixed(6)}`)}
-          title="Copy the coordinates (latitude, longitude)">Copy</button>}</span>
+      {pin && <span className="sub n"><button type="button" className="link-btn place-form-copy" onClick={() => void copyText(`${pin.lat.toFixed(6)}, ${pin.lon.toFixed(6)}`)}
+        title="Copy the coordinates (latitude, longitude)">Copy the coordinates</button></span>}
       {moved > 0 && start && (
-        <p className="found-moved" role="status"><b>Moved {fmt(moved)} m</b><span className="sub">saved only with Save</span>
+        <p className="found-moved" role="status"><b>Moved {fmt(moved)} m</b><span className="sub">saved only with Save; its photos move with it</span>
           <button type="button" className="btn small ghost" onClick={() => setPin(start)}>Put it back</button></p>
       )}
-      {opened && (
-        <div className="around-point">
-          <p className="around-point-head"><b>{opened.ids.length === 1 ? "1 photo" : `${fmt(opened.ids.length)} photos`}</b>
-            <span className="sub">{opened.kind === "own" ? "of its own, where their files say" : "near it, set to no place"}{opened.first ? ` · ${opened.first === opened.last ? opened.first : `${opened.first} to ${opened.last}`}` : ""}</span>
-            <button type="button" className="icon-btn" onClick={() => setOpened(null)} aria-label="Close"><X size={15} /></button></p>
-          <span className="around-thumbs">
-            {opened.ids.slice(0, 24).map((id) => <button key={id} type="button" className="around-thumb" onClick={() => setViewing(id)} aria-label="Open this photo">
-              <img src={`/api/v1/files/${id}/thumb.jpg`} alt="" loading="lazy" decoding="async" width={64} height={64} /></button>)}
-          </span>
-        </div>
-      )}
-      {viewing !== null && opened && <PhotoView fileId={viewing} list={opened.ids.map((file_id) => ({ file_id }))} onClose={() => setViewing(null)} />}
     </section>
   );
 }

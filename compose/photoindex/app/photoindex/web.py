@@ -1433,6 +1433,18 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     kept_folder_cards = guard.Kept(make_folder_cards, 3600, key=lambda: (id(snap()), written()))
 
+    @api.get("/places/homes", tags=["Where taken"])
+    def places_homes():
+        """Your homes, their years and how many folders each is the guess of, and the years two of yours overlap
+        (folderplaces.homes)."""
+        made = kept_folder_cards()
+        c = connection()
+        try:
+            saved = saved_rows(c)
+        finally:
+            c.close()
+        return folderplaces.homes(snap().items, saved, made["cards"], datetime.date.today().year)
+
     @api.get("/places/folders", tags=["Where taken"])
     def folder_places(level: str = "", offset: int = 0, limit: int = 20):
         """The folders where no photo has a place, each with what is known of where it was, best first:
@@ -1730,14 +1742,15 @@ def create_app(settings, schedule=True) -> FastAPI:
 
     @api.post("/saved-places/{place_id}/edit", tags=["Where taken"])
     def saved_place_edit(place_id: int, body: dict, who=Depends(gate.principal)):
-        """{name?, note?, lat?, lon?, error_m?, private?, kind?, details?, auto_name?}: changes a place of one's own
+        """{name?, note?, lat?, lon?, error_m?, radius_m?, private?, kind?, details?, auto_name?}: changes a place of one's own
         (private: only its town goes into the photos; auto_name: its name made by its kind's rule)."""
         private, auto = body.get("private"), body.get("auto_name")
 
         def work(c):
             out = myplaces.update(c, place_id, body.get("name"), body.get("note"), body.get("lat"), body.get("lon"),
                                   body.get("error_m"), who.name, None if private is None else bool(private),
-                                  kind=body.get("kind"), details=body.get("details"), auto_name=None if auto is None else bool(auto))
+                                  kind=body.get("kind"), details=body.get("details"), auto_name=None if auto is None else bool(auto),
+                                  radius_m=body.get("radius_m"))
             # A place moved takes its photos with it: each is at the place's point (gps_set.saved_id).
             if body.get("lat") is not None or body.get("lon") is not None:
                 taken.ensure(c)

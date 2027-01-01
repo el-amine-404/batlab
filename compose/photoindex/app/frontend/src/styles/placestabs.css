@@ -6,7 +6,7 @@
 /* The line under the tabs is a shadow inside the row, not a border: with a border, the tabs' -1px margin made the row
    1 px taller than its box, and overflow-x: auto then showed a vertical scrollbar beside them. */
 .places-tabs { display: flex; gap: var(--space-1); box-shadow: inset 0 -1px 0 var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-.places-tabs a { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-25) var(--space-35); border-bottom: 2px solid transparent;
+.places-tabs a { white-space: nowrap; flex: none; display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-25) var(--space-35); border-bottom: 2px solid transparent;
   color: var(--muted); text-decoration: none; font-weight: var(--weight-semibold); white-space: nowrap; }
 .places-tabs a:hover { color: var(--ink); }
 .places-tabs a.on { color: var(--ink); border-bottom-color: var(--acc); }

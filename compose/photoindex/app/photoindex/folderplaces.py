@@ -253,3 +253,65 @@ def homes_without_years(saved):
     """Your own homes with no From year: their years make the home guesses."""
     return [{"id": s["id"], "name": s["name"], "details": s.get("details") or {}} for s in saved
             if s.get("kind") == "home" and (s.get("details") or {}).get("whose", "ours") == "ours" and not (s.get("details") or {}).get("since")]
+
+
+def _span(details, now):
+    """A home's years as (since, until), until this year when it has no end; None without a From year."""
+    try:
+        since = int(details.get("since") or 0)
+        until = int(details.get("until") or now)
+    except ValueError:
+        return None
+    return (since, max(since, until)) if since else None
+
+
+def homes(items, saved, cards_made, now):
+    """Your homes for the Homes page: each with whose it is, its years and how many placeless folders it is the
+    guess of; the years two of your own homes overlap (the family folders of those years get no home guess: which
+    one was it?), and how many such folders that leaves without one.
+    {homes: [{id, name, whose, who, since, until, lat, lon, private, folders, files}], clashes: [{from, to, homes}],
+     unguessed: {folders, files}, first, last}"""
+    guessed = collections.Counter()
+    guessed_files = collections.Counter()
+    for c in cards_made:
+        for s in c["suggestions"]:
+            if s["how"] == "home" and s.get("saved") is not None:
+                guessed[s["saved"]] += 1
+                guessed_files[s["saved"]] += c["files"]
+    out = []
+    for s in saved:
+        if s.get("kind") != "home":
+            continue
+        d = s.get("details") or {}
+        span = _span(d, now)
+        out.append({"id": s["id"], "name": s["name"], "whose": d.get("whose", "ours"), "who": d.get("who", ""),
+                    "since": span[0] if span else None, "until": span[1] if span and str(d.get("until") or "").isdigit() else None,
+                    "lat": s["lat"], "lon": s["lon"], "private": bool(s.get("private")),
+                    "folders": guessed[s["id"]], "files": guessed_files[s["id"]]})
+    out.sort(key=lambda h: (h["whose"] != "ours", h["since"] is None, h["since"] or 0, h["name"].lower()))
+    # The years in which two or more of your own homes are lived in, as runs of the same homes.
+    ours = [(h["id"], _span({"since": h["since"], "until": h["until"]}, now)) for h in out if h["whose"] == "ours" and h["since"]]
+    clashes = []
+    if ours:
+        for year in range(min(a for _, (a, _b) in ours), max(b for _, (_a, b) in ours) + 1):
+            there = sorted(i for i, (a, b) in ours if a <= year <= b)
+            if len(there) < 2:
+                continue
+            if clashes and clashes[-1]["homes"] == there and clashes[-1]["to"] == year - 1:
+                clashes[-1]["to"] = year
+            else:
+                clashes.append({"from": year, "to": year, "homes": there})
+    # The family folders no home is guessed for though a home of yours was lived in one of their years.
+    spans = [span for _, span in ours]
+    unguessed = {"folders": 0, "files": 0}
+    guessed_folders = {c["folder"] for c in cards_made if any(s["how"] == "home" for s in c["suggestions"])}
+    for folder, files in placeless(items).items():
+        if folder in guessed_folders or not folder.startswith(HOME_LIFE):
+            continue
+        years = {_year(i) for i in files} - {None}
+        if years and any(a <= y <= b for y in years for a, b in spans):
+            unguessed["folders"] += 1
+            unguessed["files"] += len(files)
+    years = [y for h in out for y in (h["since"], h["until"]) if y]
+    return {"homes": out, "clashes": clashes, "unguessed": unguessed, "first": min(years) if years else None,
+            "last": max([*years, now]) if years else None, "now": now}
