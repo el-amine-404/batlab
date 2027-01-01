@@ -103,6 +103,13 @@ def tasks(counts):
             add({"key": "tree-checks", "kind": EYE, "title": f"Look at {_plural(tree['checks'], 'thing')} the family tree may have wrong",
                  "about": "A family name missing, dates that can't both be right.", "count": tree["checks"], "href": "#/tree", "action": "Look at them",
                  "progress": None})
+    write = counts.get("write")
+    if write and write.get("files"):
+        stop = write.get("stop", 0)
+        add({"key": "write", "kind": EYE, "title": f"See what step 7 will write into {_plural(write['files'], 'file')}",
+             "about": ("Something stops it first: " if stop else "Names, places, turns and moves, folder by folder, before anything is written. ")
+                      + (f"{_plural(stop, 'thing')} to fix." if stop else "It runs only when you say so."),
+             "count": write["files"], "href": "#/write", "action": "See it", "progress": None})
     for tab, title, about in (("copies", "Look at {n} that are probably copies", "Look the same, no time to compare: look before choosing."),
                               ("videos", "Keep one of {n} saved more than once", "Often one re-encoded smaller by a messaging app."),
                               ("overlap", "Look at {n} that overlap", "Part of one is in the other: a cut, or joined from others.")):

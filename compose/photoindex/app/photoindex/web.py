@@ -28,7 +28,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import words, todo, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
+from . import words, todo, writeplan, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -538,6 +538,25 @@ def create_app(settings, schedule=True) -> FastAPI:
         """The dates, turns and places set here not yet in their files: for the photo tools (step 7). A place's
         name only when it is public (taken.to_write)."""
         return people_call(lambda c: {**fixes.pending(c), "places": taken.to_write(c)})
+
+    def make_write_plan():
+        started = time.monotonic()
+        out = people_call(lambda c: writeplan.plan(c, snap().items))
+        out["seconds"] = round(time.monotonic() - started, 2)
+        return out
+
+    kept_write_plan = guard.Kept(make_write_plan, 300, key=lambda: (written(), id(snap())))
+
+    @api.get("/write-plan", tags=["Library"])
+    def write_plan():
+        """Step 7 before it is run (writeplan.py): how many files it changes and how, folder by folder, and what to
+        look at first (moves onto a file, places far from the file's own GPS, names not sure yet). Writes nothing."""
+        return kept_write_plan()
+
+    @api.get("/write-plan/folder", tags=["Library"])
+    def write_plan_folder(path: str):
+        """Each file of one folder step 7 changes, with what it writes (at most 500)."""
+        return {"folder": path[:1000], "files": people_call(lambda c: writeplan.folder_files(c, snap().items, path[:1000]))}
 
     @api.get("/settings", tags=["Library"])
     def page_settings():
@@ -2176,6 +2195,10 @@ def create_app(settings, schedule=True) -> FastAPI:
             faces_of = people_by_key.get(v["key"], {}).get("faces") or []
             v["face"] = faces_of[0] if faces_of else None
         part("found", lambda: len(kept_found().groups))
+        def to_write():
+            w = kept_write_plan()
+            return {"files": w["totals"]["files"], "stop": sum(1 for c in w["clashes"] if c["level"] == "stop")}
+        part("write", to_write)
         def placeless():
             by_folder = collections.defaultdict(lambda: [0, 0])
             for i in items:

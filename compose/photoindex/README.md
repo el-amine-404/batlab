@@ -337,6 +337,19 @@ pressed:
   sheet from the bottom, with Clear all and Show N files. The filters on are chips over the photos, each
   taken away with its ×. A computer has pages; a phone has Load more under the photos.
 
+### Write into the files, before it runs (`#/write`)
+
+Step 7 itself waits to be asked for. This page says what it will do (`writeplan.py`, `GET /write-plan`; it
+writes nothing): how many files change and how (the names of the people in them, XMP PersonInImage; where they
+were taken, EXIF GPS and IPTC LocationCreated; the places they show; dates; turns; moves and the trash emptied,
+on lab2), folder by folder, the most changed first, and each file of a folder with what goes into it
+(`GET /write-plan/folder`). Before it runs, what to look at: moves onto a file of the same name and files edited
+since they were read (step 7 waits for those), places more than 150 m from the file's own GPS and dates on
+another day than the file's own (they replace them), names not written until they are sure (with a * or a word
+for the relation), files that can't hold tags (AVI, MKV, BMP…), and, to know, the files' own GPS moved to a
+place's exact point and Immich seeing moved files as new. On the library (2027-01-01): 15,375 files, 14,687 with
+names, 2,093 places, 469 moves, 13 turns; 3 names in 246 files held back. 0.9 s, kept until the index changes.
+
 ### To do (`#/todo`)
 
 Everything left, in one list (`todo.py`, `GET /todo`), the quickest and surest first: Quick and sure (one press

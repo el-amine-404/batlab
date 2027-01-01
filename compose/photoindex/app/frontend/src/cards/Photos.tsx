@@ -131,7 +131,7 @@ export function PhotosPage({ path }: { path: string }) {
   const at = q.get("at") ?? "";
   const look = q.get("look") ?? "";
   const sort = q.get("sort") ?? (look ? "match" : "date");
-  const any = chosen.length > 0 || !!folder || people.length > 0 || !!q.get("q") || !!q.get("year") || !!camera || onlyPicked || !!shows || !!at || !!look;
+  const any = chosen.length > 0 || !!folder || people.length > 0 || !!q.get("q") || !!q.get("year") || !!camera || onlyPicked || !!shows || !!at || !!look || !!q.get("ids");
   const files = useMemo(() => [...(data?.files ?? []), ...added], [data, added]);
   const steps = useMemo(() => files.map((f) => ({ file_id: f.id })), [files]);
   const top = useRef<HTMLDivElement>(null);
@@ -247,8 +247,10 @@ export function PhotosPage({ path }: { path: string }) {
             </span>
           </span>
         </div>
-        {(chosen.length > 0 || people.length > 0 || folder || q.get("q") || camera || onlyPicked || shows || at || look) && (
+        {(chosen.length > 0 || people.length > 0 || folder || q.get("q") || camera || onlyPicked || shows || at || look || q.get("ids")) && (
           <ul className="photos-chosen" aria-label="Filters on">
+            {q.get("ids") && !onlyPicked && <li className="chosen-chip"><CheckSquare size={14} aria-hidden />Only these {fmt(q.get("ids")!.split(",").filter(Boolean).length)}
+              <button type="button" className="icon-btn" onClick={() => set({ ids: null })} aria-label="Show them all" title="Show them all"><X size={14} /></button></li>}
             {look && <li className="chosen-chip" title="Found by what is in them (SigLIP 2, on lab2), the closest first"><ScanSearch size={14} aria-hidden />Shows “{look}”{q.get("loose") ? ", less alike too" : ""}
               <button type="button" className="icon-btn" onClick={() => set({ look: null, loose: null, sort: sort === "match" ? null : q.get("sort") })} aria-label={`Not only what shows “${look}”`} title="Show them all"><X size={14} /></button></li>}
             {q.get("q") && <li className="chosen-chip"><Search size={14} aria-hidden />“{q.get("q")}”

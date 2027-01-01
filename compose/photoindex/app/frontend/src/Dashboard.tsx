@@ -1,4 +1,4 @@
-import { Building2, CalendarDays, Copy, FileJson, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, ListChecks, LogOut, Map as MapIcon, MapPin, Menu, Monitor, Moon, Network, Sun, Trash2, User, Users, Wand2, X, ChevronDown } from "lucide-react";
+import { Building2, CalendarDays, Copy, FileJson, FilePen, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, ListChecks, LogOut, Map as MapIcon, MapPin, Menu, Monitor, Moon, Network, Sun, Trash2, User, Users, Wand2, X, ChevronDown } from "lucide-react";
 import { lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -17,6 +17,7 @@ const PeoplePage = lazy(() => import("@/cards/People").then((m) => ({ default: m
 const PlacesPage = lazy(() => import("@/components/Shown").then((m) => ({ default: m.PlacesPage })));
 const CirclePage = lazy(() => import("@/components/Orgs").then((m) => ({ default: m.CirclePage })));
 const OrganizationsPage = lazy(() => import("@/components/Orgs").then((m) => ({ default: m.OrganizationsPage })));
+const WritePage = lazy(() => import("@/components/Write").then((m) => ({ default: m.WritePage })));
 const FillPage = lazy(() => import("@/components/Fill").then((m) => ({ default: m.FillPage })));
 const TrashPage = lazy(() => import("@/components/Trash").then((m) => ({ default: m.TrashPage })));
 const Duplicates = lazy(() => import("@/cards/Duplicates").then((m) => ({ default: m.Duplicates })));
@@ -50,18 +51,19 @@ const SECTIONS = [
   { href: "#/circles", label: "Organizations", icon: Building2, hint: "Schools, workplaces, clubs" },
   { href: "#/todo", label: "To do", icon: ListChecks, hint: "What is left, the quickest and surest first" },
   { href: "#/fill", label: "Fill the gaps", icon: Wand2, hint: "Dates and places missing that the files round them say" },
+  { href: "#/write", label: "Write into files", icon: FilePen, hint: "What step 7 will put into the files, before it runs" },
   { href: "#health", label: "Health", icon: HeartPulse, hint: "Damaged, moved or unreadable files" },
   { href: "#/duplicates", label: "Duplicates", icon: Copy, hint: "Copies of the same photo" },
   { href: "#/trash", label: "Trash", icon: Trash2, hint: "Photos put in the trash: restore them, or empty it" },
 ];
 // The row on a wide screen: the pages used most; the others under More.
 const MAIN = ["#overview", "#/todo", "#/photos", "#map", "#time", "#/people", "#/my-places"];
-const MORE_GROUPS = [{ title: "Who", hrefs: ["#/tree", "#/circles"] }, { title: "Tidy", hrefs: ["#/fill"] }, { title: "Care", hrefs: ["#/duplicates", "#health", "#/trash"] }];
+const MORE_GROUPS = [{ title: "Who", hrefs: ["#/tree", "#/circles"] }, { title: "Tidy", hrefs: ["#/fill", "#/write"] }, { title: "Care", hrefs: ["#/duplicates", "#health", "#/trash"] }];
 // The phone menu's groups.
 const GROUPS: { title: string; hrefs: string[] }[] = [
   { title: "The library", hrefs: ["#overview", "#/todo", "#/photos", "#map", "#time"] },
   { title: "Who and where", hrefs: ["#/people", "#/tree", "#/circles", "#/my-places"] },
-  { title: "Tidy", hrefs: ["#/fill"] },
+  { title: "Tidy", hrefs: ["#/fill", "#/write"] },
   { title: "Care", hrefs: ["#/duplicates", "#health", "#/trash"] },
 ];
 const sectionOf = (hash: string) => (hash.startsWith("#/devices/") ? SECTIONS.find((x) => x.href === "#/photos") : hash.startsWith("#/places") ? SECTIONS.find((x) => x.href === "#/my-places") : null) ?? SECTIONS.find((x) => x.href.startsWith("#/") && (hash === x.href || hash.startsWith(`${x.href}/`) || hash.startsWith(`${x.href}?`)))
@@ -529,6 +531,14 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
         <Page fallback={PAGE_WAIT}><TodoPage /></Page>
+      </>
+    );
+  }
+  if (hash.startsWith("#/write")) {
+    return (
+      <>
+        <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
+        <Page fallback={PAGE_WAIT}><WritePage /></Page>
       </>
     );
   }
