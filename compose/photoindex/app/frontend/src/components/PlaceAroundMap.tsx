@@ -47,7 +47,8 @@ function style(dark: boolean, p: Palette, layer: Layer, d: Data): StyleSpecifica
     sources: { ring: { type: "geojson", data: ring(d.pin, d.nearM) }, near: { type: "geojson", data: points(d.near, d.picked) },
       own: { type: "geojson", data: points(d.own) }, others: { type: "geojson", data: named(d.others) } },
     layers: [
-      { id: "ring", type: "line", source: "ring", paint: { "line-color": p.acc, "line-width": 1.5, "line-dasharray": [2, 2], "line-opacity": 0.7 } },
+      { id: "ring-edge", type: "line", source: "ring", paint: { "line-color": "#ffffff", "line-width": 4, "line-opacity": 0.45 } },
+      { id: "ring", type: "line", source: "ring", paint: { "line-color": p.acc, "line-width": 2, "line-dasharray": [2, 2], "line-opacity": 0.9 } },
       { id: "others-dot", type: "circle", source: "others", paint: { "circle-radius": 6, "circle-color": p.muted, "circle-stroke-color": edge, "circle-stroke-width": 2 } },
       { id: "others-name", type: "symbol", source: "others",
         layout: { "text-field": ["get", "name"], "text-font": font, "text-size": 12, "text-offset": [0, 1.2], "text-anchor": "top", "text-max-width": 10 },
@@ -98,12 +99,13 @@ export default function PlaceAroundMap({ pin, near, own, others, picked, nearM, 
     made.addControl(control.current, "top-left");
     // In view: the pin, the points near it and its own photos' points within FIT_M (one file far off, a wrong
     // set or a wrong fix, would show the whole region with every point under the pin; the page says how many).
-    const all = [d.pin, ...d.near, ...d.own.filter((x) => metres(d.pin, x) <= FIT_M)];
-    if (all.length > 1) {
-      const b = new maplibregl.LngLatBounds();
-      all.forEach((x) => b.extend([x.lon, x.lat]));
-      made.fitBounds(b, { padding: 48, maxZoom: 18, duration: 0 });
-    }
+    // The dashed ring too: what is inside it and what is just outside are seen at once.
+    const dLat = d.nearM / 111320, dLon = d.nearM / (111320 * Math.cos((d.pin.lat * Math.PI) / 180));
+    const all = [d.pin, { lat: d.pin.lat - dLat, lon: d.pin.lon - dLon }, { lat: d.pin.lat + dLat, lon: d.pin.lon + dLon },
+      ...d.near, ...d.own.filter((x) => metres(d.pin, x) <= FIT_M)];
+    const b = new maplibregl.LngLatBounds();
+    all.forEach((x) => b.extend([x.lon, x.lat]));
+    made.fitBounds(b, { padding: 32, maxZoom: 18, duration: 0 });
     // A tap: the nearest point under the finger (a few pixels round it: a finger is wide).
     made.on("click", (e) => {
       const near = made.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ["near-dot", "own-dot"] });

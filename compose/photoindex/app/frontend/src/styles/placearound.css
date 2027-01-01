@@ -16,3 +16,4 @@
 .around-thumb { padding: 0; border: 0; background: none; cursor: pointer; border-radius: var(--radius-md); }
 .around-thumb img { width: 64px; height: 64px; object-fit: cover; display: block; border-radius: var(--radius-md); background: var(--soft); }
 .around-thumb:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.place-details-map .place-around-map.pin-map { height: min(440px, 65vh); }

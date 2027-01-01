@@ -376,7 +376,7 @@ pressed:
   again (its circles move at once) and a message at the foot of the page has Undo. The photos ticked are the
   ones set, as the page showed them, even if the list there changed since. Their GPS tags stay as they are:
   the point set is kept beside them, and step 7 writes only the point and how sure.
-- **A place on its map** (a place's row in `#/my-places`, Pick them on the map / See it on the map,
+- **A place on its map** (the map in a place's row in `#/my-places`, in view with its dashed ring as the row opens,
   `GET /saved-places/{id}/around`): its pin and the 150 m round it; the photos near it set to no place as
   numbered points, one per point their GPS says (to about a metre); its own photos at the point their files
   say, not the place's (a cloud of them beside the pin says the pin is wrong; those over 1 km off are counted
