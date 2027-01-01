@@ -30,7 +30,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import words, todo, writeplan, ages, events, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
+from . import folderplaces, words, todo, writeplan, ages, events, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -1379,6 +1379,71 @@ def create_app(settings, schedule=True) -> FastAPI:
         return {"cards": cards, "by_id": {e.id: e for e in found}, "context": context}
 
     kept_events = guard.Kept(make_event_cards, 3600, key=lambda: (id(snap()), written()))
+
+    def saved_rows(c):
+        myplaces.ensure(c)
+        cols = ("id", "name", "lat", "lon", "error_m", "radius_m", "private", "kind", "details")
+        rows = [dict(zip(cols, r)) for r in c.execute(f"SELECT {', '.join(cols)} FROM saved_places")]
+        for r in rows:
+            r["details"] = json.loads(r["details"] or "{}")
+        return rows
+
+    def make_folder_cards():
+        """Every folder with no place and what is known of where it was (folderplaces.py), once for an index."""
+        started = time.monotonic()
+        s = snap()
+        c = connection()
+        try:
+            saved = saved_rows(c)
+            skips = folderplaces.skipped(c)
+        finally:
+            c.close()
+        out = {"cards": folderplaces.cards(s.items, saved, skips), "homes": folderplaces.homes_without_years(saved)}
+        log.info("folder places: %d folders in %.1f s", len(out["cards"]), time.monotonic() - started)
+        return out
+
+    kept_folder_cards = guard.Kept(make_folder_cards, 3600, key=lambda: (id(snap()), written()))
+
+    @api.get("/places/folders", tags=["Where taken"])
+    def folder_places(level: str = "", offset: int = 0, limit: int = 20):
+        """The folders where no photo has a place, each with what is known of where it was, best first:
+        {counts: {likely, check, none, skipped: {folders, files}}, homes: [your homes with no years], total, folders}.
+        level: likely | check | none | skipped."""
+        made = kept_folder_cards()
+        every = made["cards"]
+        counts = {}
+        for k in ("likely", "check", "none", "skipped"):
+            part = [x for x in every if (x["skipped"] if k == "skipped" else not x["skipped"] and x["level"] == k)]
+            counts[k] = {"folders": len(part), "files": sum(x["files"] for x in part)}
+        chosen = [x for x in every if (x["skipped"] if level == "skipped" else not x["skipped"] and (not level or x["level"] == level))]
+        offset, limit = max(0, offset), max(1, min(limit, 60))
+        return {"counts": counts, "homes": made["homes"], "total": len(chosen), "offset": offset, "folders": chosen[offset:offset + limit]}
+
+    @api.post("/places/folders/set", tags=["Where taken"])
+    def folder_places_set(body: dict, who=Depends(gate.principal)):
+        """{folder, lat, lon, error_m, label, saved, how}: where the folder's photos and videos with no place were taken
+        (only those: one that got a place since keeps it). One change in the History (5,000 files at most)."""
+        folder = str(body.get("folder") or "")
+        ids = [i.id for i in snap().items if i.folder == folder and i.kind in ("photo", "video") and i.lat is None]
+        if not ids:
+            raise HTTPException(409, "No photo of this folder is left with no place: reload the page.")
+        if len(ids) > 5000:
+            raise HTTPException(422, "More than 5,000 files in one folder: set them from the Photos page, a part at a time.")
+        saved = body.get("saved")
+        how = "place" if saved else "map"
+        key = people_call(lambda c: taken.set_place(c, ids, body.get("lat"), body.get("lon"), body.get("error_m", taken.EXACT_M),
+                                                    how, str(body.get("label") or ""), who.name, saved))
+        return {**done(key), "files": len(ids)}
+
+    @api.post("/places/folders/skip", tags=["Where taken"])
+    def folder_places_skip(body: dict, who=Depends(gate.principal)):
+        """{folder, back?}: shown last, under Skipped (back: shown again with the others)."""
+        folder = str(body.get("folder") or "")[:1000]
+        if not folder:
+            raise HTTPException(422, "Which folder?")
+        people_call(lambda c: folderplaces.skip(c, folder, bool(body.get("back"))))
+        kept_folder_cards.forget()
+        return {"ok": True}
 
     @api.get("/events", tags=["Library"])
     def events_list(year: int | None = None, q: str = "", offset: int = 0, limit: int = 40):

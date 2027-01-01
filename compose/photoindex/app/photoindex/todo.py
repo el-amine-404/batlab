@@ -136,8 +136,9 @@ def tasks(counts):
         done, total = cover.get("gps", (0, 0))
         add({"key": "places-folders", "kind": LONG,
              "title": f"Give a place to {_plural(placeless['files'], 'photo')} in {_plural(placeless['folders'], 'folder')} where none has one",
-             "about": "No photo round them says where: pick a folder's photos and set them at once, from the Photos page.",
-             "count": placeless["files"], "href": "#/photos?place=none", "action": "Open them",
+             "about": "Each folder comes with what is known of where it was (a place of yours, the other folders beside it, "
+                      "the town it is named after, your home then): look, then one press a folder.",
+             "count": placeless["files"], "href": "#/fill?tab=folders", "action": "Start with the likely ones",
              "progress": _gain("With a place", done, total, placeless["files"])})
     out.sort(key=lambda t: ORDER[t["kind"]])  # stable: within a kind, in the order above
     return out

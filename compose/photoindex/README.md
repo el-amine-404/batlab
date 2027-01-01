@@ -418,6 +418,26 @@ others are in folders where no photo has a place. Sure and very likely start tic
 places show on a map (a tap ticks a spot). Set (`POST /gaps/fill`) is one change in the History; a date filled
 can bring a place (the file has a time then). Not these (`gap_dismissed`) keeps a suggestion from coming back.
 
+### Whole folders with no place (`#/fill?tab=folders`, `folderplaces.py`)
+
+The folders where no photo or video says where it was taken, each with its photos, what is known of where it was
+and why, the likely ones first: one press sets the folder's files with no place (one change in the History, Undo
+in the toast), Another place picks one of yours, Skip puts it last. Tried on the 122 folders whose photos all have
+a place, their place hidden (2027-01-01):
+
+| Guess | How | Tried |
+|---|---|---|
+| Your place | the folder's name has your place's name (its town part left out) | |
+| The folders beside it, within 1 km | the middle of the photos with a place in the other folders of its parent | within 1 km 9 times in 10 (63) |
+| Its town | a whole folder name that is a town (a date or number before it left out), in the country of a folder above | within 15 km 94 % (63); set as about 5 km |
+| Beside it, spread over a town | as above, spread 1 to 10 km | within 5 km 86 %: to look at |
+| Your home then | your home with its years (From, Until), for a folder of life at home from those years | untried (photos at home carry no GPS): to look at |
+| The same day | photos taken the same days in other folders, within 1 km | about half: to look at |
+
+A word of a name alone (Ain, Dar…) found towns 1,600 km away and is not used. On the library: 216 folders (7,181
+files) very likely, 119 (2,905) to look at, 273 (5,249, most of life at home) with no clue until the homes have
+their years, which the page asks for at the top.
+
 ### Search by what photos show
 
 Typing in the Photos page's search box offers, after the names, "Photos that show …" with its count: the photos

@@ -1,0 +1,48 @@
+/* Fill the gaps, Whole folders (FolderPlaces.tsx): a card per folder, its photos, the guess and one press. */
+.folder-places { display: grid; gap: var(--space-3); }
+.fp-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.fp-dot.fp-likely { background: var(--acc); }
+.fp-dot.fp-check { background: var(--warn, var(--acc2)); }
+.fp-dot.fp-none, .fp-dot.fp-skipped { background: var(--muted); }
+.fp-about { margin: 0; max-width: 90ch; }
+.fp-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+.fp-card { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-xl); }
+.fp-card.fp-done { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-sm); }
+.fp-card.fp-done svg { color: var(--good); }
+.fp-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); }
+.fp-name { display: inline-flex; gap: var(--space-15); align-items: center; color: inherit; text-decoration: none; min-width: 0; }
+.fp-name span { overflow-wrap: anywhere; }
+.fp-name:hover b { text-decoration: underline; }
+.fp-n { margin-left: auto; }
+.fp-thumbs { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(8, minmax(0, 96px)); gap: var(--space-1); }
+.fp-thumbs button { all: unset; display: block; cursor: pointer; border-radius: var(--radius-md); }
+.fp-thumbs button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.fp-thumbs img { width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; display: block; border-radius: var(--radius-md); background: var(--soft); }
+.fp-guess { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-radius: var(--radius-lg); border-left: 3px solid var(--acc); background: var(--soft); }
+.fp-guess.fp-check { border-left-color: var(--warn, var(--acc2)); }
+.fp-guess-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin: 0; }
+.fp-how { font-size: var(--text-xs); padding: 1px var(--space-2); border-radius: var(--radius-full); border: 1px solid var(--line); background: var(--card); }
+.fp-why { margin: 0; max-width: 90ch; }
+.fp-others { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin: var(--space-1) 0 0; }
+.fp-other { display: grid; gap: var(--space-2); max-width: 520px; }
+.fp-do { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.fp-do .btn.on { border-color: var(--acc); color: var(--acc); }
+.fp-more { justify-self: start; }
+.fp-homes { display: grid; gap: var(--space-3); }
+.fp-homes-head { all: unset; display: flex; gap: var(--space-2); align-items: flex-start; cursor: pointer; }
+.fp-homes-head > span { flex: 1; }
+.fp-homes-head .fp-up { transform: rotate(180deg); }
+.fp-homes-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.fp-home { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.fp-home-name { flex: 1 1 220px; overflow-wrap: anywhere; }
+.fp-home label { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); }
+.fp-home input { width: 5.5em; min-height: 40px; font: inherit; font-size: 16px; padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--soft); color: var(--ink); }
+@media (max-width: 600px) {
+  .fp-thumbs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .fp-n { margin-left: 0; }
+  .fp-do .btn.primary { flex: 1 1 100%; }
+}
+.fp-levels { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.fp-level { white-space: nowrap; display: inline-flex; align-items: center; gap: var(--space-15); min-height: 40px; }
+.fp-level .n { font-size: var(--text-xs); padding: 0 var(--space-15); border-radius: var(--radius-full); background: var(--soft); color: var(--muted); }
+.fp-home input::placeholder { color: var(--muted); font-style: italic; }

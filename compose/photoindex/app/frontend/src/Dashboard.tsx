@@ -557,7 +557,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <Page fallback={PAGE_WAIT}><FillPage dark={dark} p={p} tab={hash.includes("tab=places") ? "places" : "dates"} /></Page>
+        <Page fallback={PAGE_WAIT}><FillPage dark={dark} p={p} tab={hash.includes("tab=places") ? "places" : hash.includes("tab=folders") ? "folders" : "dates"} /></Page>
       </>
     );
   }

@@ -1,8 +1,9 @@
 import "@/styles/placestabs.css";
 import "@/styles/fill.css";
-import { CalendarDays, Check, ChevronDown, ChevronUp, FolderOpen, Map as MapIcon, MapPin, Play, X } from "lucide-react";
+import { CalendarDays, Check, ChevronDown, ChevronUp, FolderOpen, Folders, Map as MapIcon, MapPin, Play, X } from "lucide-react";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 
+import { FolderPlaces } from "@/components/FolderPlaces";
 import { PhotoView } from "@/components/LazyPhotoView";
 import { Toast, type Toasted } from "@/components/Toast";
 import { Problem, Skeleton } from "@/components/ui";
@@ -50,7 +51,44 @@ const valueOf = (r: Row) => (isPlace(r) ? r.label || `${r.lat.toFixed(5)}, ${r.l
 /** Fill the gaps: the dates and places missing that what is round each file says, by how sure, each with why;
  * ticked (the sure and very likely ones) and set at once, one change in the History; "Not these" keeps them from
  * coming back. */
-export function FillPage({ dark, p, tab }: { dark: boolean; p: Palette; tab: Kind }) {
+export function FillPage({ dark, p, tab }: { dark: boolean; p: Palette; tab: Kind | "folders" }) {
+  if (tab === "folders") return <FillFolders dark={dark} p={p} />;
+  return <FillGaps dark={dark} p={p} tab={tab} />;
+}
+
+/** The tabs of the page, with each one's count when known. */
+function FillTabs({ tab, dates, places }: { tab: Kind | "folders"; dates?: number; places?: number }) {
+  const folders = useData<{ counts: Record<string, { files: number }> }>("/places/folders?limit=1", 300_000).data;
+  const inFolders = folders ? Object.entries(folders.counts).reduce((s, [k, v]) => s + (k === "skipped" ? 0 : v.files), 0) : undefined;
+  return (
+    <div className="places-tabs" role="tablist" aria-label="What to fill in">
+      <a role="tab" aria-selected={tab === "dates"} href="#/fill" className={tab === "dates" ? "on" : undefined}>
+        <CalendarDays size={16} aria-hidden />Dates{dates !== undefined && <span className="n">{fmt(dates)}</span>}</a>
+      <a role="tab" aria-selected={tab === "places"} href="#/fill?tab=places" className={tab === "places" ? "on" : undefined}>
+        <MapPin size={16} aria-hidden />Places{places !== undefined && <span className="n">{fmt(places)}</span>}</a>
+      <a role="tab" aria-selected={tab === "folders"} href="#/fill?tab=folders" className={tab === "folders" ? "on" : undefined}>
+        <Folders size={16} aria-hidden />Folders{inFolders !== undefined && <span className="n">{fmt(inFolders)}</span>}</a>
+    </div>
+  );
+}
+
+function FillFolders({ dark, p }: { dark: boolean; p: Palette }) {
+  return (
+    <main className="wrap fill-page">
+      <section className="card">
+        <div className="places-top">
+          <h1>Fill the gaps</h1>
+          <FillTabs tab="folders" />
+          <p className="places-kind-line">Folders where no photo says where it was taken, each with what is known of where it was. One press sets the
+            folder's photos with no place; each is one change in the History, undone at once. Nothing is written into the files before step 7.</p>
+        </div>
+      </section>
+      <FolderPlaces dark={dark} p={p} />
+    </main>
+  );
+}
+
+function FillGaps({ dark, p, tab }: { dark: boolean; p: Palette; tab: Kind }) {
   const data = useData<Gaps>("/gaps", 300_000);
   // Ticked = what its level ticks (sure, likely) unless flipped here; kept when the list is read again.
   const [flipped, setFlipped] = useState<Set<number>>(new Set());
@@ -94,19 +132,14 @@ export function FillPage({ dark, p, tab }: { dark: boolean; p: Palette; tab: Kin
       <section className="card">
         <div className="places-top">
           <h1>Fill the gaps</h1>
-          <div className="places-tabs" role="tablist" aria-label="What to fill in">
-            <a role="tab" aria-selected={tab === "dates"} href="#/fill" className={tab === "dates" ? "on" : undefined}>
-              <CalendarDays size={16} aria-hidden />Dates{count("dates") !== undefined && <span className="n">{fmt(count("dates")!)}</span>}</a>
-            <a role="tab" aria-selected={tab === "places"} href="#/fill?tab=places" className={tab === "places" ? "on" : undefined}>
-              <MapPin size={16} aria-hidden />Places{count("places") !== undefined && <span className="n">{fmt(count("places")!)}</span>}</a>
-          </div>
+          <FillTabs tab={tab} dates={count("dates")} places={count("places")} />
           <p className="places-kind-line">{tab === "dates"
             ? "Files with no date, whose name or folder says when they were taken."
             : "Files with a date and no place, taken near in time to photos of the same folder that have one: they get that photo's point."}
             {" "}Nothing is set until you press Set; each Set is one change in the History, undone at once.</p>
           {g && <p className="fill-missing sub">{tab === "dates"
             ? <>{fmt(g.missing.date)} files have no date; {fmt(count("dates")!)} of them can be filled in here. <a href="#/photos?date=none">See all with no date</a></>
-            : <>{fmt(g.missing.place)} files have no place; {fmt(count("places")!)} of them can be filled in here. The others are in folders with no photo that has one: set them on <a href="#/my-places?tab=found">Places</a> or <a href="#/photos?place=none">Photos</a>.</>}</p>}
+            : <>{fmt(g.missing.place)} files have no place; {fmt(count("places")!)} of them can be filled in here. The others are in folders with no photo that has one: see <a href="#/fill?tab=folders">Whole folders</a>.</>}</p>}
         </div>
         {problem && <Problem text={problem} />}
       </section>
