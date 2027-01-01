@@ -5,6 +5,7 @@ import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { PhotoView } from "@/components/LazyPhotoView";
 import { FIT_M, metres, type Other, type Point } from "@/components/PlaceAroundMap";
 import { said } from "@/components/FoundPlaces";
+import { copyText } from "@/components/Actions";
 import { Problem } from "@/components/ui";
 import { post, request } from "@/lib/api";
 import { fmt, type Palette } from "@/lib/hooks";
@@ -28,6 +29,14 @@ function PointPhotos({ pt, onOpen }: { pt: Point; onOpen: (id: number) => void }
       {pt.ids.length > shown && <button type="button" className="btn small ghost" onClick={() => setShown(shown + 24)}>{fmt(pt.ids.length - shown)} more</button>}
     </span>
   );
+}
+
+/** A point's coordinates, and a button that copies them. */
+function CopyAt({ pt }: { pt: { lat: number; lon: number } }) {
+  const [done, setDone] = useState(false);
+  const text = `${pt.lat.toFixed(6)}, ${pt.lon.toFixed(6)}`;
+  return <button type="button" className="link-btn mono around-copy" title="Copy these coordinates" onClick={() => copyText(text).then(() => setDone(true), () => undefined)}>
+    {done ? "Copied ✓" : text}</button>;
 }
 
 /** A place of one's own on its map with what is round it: the photos near it set to no place, picked point by
@@ -115,6 +124,7 @@ export function PlaceAround({ placeId, dark, p, onChanged }: { placeId: number; 
         <div className="around-point">
           <p className="around-point-head"><b>{count(own.ids.length)} of its own</b>
             <span className="sub">its files say here, {fmt(metres(data.place, own))} m from the pin{when(own) ? ` · ${when(own)}` : ""}</span>
+            <CopyAt pt={own} />
             <button type="button" className="icon-btn" onClick={() => setOwnOpen(null)} aria-label="Close"><X size={15} /></button></p>
           <PointPhotos pt={own} onOpen={(id) => setOpen({ id, list: own.ids })} />
         </div>
@@ -130,6 +140,7 @@ export function PlaceAround({ placeId, dark, p, onChanged }: { placeId: number; 
               <div key={`${pt.lat},${pt.lon}`} className="around-point">
                 <p className="around-point-head"><b>{count(pt.ids.length)}</b>
                   <span className="sub">{fmt(metres(data.place, pt))} m from {data.place.name}{when(pt) ? ` · ${when(pt)}` : ""}</span>
+                  <CopyAt pt={pt} />
                   <button type="button" className="icon-btn" onClick={() => flip(i)} aria-label="Unpick this point"><X size={15} /></button></p>
                 <PointPhotos pt={pt} onOpen={(id) => setOpen({ id, list: ids })} />
               </div>

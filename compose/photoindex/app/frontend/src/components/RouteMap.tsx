@@ -8,6 +8,7 @@ import { useEffect, useRef } from "react";
 
 import { LayerControl, baseStyle, useMapLayer, type Layer } from "@/components/StreetMap";
 import type { Palette } from "@/lib/hooks";
+import { tapToLook } from "@/lib/mapPoint";
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -72,6 +73,7 @@ export default function RouteMap({ stops, dark, p, label, onStop }: { stops: Sto
       now.current.forEach((s) => b.extend([s.lon, s.lat]));
       made.fitBounds(b, { padding: 56, maxZoom: 16, duration: 0 });
     }
+    tapToLook(made, ["stop"]);
     made.on("click", (e) => {
       const hit = made.queryRenderedFeatures([[e.point.x - 12, e.point.y - 12], [e.point.x + 12, e.point.y + 12]], { layers: ["stop"] })[0];
       if (hit) call.current(Number(hit.properties?.i));

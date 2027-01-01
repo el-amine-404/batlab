@@ -2,6 +2,7 @@ import "@/styles/found.css";
 import { Check, ChevronDown, EyeOff, Globe, Images, Lock, Map as MapIcon, MapPin, Merge, Sparkles } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 
+import { PhotoView } from "@/components/LazyPhotoView";
 import { PlacePick } from "@/components/PlacePick";
 import { Problem } from "@/components/ui";
 import { ApiError, post, request } from "@/lib/api";
@@ -58,6 +59,7 @@ export function PhotoPick({ at, total: guessed, label, onIds }: { at: string; to
   const [all, setAll] = useState<number[]>([]);
   const [off, setOff] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [viewing, setViewing] = useState<number | null>(null);
   const page = (offset: number) => {
     setBusy(true);
     request<{ total: number; files: { id: number; name: string; date: string | null }[] }>(`/library/files?at=${encodeURIComponent(at)}&sort=date&offset=${offset}&limit=48`)
@@ -73,19 +75,19 @@ export function PhotoPick({ at, total: guessed, label, onIds }: { at: string; to
   return (
     <div className="found-photos">
       <p className="found-photos-head"><b>{onIds ? `${fmt(total - off.size)} of ${fmt(total)} picked` : `${fmt(total)} photos`}</b>
-        {onIds && <span className="sub">untick the ones taken elsewhere</span>}
+        <span className="sub">{onIds ? "tap a photo to open it, untick the ones taken elsewhere" : "tap a photo to open it"}</span>
         <a className="link-btn" href={photosAt(at, label)} target="_blank" rel="noopener">Open them in Photos (new tab)</a></p>
       <ul className="found-grid">
         {files.map((f) => (
           <li key={f.id} className={off.has(f.id) ? "off" : undefined}>
-            <label title={`${f.name}${f.date ? `, ${f.date}` : ""}`}>
-              <img src={`/api/v1/files/${f.id}/thumb.jpg`} alt="" loading="lazy" decoding="async" width={96} height={96} />
-              {onIds && <input type="checkbox" checked={!off.has(f.id)} onChange={() => flip(f.id)} aria-label={`${f.name}: taken here`} />}
-            </label>
+            <button type="button" className="found-open" onClick={() => setViewing(f.id)} title={`${f.name}${f.date ? `, ${f.date}` : ""}`} aria-label={`Open ${f.name}`}>
+              <img src={`/api/v1/files/${f.id}/thumb.jpg`} alt="" loading="lazy" decoding="async" width={96} height={96} /></button>
+            {onIds && <label className="found-tick"><input type="checkbox" checked={!off.has(f.id)} onChange={() => flip(f.id)} aria-label={`${f.name}: taken here`} /></label>}
           </li>
         ))}
       </ul>
       {files.length < total && <button type="button" className="btn small ghost" disabled={busy} onClick={() => page(files.length)}>Show {fmt(Math.min(48, total - files.length))} more</button>}
+      {viewing !== null && <PhotoView fileId={viewing} list={files.map((f) => ({ file_id: f.id }))} onClose={() => setViewing(null)} />}
     </div>
   );
 }
@@ -205,8 +207,12 @@ function FoundCard({ g, mine, dark, p, onDone }: { g: Group; mine: Mine[]; dark:
           <Suspense fallback={<span className="pin-map pic-wait" />}>
             <PinMap pin={{ ...point, error_m: 10 }} dots={g.points} dark={dark} p={p} label="Map: the photos' points, and the place's pin" onPick={(lat, lon) => { setPoint({ lat, lon }); setMoved(true); }} />
           </Suspense>
-          <p className="sub">The small dots are where each photo says it was taken; the pin is where the place will be.
-            {moved ? ` Moved to ${point.lat.toFixed(6)}, ${point.lon.toFixed(6)}.` : " Click or drag it to the exact spot (the door of the house, the lighthouse)."}</p>
+          <p className="sub found-map-key">The small dots are where each photo says it was taken; the pin is where the place will be.
+            A tap shows a point and its coordinates, to copy; it moves nothing. To put the place at the exact spot (the door of the house, the lighthouse),
+            drag the pin, or tap the spot and press Move the pin here.</p>
+          {moved && <p className="found-moved" role="status"><b>Pin moved {fmt(Math.round(metres({ lat: g.lat, lon: g.lon }, point)))} m</b>
+            <span className="sub mono">{point.lat.toFixed(6)}, {point.lon.toFixed(6)}</span>
+            <button type="button" className="btn small ghost" onClick={() => { setPoint({ lat: g.lat, lon: g.lon }); setMoved(false); }}>Put it back</button></p>}
         </div>
       )}
       {show === "photos" && <PhotoPick at={`g${g.key}`} total={g.photos} label={name || "this spot"} onIds={setIds} />}

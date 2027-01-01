@@ -14,3 +14,16 @@
 .spot-to-place { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-xl); }
 .spot-to-place select, .spot-to-place input { font: inherit; min-height: 40px; padding: 0 var(--space-2); border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
 .spot-to-place-do { display: flex; gap: var(--space-2); }
+.thumb-open { all: unset; display: block; cursor: pointer; border-radius: var(--radius-lg); }
+.thumb-open:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.spot-at { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin: 0; font-size: var(--text-sm); }
+.spot-to-map { display: none; }
+/* A phone: the map shorter, the spot's photos in the page itself (no box scrolling inside the page), three across. */
+@media (max-width: 900px) {
+  .side { max-height: none; overflow: visible; overscroll-behavior: auto; scroll-margin-top: 80px; }
+  .spot-to-map { display: inline-flex; }
+}
+@media (max-width: 600px) {
+  .map-wrap { height: min(460px, 62vh); }
+  .thumbs { grid-template-columns: repeat(3, 1fr); }
+}

@@ -11,6 +11,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "reac
 
 import { request, type Spot } from "@/lib/api";
 import { escapeHtml as esc, fmt, type Palette } from "@/lib/hooks";
+import { tapToLook } from "@/lib/mapPoint";
 
 // MapLibre 6 runs its worker as a module of its own: Vite bundles it, MapLibre is told where it is.
 maplibregl.setWorkerUrl(workerUrl);
@@ -248,6 +249,8 @@ export default function StreetMap({ spots, towns, kind, approx, dark, p, onSelec
       made.on("mousemove", id, (e: MapLayerMouseEvent) => { if (e.features?.[0]) popup.setLngLat(e.lngLat).setHTML(describe(e.features[0])).addTo(made); });
       made.on("mouseleave", id, () => { made.getCanvas().style.cursor = ""; popup.remove(); });
     }
+    // A tap off the circles shows the point and its coordinates, to copy.
+    tapToLook(made, ["cluster", "spot"]);
     made.on("click", "cluster", async (e: MapLayerMouseEvent) => {
       const f = e.features?.[0];
       if (!f) return;

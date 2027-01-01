@@ -263,8 +263,8 @@ picture once zoomed). All of it in the history.
 
 - **Taken** (`taken.py`, table `gps_set`): the pin button in the photo view shows the point, how sure
   (GPSHPositioningError), where it came from (set here, then its sidecar, then the file's own tags), a
-  map from lab2's tiles and every GPS tag as stored. Change it with a click on the map (how sure follows
-  the zoom) or a place searched (a town is within 5 km); for one photo or with the photos of its folder
+  map from lab2's tiles and every GPS tag as stored. Change it with a point of the map (tap it, then Put it
+  here or Move the pin here; how sure follows the zoom), the pin dragged, or a place searched (a town is within 5 km); for one photo or with the photos of its folder
   that have none. Kept by photoindex (the dashboard counts it at once; history undoes it) and marked
   written once the file says the same; written into the files with the names (step 7) as EXIF GPS.
 - **Shown is not taken:** what the photo shows is a place shown (above), written as IPTC LocationShown,
@@ -474,6 +474,17 @@ are described on lab2.
 - **Faces**: when the box finds no face, it is tried again larger and less strictly; "Keep my box as the face"
   keeps it anyway (source `box`). Draw several boxes, then name each; "Find more faces" lists the less sure ones
   in the whole photo (and its quarters) to add one by one or all.
+
+### A tap on a map shows, it never changes
+
+Every map (the Overview's, a place's, a spot with no name yet, the place editor, an event's route, Fill, the
+photo view's) works the same way (`lib/mapPoint.ts`): a tap opens a small card at that point with its
+coordinates (latitude, longitude, 6 decimals) and Copy, plus what that map can do there: See its photos on a
+point of photos, Move the pin here on a map that has a pin. The pin moves only by that button or by a drag;
+a moved pin says by how much, with Put it back, and nothing is kept until Save. The Overview's photos open in
+the viewer, with Copy for the spot's coordinates; on a phone a spot chosen scrolls its photos into view (Back to
+the map goes up), and the map's credits start folded. Changing a saved place keeps its photos on its map: its
+own where their files say (green) and those near it set to no place (orange), each point opening its photos.
 
 ### Satellite, and your places
 

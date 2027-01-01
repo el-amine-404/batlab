@@ -11,3 +11,15 @@
   border: 0; border-radius: 0; background: #fff; display: inline-flex; align-items: center; }
 .maplibregl-ctrl-group.layer-ctrl button + button { border-left: 1px solid var(--media-ink-2); }
 .maplibregl-ctrl-group.layer-ctrl button[aria-checked="true"] { background: var(--acc); color: var(--on-acc); }
+
+/* The card a tap on any map opens (lib/mapPoint.ts): the point, its coordinates, Copy and the map's own actions. */
+.pt-popup .maplibregl-popup-content { padding: var(--space-3) var(--space-3) var(--space-2); border-radius: var(--radius-xl); background: var(--card); color: var(--ink);
+  box-shadow: 0 6px 24px rgb(0 0 0 / .25); border: 1px solid var(--line); }
+.pt-popup .maplibregl-popup-tip { border-top-color: var(--card); border-bottom-color: var(--card); }
+.pt-popup .maplibregl-popup-close-button { width: 32px; height: 32px; font-size: 20px; color: var(--muted); right: 2px; top: 2px; border-radius: var(--radius-lg); }
+.pt-pop { display: grid; gap: var(--space-1); min-width: 180px; padding-right: 22px; }
+.pt-pop-title { font-size: var(--text-sm); }
+.pt-pop-about { font-size: var(--text-xs); color: var(--muted); }
+.pt-pop-at { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--text-sm); user-select: all; -webkit-user-select: all; }
+.pt-pop-do { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1); }
+.pt-pop-do .btn { min-height: 36px; }

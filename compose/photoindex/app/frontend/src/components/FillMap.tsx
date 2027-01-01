@@ -9,6 +9,7 @@ import { useEffect, useRef } from "react";
 
 import { LayerControl, baseStyle, useMapLayer, type Layer } from "@/components/StreetMap";
 import type { Palette } from "@/lib/hooks";
+import { tapToLook } from "@/lib/mapPoint";
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -62,6 +63,7 @@ export default function FillMap({ spots, dark, p, label, onSpot }: { spots: Spot
       now.current.forEach((s) => b.extend([s.lon, s.lat]));
       made.fitBounds(b, { padding: 48, maxZoom: 17, duration: 0 });
     }
+    tapToLook(made, ["spot"]);
     made.on("click", (e) => {
       const hit = made.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ["spot"] })[0];
       if (hit) call.current(Number(hit.properties?.i));

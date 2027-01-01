@@ -9,6 +9,7 @@ import { useEffect, useRef } from "react";
 
 import { LayerControl, baseStyle, useMapLayer, type Layer } from "@/components/StreetMap";
 import type { Palette } from "@/lib/hooks";
+import { tapToLook } from "@/lib/mapPoint";
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -107,6 +108,8 @@ export default function PlaceAroundMap({ pin, near, own, others, picked, nearM, 
     all.forEach((x) => b.extend([x.lon, x.lat]));
     made.fitBounds(b, { padding: 32, maxZoom: 18, duration: 0 });
     // A tap: the nearest point under the finger (a few pixels round it: a finger is wide).
+    // Elsewhere, a tap shows the point and its coordinates, to copy; it changes nothing.
+    tapToLook(made, ["near-dot", "own-dot"]);
     made.on("click", (e) => {
       const near = made.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ["near-dot", "own-dot"] });
       const hit = near.find((f) => f.layer.id === "near-dot") ?? near[0];

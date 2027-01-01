@@ -1,5 +1,5 @@
 import "@/styles/mapcard.css";
-import { Clapperboard, ImageOff, MapPin, X } from "lucide-react";
+import { ArrowUp, Clapperboard, Copy, ImageOff, MapPin, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { Problem, Skeleton } from "@/components/ui";
@@ -9,13 +9,14 @@ import { PlacePick, type Mine, type Picked } from "@/components/PlacePick";
 import { Toast, type Toasted } from "@/components/Toast";
 import { ApiError, post, request } from "@/lib/api";
 import { fmt, useData, type Palette } from "@/lib/hooks";
-import { CopyPath, useCopyRoot } from "@/components/Actions";
+import { CopyPath, copyText, useCopyRoot } from "@/components/Actions";
+import { PhotoView } from "@/components/LazyPhotoView";
 import type { Kind, MapHandle } from "@/components/StreetMap";
 
 type SpotFile = { id: number; kind: "photo" | "video"; name: string; path: string; date: string | null };
 
 /** A small picture that says so when it can't be had, and tries once more a few seconds later. */
-export function Thumb({ file, root, picked, onPick }: { file: SpotFile; root: string; picked?: boolean; onPick?: () => void }) {
+export function Thumb({ file, root, picked, onPick, onOpen }: { file: SpotFile; root: string; picked?: boolean; onPick?: () => void; onOpen?: () => void }) {
   const [tries, setTries] = useState(0);
   const [state, setState] = useState<"loading" | "ok" | "failed">("loading");
   const src = `/api/v1/files/${file.id}/thumb.jpg${tries ? `?try=${tries}` : ""}`;
@@ -26,6 +27,8 @@ export function Thumb({ file, root, picked, onPick }: { file: SpotFile; root: st
   return (
     <figure className={`thumb ${state}`} title={`${file.name}${file.date ? ` · ${file.date}` : ""}`}>
       {state === "failed" ? <span className="no-pic"><ImageOff size={18} aria-hidden />Not readable</span>
+        : onOpen ? <button type="button" className="thumb-open" onClick={onOpen} aria-label={`Open ${file.name}`}>
+          <img src={src} alt="" loading="lazy" decoding="async" onLoad={() => setState("ok")} onError={failed} /></button>
         : <img src={src} alt={file.name} loading="lazy" decoding="async" onLoad={() => setState("ok")} onError={failed} />}
       {file.kind === "video" && <span className="kind" aria-label="Video"><Clapperboard size={12} aria-hidden /></span>}
       <span className="copy-on"><CopyPath path={file.path} root={root} /></span>
@@ -43,6 +46,7 @@ function SpotFiles({ lon, lat, level, kind, onSet }: { lon: number; lat: number;
   const [off, setOff] = useState<Set<number>>(new Set());
   const flip = (id: number) => { const n = new Set(off); if (n.has(id)) n.delete(id); else n.add(id); setOff(n); };
   const root = useCopyRoot();
+  const [viewing, setViewing] = useState<number | null>(null);
   const load = async (offset: number) => {
     setBusy(true);
     try {
@@ -55,7 +59,9 @@ function SpotFiles({ lon, lat, level, kind, onSet }: { lon: number; lat: number;
   useEffect(() => { setFiles([]); load(0); }, [lon, lat, level, kind]);
   return (
     <>
-      <div className="thumbs">{files.map((f) => <Thumb key={f.id} file={f} root={root} picked={!off.has(f.id)} onPick={joining ? () => flip(f.id) : undefined} />)}</div>
+      <div className="thumbs">{files.map((f) => <Thumb key={f.id} file={f} root={root} picked={!off.has(f.id)} onPick={joining ? () => flip(f.id) : undefined}
+        onOpen={() => setViewing(f.id)} />)}</div>
+      {viewing !== null && <PhotoView fileId={viewing} list={files.map((f) => ({ file_id: f.id }))} onClose={() => setViewing(null)} onChanged={() => void load(0)} />}
       {files.length < total && <button onClick={() => load(files.length)} disabled={busy}>Show {fmt(Math.min(24, total - files.length))} more of {fmt(total - files.length)}</button>}
       {!joining ? (
         <button type="button" className="btn small" onClick={() => setJoining(true)} title="Set these photos to one of your places, or to a new one: each then has its point, exactly"><MapPin size={14} aria-hidden />Set them to a place…</button>
@@ -117,7 +123,15 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
   // The spot itself, not its place in the list: the list is read again (after a set, every 5 minutes).
   const [spot, setSelected] = useState<Spot | null>(null);
   const [toast, setToast] = useState<Toasted | null>(null);
+  const [copied, setCopied] = useState(false);
+  const side = useRef<HTMLDivElement>(null);
   const again = () => { spots.reload(); places.reload(); };
+  // On a phone the photos are under the map: a spot chosen, they come into view (and Back to the map goes up).
+  const choose = (s: Spot | null) => {
+    setSelected(s); setCopied(false);
+    if (s && window.matchMedia("(max-width: 900px)").matches) window.setTimeout(() => side.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  };
+  const toMap = () => box.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   const map = useRef<MapHandle>(null);
   // The map's code (1 MB) and its drawing start only when the card comes near the screen, or when the page opens on it.
   const box = useRef<HTMLDivElement>(null);
@@ -137,7 +151,7 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
     <section id="map" className="card" aria-labelledby="maph">
       <div className="head">
         <div><h2 id="maph">Where they were taken</h2>
-          <div className="sub">{places.data ? `${fmt(places.data.with_place)} photos and videos with a place, around ${fmt(places.data.places)} towns. ` : ""}Scroll or pinch to zoom down to the street; click a circle to open it.</div>
+          <div className="sub">{places.data ? `${fmt(places.data.with_place)} photos and videos with a place, around ${fmt(places.data.places)} towns. ` : ""}Pinch or scroll to zoom down to the street; tap a circle to see its photos, anywhere else to see and copy that point.</div>
         </div>
         <div className="tools">
           <Seg label="Show" value={kind} onChange={setKind} options={[["all", "All"], ["photos", "Photos"], ["videos", "Videos"]] as const} />
@@ -149,22 +163,28 @@ export function MapCard({ p, dark }: { p: Palette; dark: boolean }) {
           <div className="map-wrap" ref={box}>
             {spots.data && near ? (
               <Suspense fallback={<Skeleton height={580} />}>
-                <StreetMap ref={map} spots={spots.data.spots} towns={spots.data.towns} kind={kind} approx={approx} dark={dark} p={p} onSelect={(i) => setSelected(spots.data?.spots[i] ?? null)} />
+                <StreetMap ref={map} spots={spots.data.spots} towns={spots.data.towns} kind={kind} approx={approx} dark={dark} p={p} onSelect={(i) => choose(spots.data?.spots[i] ?? null)} />
               </Suspense>
             ) : <Skeleton height={580} />}
           </div>
-          <div className="side">
+          <div className="side" ref={side}>
             {spot ? (
               <>
                 <div className="head" style={{ margin: 0 }}>
                   <b style={{ fontSize: "var(--text-base)" }}>{spots.data!.towns[spot[9]] || "This place"}</b>
-                  <button onClick={() => setSelected(null)} aria-label="Back to the top places" style={{ width: 40, padding: 0, justifyContent: "center" }}><X size={18} aria-hidden /></button>
+                  <button onClick={() => choose(null)} aria-label="Back to the top places" style={{ width: 40, padding: 0, justifyContent: "center" }}><X size={18} aria-hidden /></button>
                 </div>
+                <p className="spot-at">
+                  <span className="mono">{spot[1].toFixed(6)}, {spot[0].toFixed(6)}</span>
+                  <button type="button" className="btn small ghost" onClick={() => copyText(`${spot[1].toFixed(6)}, ${spot[0].toFixed(6)}`).then(() => setCopied(true), () => undefined)}
+                    title="Copy the coordinates (latitude, longitude)"><Copy size={14} aria-hidden />{copied ? "Copied ✓" : "Copy"}</button>
+                  <button type="button" className="btn small ghost spot-to-map" onClick={toMap}><ArrowUp size={14} aria-hidden />Back to the map</button>
+                </p>
                 <div className="sub">
                   {fmt(spot[2])} photos · {fmt(spot[3])} videos{spot[6] ? (spot[6] === spot[7] ? ` · ${spot[6]}` : ` · ${spot[6]}–${spot[7]}`) : ""}<br />
-                  {spot[4] === "exact" ? "Taken right here, within about 10 m." : `Approximate: somewhere within about ${fmt((spot[5] ?? 0) / 1000)} km (the orange circle).`}
+                  {spot[4] === "exact" ? "Taken right here, within about 10 m. Tap a photo to open it." : `Approximate: somewhere within about ${fmt((spot[5] ?? 0) / 1000)} km (the orange circle). Tap a photo to open it.`}
                 </div>
-                <SpotFiles key={`${spot[0]},${spot[1]},${spot[4]}`} lon={spot[0]} lat={spot[1]} level={spot[4]} kind={kind} onSet={(t) => { setSelected(null); setToast(t); again(); }} />
+                <SpotFiles key={`${spot[0]},${spot[1]},${spot[4]}`} lon={spot[0]} lat={spot[1]} level={spot[4]} kind={kind} onSet={(t) => { choose(null); setToast(t); again(); }} />
               </>
             ) : (
               <>
