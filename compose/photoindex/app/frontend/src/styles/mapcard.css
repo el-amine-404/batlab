@@ -26,3 +26,7 @@
   .map-wrap .pm-map { height: min(440px, 58vh); }
   .thumbs { grid-template-columns: repeat(3, 1fr); }
 }
+.picked-do { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.picked-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
+.picked-head b { flex: 1; min-width: 0; font-size: var(--text-base); padding-top: var(--space-2); }
+.picked-head button { flex: none; width: 40px; padding: 0; justify-content: center; }

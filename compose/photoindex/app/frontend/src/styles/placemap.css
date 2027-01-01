@@ -32,3 +32,14 @@
 .pm-save-name input { font: inherit; font-size: max(16px, var(--text-sm)); min-height: 40px; padding: 0 var(--space-2); border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
 .pm-save-do { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .pm .seg.seg-wrap { flex-wrap: wrap; height: auto; max-width: 100%; }
+/* Pick circles: how to pick, above the map; the box drawn over it. */
+.pm-stage { position: relative; }
+.pm-pickbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2); border: 1px solid #facc15; border-radius: var(--radius-xl); }
+.pm-pickbar .sub { flex: 1 1 220px; }
+.pm-box { position: absolute; pointer-events: none; border: 2px dashed #facc15; background: rgb(250 204 21 / 0.15); border-radius: 2px; }
+/* A phone with more buttons than the search: the search the whole width, the buttons under it. */
+@media (max-width: 600px) {
+  .pm-bar:has(> .btn ~ .btn) { flex-wrap: wrap; }
+  .pm-bar:has(> .btn ~ .btn) .pm-search { flex-basis: 100%; }
+}
+.pm-pickbar .pm-picked { font-weight: 600; }

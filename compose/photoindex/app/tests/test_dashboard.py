@@ -263,6 +263,24 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/v1/library/files", params={"at": f"p{made['id']}", "limit": 0}).json()["total"], 4)
         self.assertEqual(self.client.post("/api/v1/places/found/save", json={"key": g["key"], "name": "x"}, headers=page).status_code, 409)
 
+    def test_the_spots_picked_on_the_map_list_their_files_together_and_their_ids_to_set_them(self):
+        c = db.connect(self.settings.database)
+        here = [add(c, f"a/2024-03-01_TESTVILLE/{k}.jpg", lat=45.5, lon=-7.25, error=8) for k in range(3)]
+        there = [add(c, f"a/2024-03-02_TESTVILLE/{k}.jpg", lat=45.5003, lon=-7.2504, error=8) for k in range(2)]
+        add(c, "a/2024-03-03_FARLAND/x.jpg", lat=46.5, lon=-8.25, error=8)
+        c.close()
+        self.sign_in()
+        page = {"X-Photoindex-Page": "1"}
+        spots = [[-7.25, 45.5, "exact"], [-7.2504, 45.5003, "exact"]]
+        r = self.client.post("/api/v1/places/spots/files", json={"spots": spots, "limit": 2}, headers=page)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["total"], len(r.json()["files"]), "ids" in r.json()), (5, 2, False))
+        r = self.client.post("/api/v1/places/spots/files", json={"spots": spots, "ids": True}, headers=page).json()
+        self.assertEqual(sorted(r["ids"]), sorted(here + there))
+        self.assertEqual(self.client.post("/api/v1/places/spots/files", json={"spots": []}, headers=page).status_code, 422)
+        self.assertEqual(self.client.post("/api/v1/places/spots/files", json={"spots": [[1, 2, "far"]]}, headers=page).status_code, 422)
+        self.assertEqual(self.client.post("/api/v1/places/spots/files", json={"spots": [[-7.25, 45.5, "exact"]] * 2001}, headers=page).status_code, 422)
+
     def test_a_place_s_map_shows_the_points_near_it_and_its_photos_own_gps_and_a_move_takes_them(self):
         c = db.connect(self.settings.database)
         ids = [add(c, f"a/2024-02-18_TRIP_TESTVILLE/{k}.jpg", lat=(45.5, 45.5, 45.5002, 45.5002, 45.5028)[k], lon=-7.25, error=8) for k in range(5)]

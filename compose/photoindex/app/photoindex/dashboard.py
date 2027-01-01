@@ -486,6 +486,19 @@ class Snapshot:
                 "files": [{"id": i.id, "kind": i.kind, "name": i.path.rsplit("/", 1)[-1], "path": i.path,
                            "date": "%04d-%02d-%02d" % i.date if i.date else None} for i in wanted[offset:offset + limit]]}
 
+    def spots_files(self, keys, offset=0, limit=48, ids=False):
+        """Every photo and video of some spots of the map at once (each (lon, lat, level) as spots() rounds it),
+        newest first; ids: every id too (to set them all)."""
+        wanted = {(round(lat, 4), round(lon, 4), level) for lon, lat, level in keys}
+        found = [i for i in self.items if i.lat is not None and (round(i.lat, 4), round(i.lon, 4), precision(i.error_m)) in wanted]
+        found.sort(key=lambda i: (i.date or (0, 0, 0), i.id), reverse=True)
+        out = {"total": len(found), "offset": offset,
+               "files": [{"id": i.id, "kind": i.kind, "name": i.path.rsplit("/", 1)[-1], "path": i.path,
+                          "date": "%04d-%02d-%02d" % i.date if i.date else None} for i in found[offset:offset + limit]]}
+        if ids:
+            out["ids"] = [i.id for i in found]
+        return out
+
     def timeline(self):
         months = collections.Counter((i.date[0], i.date[1], i.kind) for i in self.items if i.date)
         if not months:

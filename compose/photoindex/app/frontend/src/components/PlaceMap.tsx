@@ -12,8 +12,8 @@ import * as maplibregl from "maplibre-gl";
 import type { GeoJSONSource, LayerSpecification, MapLayerMouseEvent, StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import { Bookmark, Globe, Home, Image as ImageIcon, Landmark, Layers, Map as MapIcon, MapPin, Search, X } from "lucide-react";
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { Bookmark, BoxSelect, Globe, Home, Image as ImageIcon, Landmark, Layers, Map as MapIcon, MapPin, Pointer, Search, X } from "lucide-react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { baseStyle, useMapLayer } from "@/components/StreetMap";
 import { post, request, type Spot, type Spots } from "@/lib/api";
@@ -55,6 +55,8 @@ export const loadSaved = (again = false) => { if (again) savedOnce = null; retur
 
 // The known places (lab2's map, Wikipedia): apart from your places (acc2) and homes (good).
 const KNOWN = "#8b5cf6";
+// The ring of a circle picked (Pick circles): apart from every other colour of the map, on the map and the satellite.
+const PICKED = "#facc15";
 const NONE = { type: "FeatureCollection" as const, features: [] };
 function ring(lat: number, lon: number, r: number) {
   const out: [number, number][] = [];
@@ -67,14 +69,14 @@ function ring(lat: number, lon: number, r: number) {
 const zoomFor = (m: number) => (m < 30 ? 17.5 : m < 120 ? 16.5 : m < 600 ? 14.5 : m < 2500 ? 12.5 : 10.5);
 const radiusOf = (s: SavedPlace) => Math.max(s.radius_m ?? s.error_m ?? 30, 15);
 
-function photosOf(spots: Spot[], from: number, to: number, kind: "all" | "photos" | "videos", exact: boolean) {
+function photosOf(spots: Spot[], from: number, to: number, kind: "all" | "photos" | "videos", exact: boolean, picked?: Set<number>) {
   const features = [];
   for (let i = 0; i < spots.length; i++) {
     const s = spots[i];
     const n = kind === "photos" ? s[2] : kind === "videos" ? s[3] : s[2] + s[3];
     if (!n || (s[4] === "exact") !== exact) continue;
     if (s[6] != null && s[7] != null && (s[7] < from || s[6] > to)) continue;
-    features.push({ type: "Feature" as const, properties: { i, n, err: s[5] ?? 0 }, geometry: { type: "Point" as const, coordinates: [s[0], s[1]] } });
+    features.push({ type: "Feature" as const, properties: { i, n, err: s[5] ?? 0, p: picked?.has(i) ? 1 : 0 }, geometry: { type: "Point" as const, coordinates: [s[0], s[1]] } });
   }
   return { type: "FeatureCollection" as const, features };
 }
@@ -97,18 +99,28 @@ function style(dark: boolean, p: Palette, layer: "map" | "satellite"): StyleSpec
   const text = dark || layer === "satellite" ? "#fff" : p.ink;
   const layers: LayerSpecification[] = [
     { id: "approx", type: "circle", source: "approx",
-      paint: { "circle-color": p.muted, "circle-opacity": 0.12, "circle-stroke-color": p.muted, "circle-stroke-width": 1.5, "circle-stroke-opacity": 0.8, "circle-pitch-alignment": "map",
+      paint: { "circle-color": p.muted, "circle-opacity": 0.12, "circle-stroke-color": ["case", ["==", ["get", "p"], 1], PICKED, p.muted],
+        "circle-stroke-width": ["case", ["==", ["get", "p"], 1], 3, 1.5], "circle-stroke-opacity": 0.8, "circle-pitch-alignment": "map",
         "circle-radius": ["interpolate", ["exponential", 2], ["zoom"], 0, ["*", ["get", "err"], 1 / (78271.5 * 0.83)], 22, ["*", ["get", "err"], 2 ** 22 / (78271.5 * 0.83)]] } },
     { id: "area-fill", type: "fill", source: "areas", paint: { "fill-color": ["case", ["==", ["get", "home"], 1], p.good, p.acc2], "fill-opacity": 0.1 } },
     { id: "area-line", type: "line", source: "areas", paint: { "line-color": ["case", ["==", ["get", "home"], 1], p.good, p.acc2], "line-width": 1.5, "line-dasharray": [2, 1.5] } },
     { id: "cluster", type: "circle", source: "photos", filter: ["has", "point_count"],
-      paint: { "circle-color": p.acc, "circle-opacity": 0.9, "circle-stroke-color": edge, "circle-stroke-width": 1.5,
+      paint: { "circle-color": p.acc, "circle-opacity": 0.9, "circle-stroke-color": ["case", [">", ["get", "pk"], 0], PICKED, edge],
+        "circle-stroke-width": ["case", [">", ["get", "pk"], 0], 3.5, 1.5],
         "circle-radius": ["interpolate", ["linear"], ["get", "n"], 2, 12, 50, 17, 500, 23, 5000, 30] } },
     { id: "cluster-n", type: "symbol", source: "photos", filter: ["has", "point_count"],
       layout: { "text-field": ["number-format", ["get", "n"], { locale: "en" }], "text-font": ["Noto Sans Medium"], "text-size": 11, "text-allow-overlap": true },
       paint: { "text-color": "#fff" } },
     { id: "photo", type: "circle", source: "photos", filter: ["!", ["has", "point_count"]],
-      paint: { "circle-color": p.acc, "circle-stroke-color": edge, "circle-stroke-width": 1.5, "circle-radius": ["interpolate", ["linear"], ["get", "n"], 1, 5, 10, 8, 100, 12, 1000, 17] } },
+      paint: { "circle-color": p.acc, "circle-stroke-color": ["case", ["==", ["get", "p"], 1], PICKED, edge], "circle-stroke-width": ["case", ["==", ["get", "p"], 1], 3.5, 1.5],
+        "circle-radius": ["interpolate", ["linear"], ["get", "n"], 1, 8, 10, 10, 100, 13, 1000, 18] } },
+    // How many files each circle is, at every zoom (a group says the sum).
+    { id: "photo-n", type: "symbol", source: "photos", filter: ["!", ["has", "point_count"]],
+      layout: { "text-field": ["number-format", ["get", "n"], { locale: "en" }], "text-font": ["Noto Sans Medium"], "text-size": 10, "text-allow-overlap": true },
+      paint: { "text-color": "#fff" } },
+    { id: "approx-n", type: "symbol", source: "approx",
+      layout: { "text-field": ["number-format", ["get", "n"], { locale: "en" }], "text-font": ["Noto Sans Medium"], "text-size": 11 },
+      paint: { "text-color": text, "text-halo-color": edge, "text-halo-width": 1.4 } },
     { id: "known", type: "circle", source: "known", paint: { "circle-radius": 6, "circle-color": KNOWN, "circle-stroke-color": edge, "circle-stroke-width": 1.5 } },
     { id: "known-name", type: "symbol", source: "known", minzoom: 14,
       layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Medium"], "text-size": 11, "text-offset": [0, 1.1], "text-anchor": "top", "text-max-width": 9 },
@@ -123,7 +135,7 @@ function style(dark: boolean, p: Palette, layer: "map" | "satellite"): StyleSpec
   ];
   return baseStyle(dark, {
     sources: {
-      photos: { type: "geojson", data: NONE, cluster: true, clusterRadius: 40, clusterMaxZoom: 16, clusterProperties: { n: ["+", ["get", "n"]] } },
+      photos: { type: "geojson", data: NONE, cluster: true, clusterRadius: 40, clusterMaxZoom: 16, clusterProperties: { n: ["+", ["get", "n"]], pk: ["+", ["get", "p"]] } },
       approx: { type: "geojson", data: NONE }, areas: { type: "geojson", data: NONE }, points: { type: "geojson", data: NONE }, known: { type: "geojson", data: NONE }, sure: { type: "geojson", data: NONE },
     },
     layers,
@@ -149,11 +161,15 @@ export type PlaceMapProps = {
   /** Tall, in pixels (the page's own size when 0: position it). */
   height?: number;
   label?: string;
+  /** Pick circles (the Map page): the spots picked (their place in the spots), a tap or a group flips them, a box adds. */
+  pick?: { picked: Set<number>; flip: (is: number[]) => void; add: (is: number[]) => void; onDone: () => void; note?: string } | null;
+  /** More buttons in the bar, after the search. */
+  tools?: ReactNode;
 };
 
 export type PlaceMapHandle = { flyTo: (lat: number, lon: number, zoom?: number) => void; fit: (points: { lat: number; lon: number }[]) => void };
 
-export default function PlaceMap({ dark, p, value, onChange, around, fit, folder = "", onSpot, actions, height = 420, label, spots: given, ref }: PlaceMapProps) {
+export default function PlaceMap({ dark, p, value, onChange, around, fit, folder = "", onSpot, actions, height = 420, label, spots: given, ref, pick, tools }: PlaceMapProps) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const marker = useRef<maplibregl.Marker | null>(null);
@@ -171,8 +187,11 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
   const [ready, setReady] = useState(false);
   // "Save a place here": the point, its name and how wide, in a small form over the map.
   const [saving, setSaving] = useState<{ lat: number; lon: number } | null>(null);
-  const live = useRef({ value, onChange, onSpot, actions, spots, saved, known });
-  live.current = { value, onChange, onSpot, actions, spots, saved, known };
+  // Pick circles: by taps, or a box drawn (the map then pans with two fingers or the buttons only).
+  const [boxing, setBoxing] = useState(false);
+  const [drawn, setDrawn] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const live = useRef({ value, onChange, onSpot, actions, spots, saved, known, pick, boxing });
+  live.current = { value, onChange, onSpot, actions, spots, saved, known, pick, boxing };
 
   useEffect(() => { if (given === undefined) loadSpots().then(setRead, () => setRead({ spots: [], towns: [] })); loadSaved().then(setSaved, () => setSaved([])); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useImperativeHandle(ref, () => ({
@@ -215,18 +234,28 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
     ];
     // A tap off the photos and places: the point's card (its coordinates, Copy, and what this map can do there).
     foldCredits(made);
+    // Picking: a circle's or a group's spots flipped (the indices of the spots under them).
+    const leaves = async (f: maplibregl.MapGeoJSONFeature): Promise<number[]> => {
+      if (!f.properties.cluster) return [Number(f.properties.i)];
+      const all = await (made.getSource("photos") as GeoJSONSource).getClusterLeaves(f.properties.cluster_id as number, Infinity, 0);
+      return all.map((x) => Number(x.properties?.i));
+    };
+    const picking = () => !!live.current.pick;
     made.on("click", (e) => {
+      if (picking()) return;
       const hit = made.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ["cluster", "photo", "approx", "place", "known"].filter((l) => made.getLayer(l)) });
       if (!hit.length) showPoint(made, e.lngLat.lat, e.lngLat.lng, { actions: here(e.lngLat.lat, e.lngLat.lng) });
     });
     made.on("click", "cluster", async (e: MapLayerMouseEvent) => {
       const f = e.features?.[0];
       if (!f) return;
+      if (picking()) { live.current.pick?.flip(await leaves(f)); return; }
       const zoom = await (made.getSource("photos") as GeoJSONSource).getClusterExpansionZoom(f.properties.cluster_id as number);
       made.easeTo({ center: (f.geometry as unknown as { coordinates: [number, number] }).coordinates, zoom: zoom + 0.3, duration: 450 });
     });
     made.on("click", "approx", (e: MapLayerMouseEvent) => {
       const f = e.features?.[0];
+      if (f && picking()) { if (!made.queryRenderedFeatures(e.point, { layers: ["photo", "cluster"] }).length) live.current.pick?.flip([Number(f.properties.i)]); return; }
       const s = f ? live.current.spots?.spots[Number(f.properties.i)] : undefined;
       if (!s) return;
       const n = Number(f!.properties.n);
@@ -235,6 +264,7 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
     });
     made.on("click", "photo", (e: MapLayerMouseEvent) => {
       const f = e.features?.[0];
+      if (f && picking()) { live.current.pick?.flip([Number(f.properties.i)]); return; }
       const s = f ? live.current.spots?.spots[Number(f.properties.i)] : undefined;
       if (!s) return;
       const n = Number(f!.properties.n);
@@ -248,6 +278,7 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
     });
     made.on("click", "place", (e: MapLayerMouseEvent) => {
       const f = e.features?.[0];
+      if (picking()) return;
       const s = f ? live.current.saved.find((x) => x.id === Number(f.properties.id)) : undefined;
       if (!s) return;
       showPoint(made, s.lat, s.lon, { title: s.name, about: `${s.kind === "home" ? "Your home" : "Your place"} · within ${fmt(radiusOf(s))} m${s.used ? ` · ${fmt(s.used)} files set to it` : ""}`,
@@ -258,6 +289,7 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
     });
     made.on("click", "known", (e: MapLayerMouseEvent) => {
       const f = e.features?.[0];
+      if (picking()) return;
       const k = f ? live.current.known[Number(f.properties.i)] : undefined;
       if (!k) return;
       showPoint(made, k.lat, k.lon, { title: k.name, about: k.about,
@@ -298,8 +330,57 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
   }, [spots]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (id: string, data: unknown) => (map.current?.getSource(id) as GeoJSONSource | undefined)?.setData(data as never);
-  useEffect(() => { if (ready) set("photos", shown.photos && spots ? photosOf(spots.spots, from, to, kind, true) : NONE); }, [ready, spots, shown.photos, from, to, kind]);
-  useEffect(() => { if (ready) set("approx", shown.approx && spots ? photosOf(spots.spots, from, to, kind, false) : NONE); }, [ready, spots, shown.approx, from, to, kind]);
+  useEffect(() => { if (ready) set("photos", shown.photos && spots ? photosOf(spots.spots, from, to, kind, true, pick?.picked) : NONE); }, [ready, spots, shown.photos, from, to, kind, pick?.picked]);
+  useEffect(() => { if (ready) set("approx", shown.approx && spots ? photosOf(spots.spots, from, to, kind, false, pick?.picked) : NONE); }, [ready, spots, shown.approx, from, to, kind, pick?.picked]);
+  // Drawing a box, the map doesn't pan with one finger or the mouse (two fingers and the buttons still move it).
+  const picking = !!pick;
+  useEffect(() => { if (!picking) setBoxing(false); }, [picking]);
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !picking || !boxing) return;
+    m.dragPan.disable();
+    const stage = m.getCanvasContainer();
+    const canvas = m.getCanvas();
+    canvas.style.cursor = "crosshair"; canvas.style.touchAction = "none";
+    // Draw a box: one finger, a pen or the mouse draws it, and every circle in it is picked; two fingers cancel it.
+    const fingers = new Set<number>();
+    let from: { x: number; y: number } | null = null, till: { x: number; y: number } | null = null;
+    const at = (e: PointerEvent) => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    const down = (e: PointerEvent) => {
+      fingers.add(e.pointerId);
+      if (fingers.size > 1 || (e.pointerType === "mouse" && e.button !== 0)) { from = till = null; setDrawn(null); return; }
+      from = till = at(e);
+      try { stage.setPointerCapture(e.pointerId); } catch { /* not captured: still drawn while over the map */ }
+    };
+    const move = (e: PointerEvent) => {
+      if (!from || fingers.size > 1) return;
+      till = at(e);
+      setDrawn({ x: Math.min(from.x, till.x), y: Math.min(from.y, till.y), w: Math.abs(till.x - from.x), h: Math.abs(till.y - from.y) });
+    };
+    const up = async (e: PointerEvent) => {
+      fingers.delete(e.pointerId);
+      const a = from, b = till;
+      from = till = null; setDrawn(null);
+      if (!a || !b || e.type === "pointercancel" || Math.abs(a.x - b.x) + Math.abs(a.y - b.y) < 8) return;
+      const hit = m.queryRenderedFeatures([[Math.min(a.x, b.x), Math.min(a.y, b.y)], [Math.max(a.x, b.x), Math.max(a.y, b.y)]],
+        { layers: ["photo", "cluster", "approx"].filter((l) => m.getLayer(l)) });
+      const is = new Set<number>();
+      for (const f of hit) {
+        if (!f.properties.cluster) { is.add(Number(f.properties.i)); continue; }
+        const all = await (m.getSource("photos") as GeoJSONSource).getClusterLeaves(f.properties.cluster_id as number, Infinity, 0);
+        all.forEach((x) => is.add(Number(x.properties?.i)));
+      }
+      if (is.size) live.current.pick?.add([...is]);
+    };
+    const upped = (e: PointerEvent) => void up(e);
+    stage.addEventListener("pointerdown", down); stage.addEventListener("pointermove", move);
+    stage.addEventListener("pointerup", upped); stage.addEventListener("pointercancel", upped);
+    return () => {
+      stage.removeEventListener("pointerdown", down); stage.removeEventListener("pointermove", move);
+      stage.removeEventListener("pointerup", upped); stage.removeEventListener("pointercancel", upped);
+      m.dragPan.enable(); canvas.style.cursor = ""; canvas.style.touchAction = ""; setDrawn(null);
+    };
+  }, [picking, boxing, ready]);
   useEffect(() => { if (ready) { const x = placesOf(saved, shown); set("points", x.points); set("areas", x.areas); } }, [ready, saved, shown.places, shown.homes]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (ready) set("known", shown.known ? knownOf(known) : NONE); }, [ready, known, shown.known]);
   useEffect(() => { if (ready) set("sure", sureOf(value)); }, [ready, value?.lat, value?.lon, value?.error_m]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -352,6 +433,7 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
     <div className="pm">
       <div className="pm-bar">
         <PlaceSearch folder={folder} near={value ?? null} onPick={picked} />
+        {tools}
         <button type="button" className={`btn small${panel ? " on" : ""}`} aria-expanded={panel} onClick={() => setPanel(!panel)}><Layers size={15} aria-hidden />Show</button>
       </div>
       {panel && (
@@ -384,8 +466,22 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
             <span className="pm-key k-known" /> known places · a tap shows a point and its coordinates, it changes nothing</p>
         </div>
       )}
-      <div ref={box} className="pm-map" style={height ? { height } : undefined} role="region"
-        aria-label={label ?? (onChange ? "Map: tap a point, a photo or a place to see it, then choose; drag the pin to move it" : "Map: tap a point, a photo or a place to see it")} />
+      {pick && (
+        <div className="pm-pickbar" role="group" aria-label="Pick circles">
+          <span className="seg" role="radiogroup" aria-label="How to pick">
+            <button type="button" role="radio" aria-checked={!boxing} className={!boxing ? "on" : ""} onClick={() => setBoxing(false)}><Pointer size={14} aria-hidden />Tap circles</button>
+            <button type="button" role="radio" aria-checked={boxing} className={boxing ? "on" : ""} onClick={() => setBoxing(true)}><BoxSelect size={14} aria-hidden />Draw a box</button>
+          </span>
+          <span className="sub">{boxing ? "Drag round the circles to pick them all. Two fingers or + and − still move the map." : "A tap picks a circle or a group, a second tap unpicks it. The map still moves."}</span>
+          {pick.note && <span className="pm-picked" aria-live="polite">{pick.note}</span>}
+          <button type="button" className="btn small ghost" onClick={pick.onDone}>Done</button>
+        </div>
+      )}
+      <div className="pm-stage">
+        <div ref={box} className="pm-map" style={height ? { height } : undefined} role="region"
+          aria-label={label ?? (pick ? "Map: tap circles to pick them, or draw a box round them" : onChange ? "Map: tap a point, a photo or a place to see it, then choose; drag the pin to move it" : "Map: tap a point, a photo or a place to see it")} />
+        {drawn && <div className="pm-box" style={{ left: drawn.x, top: drawn.y, width: drawn.w, height: drawn.h }} aria-hidden />}
+      </div>
       {saving && <SaveHere at={saving} onClose={() => setSaving(null)} onSaved={(place) => {
         setSaving(null);
         loadSaved(true).then(setSaved, () => undefined);

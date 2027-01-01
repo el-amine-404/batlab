@@ -44,6 +44,9 @@ PAGE_POLICY = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self'
                f"form-action 'self' {' '.join(byimage.sites())}; object-src 'none'")
 
 FIX_NAMES = {"gps": "photos-without-an-exact-place", "date": "photos-without-a-date"}
+# The map's Pick circles: how many spots, and how many files to set at once.
+MOST_SPOTS = 2000
+MOST_PICKED = 5000
 
 
 def _file_in(folder: Path, rel: str) -> Path | None:
@@ -340,6 +343,26 @@ def create_app(settings, schedule=True) -> FastAPI:
         if kind not in ("all", "photos", "videos"):
             raise HTTPException(422, "kind is all, photos or videos.")
         return snap().spot_files(lon, lat, precision, kind, max(offset, 0), min(max(limit, 1), 200))
+
+    @api.post("/places/spots/files", tags=["Charts"])
+    def spots_files(body: dict):
+        """{spots: [[lon, lat, level]...] (at most MOST_SPOTS), offset, limit, ids}: the files of the spots picked on the map."""
+        keys = []
+        for x in (body.get("spots") or [])[:MOST_SPOTS + 1]:
+            if not (isinstance(x, list) and len(x) == 3 and all(isinstance(v, (int, float)) for v in x[:2]) and x[2] in ("exact", "1km", "5km", "50km")):
+                raise HTTPException(422, "Each spot is [lon, lat, level].")
+            keys.append((float(x[0]), float(x[1]), x[2]))
+        if not keys:
+            raise HTTPException(422, "No spot is picked.")
+        if len(keys) > MOST_SPOTS:
+            raise HTTPException(422, f"At most {MOST_SPOTS} spots at once: pick fewer, or zoom in.")
+        offset, limit = body.get("offset", 0), body.get("limit", 48)
+        if not isinstance(offset, int) or not isinstance(limit, int):
+            raise HTTPException(422, "offset and limit are numbers.")
+        out = snap().spots_files(keys, max(offset, 0), min(max(limit, 1), 200), ids=bool(body.get("ids")))
+        if "ids" in out and len(out["ids"]) > MOST_PICKED:
+            raise HTTPException(422, f"{out['total']} files: at most {MOST_PICKED} at once. Pick fewer spots.")
+        return out
 
     word_search = words.Search(lambda: models.Words(settings.models, 2), lambda: connection())
 
