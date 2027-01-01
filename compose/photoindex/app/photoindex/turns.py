@@ -112,7 +112,7 @@ def turn_sure(connection, by=BY):
             now = db.now()
             with db.transaction(connection):
                 connection.executemany("INSERT OR REPLACE INTO turn_auto (file_id, quarters, at) VALUES (?, ?, ?)", [(f, q, now) for f in part])
-    return {"turned": sum(len(v) for v in todo.values()), "changes": [str(c) for c in changes]}
+    return {"turned": sum(len(v) for v in todo.values()), "changes": [c.change for c in changes]}
 
 
 def turned_by_itself(connection):
