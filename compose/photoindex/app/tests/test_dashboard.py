@@ -263,6 +263,19 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/v1/library/files", params={"at": f"p{made['id']}", "limit": 0}).json()["total"], 4)
         self.assertEqual(self.client.post("/api/v1/places/found/save", json={"key": g["key"], "name": "x"}, headers=page).status_code, 409)
 
+    def test_the_place_search_says_where_it_looked_and_the_towns_and_countries_complete(self):
+        self.sign_in()
+        r = self.client.get("/api/v1/where/search", params={"q": "testel corner", "lat": 45.5, "lon": -7.25, "radius": 2000}).json()
+        self.assertEqual((r["around"]["kind"], r["map"], r["schools"]), ("view", [], []))  # no map here: nothing, and no school named so
+        countries = self.client.get("/api/v1/where/countries").json()
+        self.assertGreater(len(countries), 150)
+        self.assertEqual(set(countries[0]), {"name", "code", "towns", "lat", "lon"})
+        towns = self.client.get("/api/v1/where/towns", params={"q": "zzzzqx"}).json()
+        self.assertEqual(towns["towns"], [])
+        self.assertEqual(self.client.get("/api/v1/where/school/999999").status_code, 404)
+        self.assertIn(self.client.get("/api/v1/where/near", params={"lat": 45.5, "lon": -7.25}).status_code, (503,))
+        self.assertEqual(self.client.get("/api/v1/where/near", params={"lat": 95, "lon": 0}).status_code, 422)
+
     def test_the_spots_picked_on_the_map_list_their_files_together_and_their_ids_to_set_them(self):
         c = db.connect(self.settings.database)
         here = [add(c, f"a/2024-03-01_TESTVILLE/{k}.jpg", lat=45.5, lon=-7.25, error=8) for k in range(3)]

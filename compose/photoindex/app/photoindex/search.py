@@ -98,7 +98,7 @@ class Spots:
             key = (round(item.lat, 3), round(item.lon, 3))
             s = spots.get(key)
             if s is None:
-                s = spots[key] = {"lat": 0.0, "lon": 0.0, "photos": 0, "by_hand": 0, "folders": {}}
+                s = spots[key] = {"lat": 0.0, "lon": 0.0, "photos": 0, "by_hand": 0, "folders": {}, "photo": item.id}
             s["lat"] += item.lat
             s["lon"] += item.lon
             s["photos"] += 1
@@ -107,7 +107,7 @@ class Spots:
         self.spots = []
         for s in spots.values():
             folders = sorted(s["folders"].items(), key=lambda f: -f[1])[:5]
-            self.spots.append({"lat": s["lat"] / s["photos"], "lon": s["lon"] / s["photos"], "photos": s["photos"], "by_hand": s["by_hand"],
+            self.spots.append({"lat": s["lat"] / s["photos"], "lon": s["lon"] / s["photos"], "photos": s["photos"], "by_hand": s["by_hand"], "photo": s["photo"],
                                "folders": [(path, n, norm(path.rsplit("/", 1)[-1]), norm(path)) for path, n in folders]})
 
 
@@ -132,7 +132,7 @@ def used_spots(spots, typed, most=4):
         if any(o["folder"] == path for o in out):  # a folder once: at the spot with most of its photos
             continue
         out.append({"lat": round(s["lat"], 6), "lon": round(s["lon"], 6), "photos": s["photos"], "by_hand": s["by_hand"],
-                    "folder": path, "in_folder": n})
+                    "folder": path, "in_folder": n, "photo": s.get("photo")})
         if len(out) >= most:
             break
     return out

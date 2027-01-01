@@ -241,7 +241,7 @@ def card(row):
     level = next(label for lv, label in DATASETS.values() if lv == row["level"])
     source = SOURCES.get(row["level"], MENPS)
     prefix = "mesrsi" if source == HIGHER else "menps"
-    return {"key": f"{prefix}:{row['level']}:{row['name']}|{commune(row['commune'])}", "name": nice(row["name"]),
+    return {"id": row.get("id"), "key": f"{prefix}:{row['level']}:{row['name']}|{commune(row['commune'])}", "name": nice(row["name"]),
             "official_name": row["name"], "name_ar": row["name_ar"], "address": row["address"],
             "address_ar": row["address_ar"], "commune": commune(row["commune"]), "province": row["province"],
             "region": row["region"], "level": row["level"], "level_label": level, "source": source,
@@ -267,6 +267,13 @@ def search(connection, text, place="", limit=8):
                       r["name"], r))
     found.sort(key=lambda f: f[:4])
     return [card(f[-1]) for f in found[:limit]]
+
+
+def by_id(connection, school_id):
+    """One school of the lists, as card() shows it, or None."""
+    ensure(connection)
+    row = next((r for r in _all(connection) if r["id"] == school_id), None)
+    return card(row) if row else None
 
 
 def towns(connection):

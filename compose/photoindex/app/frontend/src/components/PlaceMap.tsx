@@ -12,14 +12,15 @@ import * as maplibregl from "maplibre-gl";
 import type { GeoJSONSource, LayerSpecification, MapLayerMouseEvent, StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import { Bookmark, BoxSelect, Globe, Home, Image as ImageIcon, Landmark, Layers, Map as MapIcon, MapPin, Pointer, Search, X } from "lucide-react";
+import { Bookmark, BoxSelect, Globe, Home, Image as ImageIcon, Landmark, Layers, Map as MapIcon, MapPin, Pointer } from "lucide-react";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { baseStyle, useMapLayer } from "@/components/StreetMap";
 import { post, request, type Spot, type Spots } from "@/lib/api";
 import { said } from "@/components/FoundPlaces";
-import { fmt, useDismiss, type Palette } from "@/lib/hooks";
+import { fmt, type Palette } from "@/lib/hooks";
 import { foldCredits, showPoint, type PointAction } from "@/lib/mapPoint";
+import { NearPanel, PlaceSearch, far, type Found } from "@/components/PlaceFinder";
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -37,10 +38,8 @@ export const exactness = (m: number) => EXACTNESS.reduce((a, b) => (Math.abs(Mat
 
 export type SavedPlace = { id: number; name: string; lat: number; lon: number; error_m: number; radius_m: number | null; kind: string; used: number; private?: boolean;
   details?: Record<string, string> };
-type Found = { key: string; name: string; about: string; lat: number; lon: number; source: string; metres?: number };
-type Used = { lat: number; lon: number; photos: number; by_hand: number; folder: string; town: string };
-type Searched = { point: { lat: number; lon: number } | null; saved: SavedPlace[]; used: Used[]; map: Found[]; online: Found[]; town: string; problem: string; asked: boolean };
-type Near = { found: (Found & { url?: string })[]; problem: string; online: boolean };
+type Known = { key: string; name: string; about: string; lat: number; lon: number; source: string; metres?: number };
+type Near = { found: (Known & { url?: string })[]; problem: string; online: boolean };
 
 type Shown = { photos: boolean; approx: boolean; places: boolean; homes: boolean; known: boolean };
 const SHOWN_KEY = "photos:map-shown";
@@ -57,6 +56,8 @@ export const loadSaved = (again = false) => { if (again) savedOnce = null; retur
 const KNOWN = "#8b5cf6";
 // The ring of a circle picked (Pick circles): apart from every other colour of the map, on the map and the satellite.
 const PICKED = "#facc15";
+// A place found by the search or what is near: apart from your places (acc2), homes (good) and known ones (purple).
+const FOUND = "#f43f5e";
 const NONE = { type: "FeatureCollection" as const, features: [] };
 function ring(lat: number, lon: number, r: number) {
   const out: [number, number][] = [];
@@ -89,10 +90,32 @@ function placesOf(saved: SavedPlace[], shown: Shown) {
       geometry: { type: "Polygon" as const, coordinates: [ring(s.lat, s.lon, radiusOf(s))] } })) },
   };
 }
-const knownOf = (found: Found[]) => ({ type: "FeatureCollection" as const,
+const knownOf = (found: Known[]) => ({ type: "FeatureCollection" as const,
   features: found.map((f, i) => ({ type: "Feature" as const, properties: { i, name: f.name }, geometry: { type: "Point" as const, coordinates: [f.lon, f.lat] } })) });
 const sureOf = (v: Chosen | null | undefined) => (v ? { type: "FeatureCollection" as const,
   features: [{ type: "Feature" as const, properties: {}, geometry: { type: "Polygon" as const, coordinates: [ring(v.lat, v.lon, Math.max(v.error_m, 8))] } }] } : NONE);
+
+const nearbyM = (lat1: number, lon1: number, lat2: number, lon2: number) => {
+  const p1 = (lat1 * Math.PI) / 180, p2 = (lat2 * Math.PI) / 180;
+  const a = Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin((((lon2 - lon1) * Math.PI) / 180) / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
+};
+/** How wide a place found is, in metres: an outline's half diagonal, a street's block, a neighbourhood, a point. */
+function widthOf(f: Found) {
+  const pts = f.shape?.parts.flat() ?? [];
+  if (f.shape?.type === "area" && pts.length > 2) {
+    const lons = pts.map((q) => q[0]), lats = pts.map((q) => q[1]);
+    return Math.max(15, Math.min(5000, nearbyM(Math.min(...lats), Math.min(...lons), Math.max(...lats), Math.max(...lons)) / 2));
+  }
+  if (f.shape?.type === "lines") return 250;
+  return ["neighbourhood", "suburb", "quarter", "village", "locality"].includes(f.kind ?? "") ? 1000 : 25;
+}
+const foundOf = (f: Found) => ({ type: "FeatureCollection" as const, features: [
+  ...(f.shape ? [{ type: "Feature" as const, properties: {}, geometry: f.shape.type === "area"
+    ? { type: "Polygon" as const, coordinates: f.shape.parts } : { type: "MultiLineString" as const, coordinates: f.shape.parts } }] : []),
+  { type: "Feature" as const, properties: {}, geometry: { type: "Point" as const, coordinates: [f.lon, f.lat] } }] });
+const nearOf = (found: Found[]) => ({ type: "FeatureCollection" as const,
+  features: found.map((f, i) => ({ type: "Feature" as const, properties: { i, name: f.named === false ? "" : f.name }, geometry: { type: "Point" as const, coordinates: [f.lon, f.lat] } })) });
 
 function style(dark: boolean, p: Palette, layer: "map" | "satellite"): StyleSpecification {
   const edge = dark || layer === "satellite" ? "#000" : "#fff";
@@ -130,12 +153,22 @@ function style(dark: boolean, p: Palette, layer: "map" | "satellite"): StyleSpec
     { id: "place-name", type: "symbol", source: "points", minzoom: 12,
       layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Medium"], "text-size": 12, "text-offset": [0, 1.1], "text-anchor": "top", "text-max-width": 10 },
       paint: { "text-color": text, "text-halo-color": edge, "text-halo-width": 1.4 } },
+    // A place found (a search, what is near): its outline or its street drawn, its point ringed.
+    { id: "found-fill", type: "fill", source: "found", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": FOUND, "fill-opacity": 0.18 } },
+    { id: "found-line", type: "line", source: "found", filter: ["!=", ["geometry-type"], "Point"], paint: { "line-color": FOUND, "line-width": 3.5, "line-opacity": 0.9 } },
+    { id: "found-dot", type: "circle", source: "found", filter: ["==", ["geometry-type"], "Point"],
+      paint: { "circle-radius": 8, "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": FOUND, "circle-stroke-width": 3 } },
+    { id: "near-dot", type: "circle", source: "near", paint: { "circle-radius": 6, "circle-color": FOUND, "circle-stroke-color": edge, "circle-stroke-width": 1.5 } },
+    { id: "near-name", type: "symbol", source: "near", minzoom: 15,
+      layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Medium"], "text-size": 11, "text-offset": [0, 1], "text-anchor": "top", "text-max-width": 9 },
+      paint: { "text-color": text, "text-halo-color": edge, "text-halo-width": 1.3 } },
     { id: "sure-fill", type: "fill", source: "sure", paint: { "fill-color": p.acc, "fill-opacity": 0.16 } },
     { id: "sure-line", type: "line", source: "sure", paint: { "line-color": p.acc, "line-width": 2 } },
   ];
   return baseStyle(dark, {
     sources: {
       photos: { type: "geojson", data: NONE, cluster: true, clusterRadius: 40, clusterMaxZoom: 16, clusterProperties: { n: ["+", ["get", "n"]], pk: ["+", ["get", "p"]] } },
+      found: { type: "geojson", data: NONE }, near: { type: "geojson", data: NONE },
       approx: { type: "geojson", data: NONE }, areas: { type: "geojson", data: NONE }, points: { type: "geojson", data: NONE }, known: { type: "geojson", data: NONE }, sure: { type: "geojson", data: NONE },
     },
     layers,
@@ -179,19 +212,22 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
   const [read, setRead] = useState<Spots | null>(null);
   const spots = given ?? read;
   const [saved, setSaved] = useState<SavedPlace[]>([]);
-  const [known, setKnown] = useState<Found[]>([]);
+  const [known, setKnown] = useState<Known[]>([]);
   const [knownNote, setKnownNote] = useState("");
   const [years, setYears] = useState<[number, number] | null>(null);
   const [kind, setKind] = useState<"all" | "photos" | "videos">("all");
   const [panel, setPanel] = useState(false);
   const [ready, setReady] = useState(false);
   // "Save a place here": the point, its name and how wide, in a small form over the map.
-  const [saving, setSaving] = useState<{ lat: number; lon: number } | null>(null);
+  const [saving, setSaving] = useState<{ lat: number; lon: number; name?: string; wide?: number } | null>(null);
+  // What is near a point (its panel), and what it found (dots on the map).
+  const [nearAt, setNearAt] = useState<{ lat: number; lon: number } | null>(null);
+  const [nearFound, setNearFound] = useState<Found[]>([]);
   // Pick circles: by taps, or a box drawn (the map then pans with two fingers or the buttons only).
   const [boxing, setBoxing] = useState(false);
   const [drawn, setDrawn] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
-  const live = useRef({ value, onChange, onSpot, actions, spots, saved, known, pick, boxing });
-  live.current = { value, onChange, onSpot, actions, spots, saved, known, pick, boxing };
+  const live = useRef({ value, onChange, onSpot, actions, spots, saved, known, pick, boxing, nearFound, showFound: (_f: Found) => {} });
+  live.current = { value, onChange, onSpot, actions, spots, saved, known, pick, boxing, nearFound, showFound: (f: Found) => showFound(f) };
 
   useEffect(() => { if (given === undefined) loadSpots().then(setRead, () => setRead({ spots: [], towns: [] })); loadSaved().then(setSaved, () => setSaved([])); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useImperativeHandle(ref, () => ({
@@ -231,6 +267,7 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
         run: () => choose({ lat, lon, error_m: live.current.value?.error_m ?? 10, label: "", saved: null }) }] : []),
       ...(live.current.actions?.(lat, lon) ?? []),
       { label: "Save a place here", run: () => setSaving({ lat, lon }) },
+      { label: "What is near here", run: () => setNearAt({ lat, lon }) },
     ];
     // A tap off the photos and places: the point's card (its coordinates, Copy, and what this map can do there).
     foldCredits(made);
@@ -243,7 +280,7 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
     const picking = () => !!live.current.pick;
     made.on("click", (e) => {
       if (picking()) return;
-      const hit = made.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ["cluster", "photo", "approx", "place", "known"].filter((l) => made.getLayer(l)) });
+      const hit = made.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ["cluster", "photo", "approx", "place", "known", "near-dot"].filter((l) => made.getLayer(l)) });
       if (!hit.length) showPoint(made, e.lngLat.lat, e.lngLat.lng, { actions: here(e.lngLat.lat, e.lngLat.lng) });
     });
     made.on("click", "cluster", async (e: MapLayerMouseEvent) => {
@@ -274,6 +311,7 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
         actions: [
           ...(live.current.onSpot ? [{ label: n === 1 ? "See it" : `See the ${fmt(n)}`, primary: !live.current.onChange, run: () => live.current.onSpot?.(Number(f!.properties.i)) }] : []),
           ...(live.current.onChange ? [{ label: "Use this spot", primary: true, run: () => choose({ lat: s[1], lon: s[0], error_m: 25, label: "", saved: null }) }] : []),
+          { label: "What is near here", run: () => setNearAt({ lat: s[1], lon: s[0] }) },
         ] });
     });
     made.on("click", "place", (e: MapLayerMouseEvent) => {
@@ -295,7 +333,12 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
       showPoint(made, k.lat, k.lon, { title: k.name, about: k.about,
         actions: live.current.onChange ? [{ label: `Use ${k.name}`, primary: true, run: () => choose({ lat: k.lat, lon: k.lon, error_m: 50, label: k.name, saved: null }) }] : [] });
     });
-    for (const id of ["cluster", "photo", "approx", "place", "known"]) {
+    made.on("click", "near-dot", (e: MapLayerMouseEvent) => {
+      const f = e.features?.[0];
+      const n = f ? live.current.nearFound[Number(f.properties.i)] : undefined;
+      if (n && !picking()) live.current.showFound(n);
+    });
+    for (const id of ["cluster", "photo", "approx", "place", "known", "near-dot"]) {
       made.on("mouseenter", id, () => { made.getCanvas().style.cursor = "pointer"; });
       made.on("mouseleave", id, () => { made.getCanvas().style.cursor = ""; });
     }
@@ -423,6 +466,38 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
       m.easeTo({ center: [value.lon, value.lat], zoom: 2.2 * value.error_m > across ? zoomFor(value.error_m) : Math.max(m.getZoom(), zoomFor(value.error_m)), duration: 500 });
   }, [value?.lat, value?.lon, value?.error_m]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => { if (ready) set("near", nearAt ? nearOf(nearFound) : NONE); if (ready && !nearAt) set("found", NONE); }, [ready, nearFound, nearAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The map's middle and how far its view reaches (half its diagonal), for the search to look there.
+  const view = () => {
+    const m = map.current;
+    if (!m) return null;
+    const c = m.getCenter(), b = m.getBounds();
+    return { lat: c.lat, lon: c.lng, radius: nearbyM(b.getNorth(), b.getWest(), b.getSouth(), b.getEast()) / 2 };
+  };
+  // A place found: its outline or street drawn, the view round it, its card (use it, save it, what is near).
+  const showFound = (f: Found, as: { label?: string; why?: string; from?: string } = {}) => {
+    const m = map.current;
+    if (!m) return;
+    set("found", foundOf(f));
+    const pts = f.shape ? f.shape.parts.flat() : [];
+    if (pts.length > 1) {
+      const lons = pts.map((q) => q[0]), lats = pts.map((q) => q[1]);
+      m.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 70, maxZoom: 18, speed: 1.6, essential: true });
+    } else m.flyTo({ center: [f.lon, f.lat], zoom: Math.max(m.getZoom(), 17), speed: 1.6, essential: true });
+    const wide = widthOf(f);
+    const label = as.label || (f.named === false ? "" : f.name);
+    const facts = (f.facts ?? []).filter((x) => ["Address", "Phone", "Website", "Opening hours"].includes(x.label)).map((x) => `${x.label}: ${x.value}`);
+    showPoint(m, f.lat, f.lon, {
+      title: as.label && as.label !== f.name ? `${as.label}?` : f.name,
+      about: [as.label && as.label !== f.name ? `On the map: ${f.name}` : "", f.about, as.why || f.why, f.metres != null && f.metres > 0 ? `${far(f.metres)} from ${as.from ?? "the middle of the map"}` : "", ...facts].filter(Boolean).join(" · "),
+      actions: [
+        ...(onChange ? [{ label: label ? `Use ${label}` : "Use this place", primary: true, run: () => onChange({ lat: f.lat, lon: f.lon, error_m: wide, label, saved: null }) }] : []),
+        { label: label ? `Save “${label}” as a place` : "Save a place here", primary: !onChange, run: () => setSaving({ lat: f.lat, lon: f.lon, name: label, wide: exactness(wide).m }) },
+        { label: "What is near here", run: () => setNearAt({ lat: f.lat, lon: f.lon }) },
+        ...(f.url ? [{ label: f.source === "map" ? "Open in OpenStreetMap" : "Open its page", run: () => { window.open(f.url, "_blank", "noopener,noreferrer"); } }] : []),
+      ],
+    });
+  };
   const flyTo = (lat: number, lon: number, m = 50) => map.current?.flyTo({ center: [lon, lat], zoom: zoomFor(m), speed: 1.6, essential: true });
   const picked = (c: Chosen) => {
     if (onChange) onChange(c);
@@ -432,7 +507,8 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
   return (
     <div className="pm">
       <div className="pm-bar">
-        <PlaceSearch folder={folder} near={value ?? null} onPick={picked} />
+        <PlaceSearch folder={folder} view={view} onPick={picked} onShow={showFound} satellite={layer === "satellite"}
+          onTown={(t) => map.current?.flyTo({ center: [t.lon, t.lat], zoom: 13, speed: 1.6, essential: true })} onNear={setNearAt} />
         {tools}
         <button type="button" className={`btn small${panel ? " on" : ""}`} aria-expanded={panel} onClick={() => setPanel(!panel)}><Layers size={15} aria-hidden />Show</button>
       </div>
@@ -477,12 +553,14 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
           <button type="button" className="btn small ghost" onClick={pick.onDone}>Done</button>
         </div>
       )}
+      {nearAt && <NearPanel at={nearAt} satellite={layer === "satellite"} onShow={(f) => showFound(f, { from: "the point looked round" })} onFound={setNearFound}
+        onClose={() => { setNearAt(null); setNearFound([]); map.current?.getContainer().querySelector<HTMLButtonElement>(".maplibregl-popup-close-button")?.click(); }} />}
       <div className="pm-stage">
         <div ref={box} className="pm-map" style={height ? { height } : undefined} role="region"
           aria-label={label ?? (pick ? "Map: tap circles to pick them, or draw a box round them" : onChange ? "Map: tap a point, a photo or a place to see it, then choose; drag the pin to move it" : "Map: tap a point, a photo or a place to see it")} />
         {drawn && <div className="pm-box" style={{ left: drawn.x, top: drawn.y, width: drawn.w, height: drawn.h }} aria-hidden />}
       </div>
-      {saving && <SaveHere at={saving} onClose={() => setSaving(null)} onSaved={(place) => {
+      {saving && <SaveHere key={`${saving.lat},${saving.lon}`} at={saving} name={saving.name} wide={saving.wide} onClose={() => setSaving(null)} onSaved={(place) => {
         setSaving(null);
         loadSaved(true).then(setSaved, () => undefined);
         if (onChange) onChange({ lat: place.lat, lon: place.lon, error_m: place.radius_m ?? 10, label: place.name, saved: place.id });
@@ -493,9 +571,10 @@ export default function PlaceMap({ dark, p, value, onChange, around, fit, folder
 }
 
 /** A new place of yours at a point: its name and how wide it is (the circle photos in it count as there). */
-function SaveHere({ at, onClose, onSaved }: { at: { lat: number; lon: number }; onClose: () => void; onSaved: (p: SavedPlace) => void }) {
-  const [name, setName] = useState("");
-  const [wide, setWide] = useState(50);
+function SaveHere({ at, name: named = "", wide: width = 50, onClose, onSaved }: { at: { lat: number; lon: number }; name?: string; wide?: number; onClose: () => void;
+  onSaved: (p: SavedPlace) => void }) {
+  const [name, setName] = useState(named);
+  const [wide, setWide] = useState(width);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const save = async () => {
@@ -535,86 +614,6 @@ export function Exactness({ value, onChange }: { value: Chosen; onChange: (c: Ch
         ))}
       </span>
       <span className="sub">{now.hint}</span>
-    </div>
-  );
-}
-
-const POINTY = /^\s*(-?\d{1,2}(\.\d+)?\s*,\s*-?\d{1,3}(\.\d+)?|https?:\/\/)/;
-const titled = (t: string) => t.trim().replace(/\s+/g, " ").replace(/(^|\s)\S/g, (c) => c.toUpperCase());
-/** One search box for a place: your places, your photos' spots and lab2's map as you type (on lab2); Wikipedia
- * and OpenStreetMap when asked, only the words typed sent; a pasted map link or coordinates. */
-export function PlaceSearch({ folder = "", near, onPick, autoFocus }: { folder?: string; near: { lat: number; lon: number } | null; onPick: (c: Chosen) => void; autoFocus?: boolean }) {
-  const [text, setText] = useState("");
-  const [found, setFound] = useState<Searched | null>(null);
-  const [asking, setAsking] = useState(false);
-  const [problem, setProblem] = useState("");
-  const [open, setOpen] = useState(false);
-  const [mine, setMine] = useState<SavedPlace[]>([]);
-  useEffect(() => { loadSaved().then(setMine, () => setMine([])); }, []);
-  const box = useRef<HTMLDivElement>(null);
-  useDismiss(box, open, () => setOpen(false));
-  const stop = useRef<AbortController | null>(null);
-  const ask = async (q: string, online: "no" | "yes") => {
-    if (!q.trim()) return;
-    stop.current?.abort();
-    const c = (stop.current = new AbortController());
-    setAsking(true); setProblem("");
-    try {
-      const at = near ? `&lat=${near.lat}&lon=${near.lon}` : "";
-      const out = await request<Searched>(`/where/search?q=${encodeURIComponent(q)}${at}&online=${online}${folder ? `&folder=${encodeURIComponent(folder)}` : ""}`, { signal: c.signal });
-      if (out.point) { choose({ lat: out.point.lat, lon: out.point.lon, error_m: 10, label: "", saved: null }); return; }
-      setFound(out); setOpen(true);
-    } catch (e) { if (!c.signal.aborted) setProblem(said(e)); } finally { if (!c.signal.aborted) setAsking(false); }
-  };
-  useEffect(() => {
-    const q = text.trim();
-    if (!q) { setFound(null); return; }
-    if (POINTY.test(q)) return;
-    const t = window.setTimeout(() => ask(q, "no"), 250);
-    return () => window.clearTimeout(t);
-  }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
-  const choose = (c: Chosen) => { onPick(c); setOpen(false); setFound(null); setText(""); };
-  const ofMine = (s: SavedPlace) => ({ key: `s${s.id}`, icon: s.kind === "home" ? Home : Bookmark, name: s.name, about: `your ${s.kind === "home" ? "home" : "place"}${s.used ? ` · ${fmt(s.used)} files` : ""}`,
-    c: { lat: s.lat, lon: s.lon, error_m: radiusOf(s), label: s.name, saved: s.id } });
-  // Before anything is typed: your places, the most used first.
-  const usual = !text.trim() ? [...mine].sort((a, b) => b.used - a.used).slice(0, 8).map(ofMine) : [];
-  const rows: { key: string; icon: typeof MapPin; name: string; about: string; c: Chosen }[] = !text.trim() ? usual : found ? [
-    ...found.saved.map(ofMine),
-    ...found.used.map((u) => ({ key: `u${u.lat},${u.lon}`, icon: ImageIcon, name: u.folder.split("/").pop() ?? u.folder, about: `${fmt(u.photos)} photos at this spot${u.town ? ` · ${u.town}` : ""}`,
-      c: { lat: u.lat, lon: u.lon, error_m: 30, label: titled(text), saved: null } })),
-    ...found.map.map((f) => ({ key: f.key, icon: MapIcon, name: f.name, about: `${f.about}${found.town ? ` · ${found.town}` : ""}`, c: { lat: f.lat, lon: f.lon, error_m: 25, label: f.name, saved: null } })),
-    ...found.online.slice(0, 6).map((f) => ({ key: f.key, icon: Globe, name: f.name, about: f.about, c: { lat: f.lat, lon: f.lon, error_m: 50, label: f.name, saved: null } })),
-  ] : [];
-  return (
-    <div className="pm-search" ref={box}>
-      <label className="tree-search-box"><Search size={15} aria-hidden />
-        <input value={text} autoFocus={autoFocus} onChange={(e) => { setText(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} maxLength={300} autoComplete="off"
-          placeholder="Search a place, or paste a map link" aria-label="Search a place"
-          onKeyDown={(e) => {
-            if (e.key === "Enter") { e.preventDefault(); if (POINTY.test(text)) ask(text, "no"); else if (rows[0]) choose(rows[0].c); else ask(text, "yes"); }
-            if (e.key === "Escape") setOpen(false);
-          }} />
-        {text && <button type="button" className="icon-btn" aria-label="Clear" onClick={() => { setText(""); setFound(null); }}><X size={14} /></button>}
-      </label>
-      {open && (found || asking || problem || usual.length > 0) && (
-        <ul className="name-list in-pop pm-found" role="listbox">
-          {usual.length > 0 && <li className="name-list-head">Your places</li>}
-          {asking && !found && <li className="name-list-head">Looking on lab2…</li>}
-          {rows.map((r) => (
-            <li key={r.key} role="option" aria-selected={false}>
-              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => choose(r.c)}>
-                <r.icon size={16} aria-hidden className="pm-found-icon" /><span><b>{r.name}</b><span className="sub">{r.about}</span></span></button>
-            </li>
-          ))}
-          {found && text.trim() !== "" && !rows.length && <li className="name-list-head">Nothing on lab2 by that name{found.town ? ` round ${found.town}` : ""}. Add the town at the end (Eiffel Tower Paris), or search the internet.</li>}
-          {found?.problem && <li className="name-list-head">{found.problem}</li>}
-          {problem && <li className="name-list-head">{problem}</li>}
-          {found && !found.asked && text.trim() !== "" && (
-            <li><button type="button" className="pm-online" onMouseDown={(e) => e.preventDefault()} onClick={() => ask(text, "yes")} disabled={asking}>
-              <Globe size={16} aria-hidden /><span><b>{asking ? "Asking…" : `Search the internet for “${text.trim()}”`}</b><span className="sub">Wikipedia and OpenStreetMap: only these words are sent</span></span></button></li>
-          )}
-        </ul>
-      )}
     </div>
   );
 }

@@ -30,7 +30,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import folderplaces, sexguess, words, todo, writeplan, ages, events, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
+from . import gazetteer, placefinder, folderplaces, sexguess, words, todo, writeplan, ages, events, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -107,6 +107,8 @@ def create_app(settings, schedule=True) -> FastAPI:
                 threading.Thread(target=tree.loop, args=(settings, stop, family, log), name="tree", daemon=True).start()
             # Morocco's official school lists: fetched an hour after a start if a month old.
             threading.Thread(target=schools.keep_fresh, args=(settings.database, stop), name="schools", daemon=True).start()
+            # Every country's towns (GeoNames), for the place search: fetched ten minutes after a start if a month old.
+            threading.Thread(target=gazetteer.keep_fresh, args=(gaz, stop), name="towns", daemon=True).start()
             # Names every place once by its commune (about 10 s on lab2), so the first page doesn't wait for it.
             threading.Thread(target=lambda: (warm(cache.get()), cache.get().places()), name="names", daemon=True).start()
         yield
@@ -783,6 +785,7 @@ def create_app(settings, schedule=True) -> FastAPI:
         return FileResponse(made, media_type="video/mp4", headers={"Cache-Control": "private, max-age=86400"})
 
     maps = tiles.Maps(settings.maps)
+    gaz = gazetteer.Gazetteer(os.path.join(os.path.dirname(settings.database), "gazetteer.db"))
 
     @api.get("/borders", tags=["Charts"])
     def border_at(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180)):
@@ -1639,15 +1642,21 @@ def create_app(settings, schedule=True) -> FastAPI:
         return place_call(mark)
 
     @api.get("/where/search", tags=["Where taken"])
-    def where_search(q: str, lat: float | None = None, lon: float | None = None, online: str = "no", folder: str = ""):
-        """What was typed or pasted to set where a photo was taken: coordinates or a map site's link (a short
-        link is opened once at the site); one's saved places; the spots photos are already at whose folders the
-        words name (used); places of lab2's own map named so, round the town typed (… testville), else the point
-        given, the town in the photos' folder, or the spot found; Wikipedia and OpenStreetMap only when asked
-        (online=yes: only the words typed, and the town, are sent). Nothing leaves lab2 while typing.
-        {point, saved, used, map, online, town, problem, asked}."""
+    def where_search(q: str, lat: float | None = None, lon: float | None = None, online: str = "no", folder: str = "",
+                     town: int | None = None, country: str = "", radius: int = 0):
+        """What was typed or pasted to find a place: coordinates or a map site's link (a short link is opened once at
+        the site); one's saved places; the spots photos are already at whose folders the words name (used); Morocco's
+        official schools named so (schools); places of lab2's own map named so, streets and neighbourhoods too
+        (placefinder), round where to look: the town chosen (town: its id in the gazetteer), else a town typed at the
+        end (… testville), else the map's view (lat, lon, radius: its middle and how far it reaches), else the town
+        in the photos' folder; Wikipedia and OpenStreetMap only when asked (online=yes: only the words typed, and the
+        town or country, are sent). Nothing leaves lab2 while typing.
+        {point, saved, used, schools, map, online, town, around: {kind: town|view|typed|folder|none, name, country},
+        problem, asked}. map[].metres: from the town's middle, or from the view's."""
         text = " ".join(q.split())[:300]
-        out = {"point": None, "saved": [], "used": [], "map": [], "online": [], "town": "", "problem": "", "asked": False}
+        country = " ".join(country.split())[:80]
+        out = {"point": None, "saved": [], "used": [], "schools": [], "map": [], "online": [], "town": "", "problem": "",
+               "asked": False, "around": {"kind": "none", "name": "", "country": country}}
         if not text:
             return out
         point = myplaces.from_text(text)
@@ -1662,40 +1671,106 @@ def create_app(settings, schedule=True) -> FastAPI:
             return out
         if "://" in text:
             raise HTTPException(422, "No point found in that link: paste a map site's link of a place (Share, then Copy link), or its coordinates.")
-        out["saved"] = people_call(lambda c: myplaces.search(c, text))
+
+        def mine(c):
+            rows = myplaces.search(c, text)
+            f = kept_found()
+            for r in rows:
+                files = f.files_of(r["id"])
+                r["photo"] = files[0].id if files else None
+            return rows
+        out["saved"] = people_call(mine)
         out["used"] = search.used_spots(kept_spots_used(), text)
         for spot in out["used"]:
             near = dashboard.towns().near(spot["lat"], spot["lon"])
             spot["town"] = f"{near[0]}, {near[1]}" if near else ""
+        # Where to look: the town chosen, a town typed, the view, the folder's town.
         words = text.split()
         towns = dashboard.towns()
-        town, rest = None, text
-        for take in (3, 2, 1):  # the town at the end of what was typed: … testville, … ain test
-            if len(words) > take and towns.named(" ".join(words[-take:])):
-                town, rest = towns.named(" ".join(words[-take:])), " ".join(words[:-take])
-                break
-        if town is None and len(words) > 1 and towns.named(words[0]):  # or at the start: testville mosque …
-            town, rest = towns.named(words[0]), " ".join(words[1:])
+        rest, centre, reach, kind = text, None, placefinder.MOST_M, "none"
+        chosen = gaz.town(town) if town else None
+        place_name, place_country = "", country
+        if chosen:
+            centre, kind = (chosen["lat"], chosen["lon"]), "town"
+            place_name, place_country = chosen["name"], chosen["country"]
+            reach = 5000 if chosen["people"] < 100_000 else 8000 if chosen["people"] < 1_000_000 else placefinder.MOST_M
+        else:
+            for take in (3, 2, 1):  # the town at the end of what was typed: … testville, … ain test
+                if len(words) > take:
+                    found_town = towns.named(" ".join(words[-take:]))
+                    if found_town and (not country or found_town[3] == country):
+                        centre, rest, kind = (found_town[0], found_town[1]), " ".join(words[:-take]), "typed"
+                        place_name, place_country = found_town[2], found_town[3]
+                        break
+            if centre is None and lat is not None and lon is not None and -90 <= lat <= 90 and -180 <= lon <= 180:
+                centre, kind = (lat, lon), "view"
+                reach = max(500, min(int(radius or placefinder.MOST_M), placefinder.MOST_M))
+                near = towns.near(lat, lon)
+                place_name, place_country = (near[0], near[1]) if near else ("", country)
+            if centre is None and folder:  # the photos' folder says the town: 06_TRIPS/…/TESTVILLE/2014-08-04_FAMILY
+                for part in reversed(folder.split("/")[:8]):
+                    found_town = towns.named(part.replace("_", " "))
+                    if found_town:
+                        centre, kind = (found_town[0], found_town[1]), "folder"
+                        place_name, place_country = found_town[2], found_town[3]
+                        break
+        out["around"] = {"kind": kind, "name": place_name, "country": place_country}
+        if place_name and kind != "view":
+            out["town"] = f"{place_name}, {place_country}"
+        # Morocco's official schools: when the search is in Morocco, or nowhere said.
+        if place_country in ("", "Morocco"):
+            out["schools"] = people_call(lambda c: schools.search(c, rest[:120], place_name if place_country == "Morocco" else "", limit=5))
         archive = maps.get("detail")
-        if town is None and folder:  # the photos' folder says the town: 06_TRIPS/…/TESTVILLE/2014-08-04_FAMILY
-            for part in reversed(folder.split("/")[:8]):
-                found = towns.named(part.replace("_", " "))
-                if found:
-                    town = found
-                    break
-        centre = ((town[0], town[1]) if town else (lat, lon) if lat is not None and lon is not None
-                  else (out["used"][0]["lat"], out["used"][0]["lon"]) if out["used"] else None)
-        if town:
-            out["town"] = f"{town[2]}, {town[3]}"
         if archive is not None and centre:
-            out["map"] = nearby.search_map(archive, rest, *centre, radius=8000 if town else 5000)
+            out["map"] = placefinder.search(archive, rest, centre[0], centre[1], reach)
         if online == "yes":
             out["asked"] = True
             try:
-                out["online"] = lookup.search(rest if town else text, town[2] if town else "", town[3] if town else "")["found"]
+                out["online"] = lookup.search(rest if place_name and kind != "view" else text, place_name if kind != "view" else "",
+                                              place_country)["found"]
             except lookup.Unreachable as error:
                 out["problem"] = f"Wikipedia and OpenStreetMap couldn't be asked (is the internet down on lab2?): {error}"
         return out
+
+    @api.get("/where/countries", tags=["Where taken"])
+    def where_countries(q: str = ""):
+        """Every country (GeoNames), the most towns first; with q, those named so, else the closest names."""
+        return [{k: c[k] for k in ("name", "code", "towns", "lat", "lon")} for c in gaz.countries(q[:80])]
+
+    @api.get("/where/towns", tags=["Where taken"])
+    def where_towns(q: str, country: str = ""):
+        """The towns named so, in the country given, the biggest first: from the start of a name or of another name
+        (Latin or Arabic letters), then by sound, then the closest names (what was typed spelled right)."""
+        return {"towns": gaz.towns(q[:80], " ".join(country.split())[:80]), "source": gazetteer.SOURCE}
+
+    @api.get("/where/near", tags=["Where taken"])
+    def where_near(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180), group: str = "", radius: int = 500):
+        """What is near a point on lab2's map, the nearest first: of a group (schools, worship, food, shops, health,
+        parks, stay, public, streets, areas) or everything but streets; named or not. At most 1.5 km round it."""
+        archive = maps.get("detail")
+        if archive is None:
+            raise HTTPException(503, "lab2's map isn't there: see the README, The map.")
+        if group and group not in placefinder.GROUPS:
+            raise HTTPException(422, f"group is one of {', '.join(placefinder.GROUPS)}.")
+        return placefinder.near(archive, lat, lon, group, radius)
+
+    @api.get("/where/school/{school_id}", tags=["Where taken"])
+    def where_school(school_id: int):
+        """An official school found on lab2's map: the schools named so round its town, the schools near the
+        streets and areas of its address (named or not), those streets and areas. {school, town, address, candidates}."""
+        school = people_call(lambda c: schools.by_id(c, school_id))
+        if not school:
+            raise HTTPException(404, "No such school in the lists.")
+        archive = maps.get("detail")
+        if archive is None:
+            raise HTTPException(503, "lab2's map isn't there: see the README, The map.")
+        # Its commune's town, else its province's: by their names only (a town spelled close is another town).
+        town = next((t for name in (school["commune"], school["province"]) if name
+                     for t in gaz.towns(name, "Morocco", 3) if t["as"] in ("", "name")), None)
+        if not town:
+            return {"school": school, "town": None, "address": [], "candidates": []}
+        found = placefinder.locate_school(archive, school, town["lat"], town["lon"])
+        return {"school": school, "town": {k: town[k] for k in ("name", "region", "country", "lat", "lon")}, **found}
 
     @api.get("/place-types", tags=["Where taken"])
     def place_types():
