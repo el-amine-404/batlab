@@ -49,12 +49,14 @@ function Lit({ text, words }: { text: string; words: string[] }) {
   return <>{out}</>;
 }
 
-// The words' model takes a few seconds to load on lab2: asked to load when the box is first used this visit.
-let warmed = false;
+// The words' model takes 10 s to load on lab2: asked to load when the box is first shown this visit, so it is
+// there by the time the words are typed.
+// lab2 lets it go after 10 minutes unused: asked again when the box is used after 5.
+let warmedAt = 0;
 function warm() {
-  if (warmed) return;
-  warmed = true;
-  request("/search/shows?warm=true").catch(() => { warmed = false; });
+  if (Date.now() - warmedAt < 300_000) return;
+  warmedAt = Date.now();
+  request("/search/shows?warm=true").catch(() => { warmedAt = 0; });
 }
 
 export function SearchBox({ value, folder, onPick, onClear }: { value: string; folder: string; onPick: (p: Picked) => void; onClear: () => void }) {
@@ -66,6 +68,7 @@ export function SearchBox({ value, folder, onPick, onClear }: { value: string; f
   const listId = useId();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => setText(value), [value]);
+  useEffect(warm, []);
 
   useEffect(() => {
     const typed = text.trim();

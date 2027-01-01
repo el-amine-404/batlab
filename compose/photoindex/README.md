@@ -337,6 +337,17 @@ pressed:
   sheet from the bottom, with Clear all and Show N files. The filters on are chips over the photos, each
   taken away with its ×. A computer has pages; a phone has Load more under the photos.
 
+### To do (`#/todo`)
+
+Everything left, in one list (`todo.py`, `GET /todo`), the quickest and surest first: Quick and sure (one press
+does many: the dates and places Fill the gaps is sure of, the same photo saved twice, the trash), Needs your eye
+(the biggest groups of faces of no one, with their faces; the videos someone named is likely in, the person with
+the most first; places where many photos were taken; people to link to the tree; probable copies), Takes a while
+(places to check one by one, bursts, look-alikes, folders where no photo has a place). Each says how many, what
+it gives, how far the library is with it and how far once done (Faces named: 88 % → 93 %), and opens the page
+where it is done. How far the library is heads the page (dated, with a place, faces named, people in the tree);
+the Overview shows the first three. Only counts, from what each page keeps: 0.5 s, kept until the index changes.
+
 ### Fill the gaps (`#/fill`)
 
 The dates and places missing, worked out from what is round each file (`gaps.py`, `GET /gaps`), by how sure,

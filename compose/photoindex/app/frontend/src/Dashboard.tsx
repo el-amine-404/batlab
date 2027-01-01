@@ -1,4 +1,4 @@
-import { Building2, CalendarDays, Copy, FileJson, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, LogOut, Map as MapIcon, MapPin, Menu, Monitor, Moon, Network, Sun, Trash2, User, Users, Wand2, X, ChevronDown } from "lucide-react";
+import { Building2, CalendarDays, Copy, FileJson, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, ListChecks, LogOut, Map as MapIcon, MapPin, Menu, Monitor, Moon, Network, Sun, Trash2, User, Users, Wand2, X, ChevronDown } from "lucide-react";
 import { lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -28,6 +28,7 @@ const FoldersCard = lazy(() => import("@/cards/Charts").then((m) => ({ default: 
 const CamerasCard = lazy(() => import("@/cards/Charts").then((m) => ({ default: m.CamerasCard })));
 import { Chart } from "@/components/Chart";
 import { Later } from "@/components/Later";
+import { TodoNext, TodoPage } from "@/components/Todo";
 import { ViewPicker } from "@/components/ViewPicker";
 import { CopyPath, DownloadMenu, useCopyRoot } from "@/components/Actions";
 import { HeatChip, JobStrip } from "@/components/Status";
@@ -47,17 +48,18 @@ const SECTIONS = [
   { href: "#/tree", label: "Family", icon: Network, hint: "The family tree" },
   { href: "#/my-places", label: "Places", icon: MapPin, hint: "Your places (homes, parks…) and the places photos show" },
   { href: "#/circles", label: "Organizations", icon: Building2, hint: "Schools, workplaces, clubs" },
+  { href: "#/todo", label: "To do", icon: ListChecks, hint: "What is left, the quickest and surest first" },
   { href: "#/fill", label: "Fill the gaps", icon: Wand2, hint: "Dates and places missing that the files round them say" },
   { href: "#health", label: "Health", icon: HeartPulse, hint: "Damaged, moved or unreadable files" },
   { href: "#/duplicates", label: "Duplicates", icon: Copy, hint: "Copies of the same photo" },
   { href: "#/trash", label: "Trash", icon: Trash2, hint: "Photos put in the trash: restore them, or empty it" },
 ];
 // The row on a wide screen: the pages used most; the others under More.
-const MAIN = ["#overview", "#/photos", "#map", "#time", "#/people", "#/my-places"];
+const MAIN = ["#overview", "#/todo", "#/photos", "#map", "#time", "#/people", "#/my-places"];
 const MORE_GROUPS = [{ title: "Who", hrefs: ["#/tree", "#/circles"] }, { title: "Tidy", hrefs: ["#/fill"] }, { title: "Care", hrefs: ["#/duplicates", "#health", "#/trash"] }];
 // The phone menu's groups.
 const GROUPS: { title: string; hrefs: string[] }[] = [
-  { title: "The library", hrefs: ["#overview", "#/photos", "#map", "#time"] },
+  { title: "The library", hrefs: ["#overview", "#/todo", "#/photos", "#map", "#time"] },
   { title: "Who and where", hrefs: ["#/people", "#/tree", "#/circles", "#/my-places"] },
   { title: "Tidy", hrefs: ["#/fill"] },
   { title: "Care", hrefs: ["#/duplicates", "#health", "#/trash"] },
@@ -293,7 +295,7 @@ function RingButton({ r, total, selected, onClick, p }: { r: Ring; total: number
           <circle className="arc" cx="52" cy="52" r="44" fill="none" stroke={pct < 50 ? p.acc2 : p.acc} strokeWidth="9"
             strokeLinecap="round" strokeDasharray={`${(C * drawn) / 100} ${C}`} />
         </svg>
-        <span className="pct n"><span>{fmt(pct, pct === 100 || pct === 0 ? 0 : 1)}<span style={{ fontSize: 12, color: "var(--muted)" }}>%</span></span></span>
+        <span className="pct n"><span>{fmt(pct === 100 || pct === 0 ? pct : Math.min(Math.floor(pct * 10) / 10, 99.9), pct === 100 || pct === 0 ? 0 : 1)}<span style={{ fontSize: 12, color: "var(--muted)" }}>%</span></span></span>
       </span>
       <b>{r.label}</b>
       <small>{r.hint}</small>
@@ -522,6 +524,14 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
       </>
     );
   }
+  if (hash.startsWith("#/todo")) {
+    return (
+      <>
+        <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
+        <Page fallback={PAGE_WAIT}><TodoPage /></Page>
+      </>
+    );
+  }
   if (hash.startsWith("#/fill")) {
     return (
       <>
@@ -538,11 +548,11 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
       </>
     );
   }
-  if (hash === "#/duplicates") {
+  if (hash === "#/duplicates" || hash.startsWith("#/duplicates?")) {
     return (
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
-        <Page fallback={PAGE_WAIT}><Duplicates /></Page>
+        <Page fallback={PAGE_WAIT}><Duplicates key={hash} first={new URLSearchParams(hash.split("?")[1] ?? "").get("tab") ?? undefined} /></Page>
       </>
     );
   }
@@ -553,6 +563,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
         <JobStrip job={job.data} heat={heat.data} />
         {overview.error && <Problem text={overview.error} />}
         <Totals o={overview.data} />
+        <TodoNext />
         <Coverage rings={coverage.data} total={overview.data?.files ?? 0} p={p} />
         <Later id="map" height={620}><MapCard p={p} dark={dark} /></Later>
         <Later id="time" height={520}><TimelineCard p={p} /></Later>

@@ -196,9 +196,9 @@ function GroupCard({ tab, group, onDone }: { tab: string; group: Group; onDone: 
   );
 }
 
-export function Duplicates() {
+export function Duplicates({ first }: { first?: string } = {}) {
   const tabs = useData<{ tabs: Tab[] }>("/dupes", 120_000);
-  const [tab, setTab] = useState("exact");
+  const [tab, setTab] = useState(first || "exact");
   const [state, setState] = useState<"open" | "decided">("open");
   const [limit, setLimit] = useState(12);
   const page = useData<Page>(`/dupes/${tab}?state=${state}&limit=${limit}`, 600_000);
@@ -215,7 +215,7 @@ export function Duplicates() {
         </div></div>
         <div className="tabs" role="tablist" aria-label="Kind of duplicate">
           {(tabs.data?.tabs ?? []).map((t) => (
-            <button key={t.tab} role="tab" aria-selected={t.tab === tab} onClick={() => setTab(t.tab)}>
+            <button key={t.tab} role="tab" aria-selected={t.tab === tab} onClick={() => { setTab(t.tab); history.replaceState(null, "", t.tab === "exact" ? "#/duplicates" : `#/duplicates?tab=${t.tab}`); }}>
               {t.label}<span className="count">{fmt(t.open)}</span>
             </button>
           ))}

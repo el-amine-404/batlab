@@ -8,6 +8,7 @@ Errors answer {"detail": "<sentence>"}."""
 
 import asyncio
 import collections
+import json
 import concurrent.futures
 import csv
 import io
@@ -27,7 +28,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import words, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
+from . import words, todo, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -2126,6 +2127,78 @@ def create_app(settings, schedule=True) -> FastAPI:
         items = snap().items
         return {"dates": gaps.grouped(dates), "places": gaps.grouped(places),
                 "missing": {"date": sum(1 for i in items if not i.date), "place": sum(1 for i in items if i.lat is None)}}
+
+    def todo_counts():
+        """The counts the To do page ranks (todo.py), each from what its own page keeps; a source that fails is
+        left out (and logged), the others still shown."""
+        counts, items = {}, snap().items
+        def part(name, work):
+            try:
+                counts[name] = work()
+            except Exception:  # noqa: BLE001 - one source failing leaves the rest of the list
+                log.exception("todo: %s", name)
+        def coverage():
+            rings = {r["key"]: r for r in snap().coverage()}
+            return {k: (rings[k]["count"], sum(p["count"] for p in rings[k]["parts"])) for k in ("date", "gps") if k in rings}
+        part("coverage", coverage)
+        def gap_counts():
+            dates, places = gap_rows()
+            return {what: {level: g["files"] for level, g in gaps.grouped(rows).items()} for what, rows in (("dates", dates), ("places", places))}
+        part("gaps", gap_counts)
+        def face_counts():
+            o = json.loads(kept_people())
+            groups = sorted(({"key": g["key"], "faces": (g["named"] or 0) + (g["suggested"] or 0), "face": g["faces"][0] if g["faces"] else None}
+                             for g in o["groups"]), key=lambda g: -g["faces"])
+            suggested = sum(p["suggested"] or 0 for p in o["people"])
+            # Named, of every face a person may be named on: the named ones, and those waiting (in a group of no
+            # one, suggested for someone, alone); strangers and faces put aside are not waiting.
+            waiting = sum(g["faces"] for g in groups) + suggested + o["alone"]
+            return {"groups": groups, "named": o["named"], "faces": o["named"] + waiting, "suggested": suggested,
+                    "people": {p["key"]: p for p in o["people"]}}
+        part("faces", face_counts)
+        def from_index(c):
+            out = {"dupes": dupes.tabs(c), "maybes": len(addfaces.maybes(c, "", 1000)), "names_tidy": len(people.tidy_names(c))}
+            t = trash.listing(c)
+            out["trash"] = {"files": t["count"], "size": gb(t["bytes"])}
+            per = videopeople.counts(c)
+            names = dict(c.execute("SELECT id, name FROM people WHERE name != ''").fetchall())
+            out["videos"] = [{"key": f"p{p}", "name": names.get(p, ""), "videos": n} for p, n in sorted(per.items(), key=lambda x: -x[1]) if names.get(p)]
+            tree.ensure(c)
+            out["tree"] = {"missing": len(notyet.overview(c)["people"]), "checks": len(treecheck.checks(tree.Tree(c))),
+                           "people": c.execute("SELECT COUNT(*) FROM people WHERE name != '' AND kind NOT IN ('friend', 'figure')").fetchone()[0]}
+            return out
+        try:
+            counts.update(people_call(from_index))
+        except Exception:  # noqa: BLE001
+            log.exception("todo: index")
+        people_by_key = counts.get("faces", {}).pop("people", {})
+        for v in counts.get("videos", []):
+            faces_of = people_by_key.get(v["key"], {}).get("faces") or []
+            v["face"] = faces_of[0] if faces_of else None
+        part("found", lambda: len(kept_found().groups))
+        def placeless():
+            by_folder = collections.defaultdict(lambda: [0, 0])
+            for i in items:
+                if i.kind in ("photo", "video"):
+                    by_folder[i.folder][0] += 1
+                    by_folder[i.folder][1] += i.lat is not None
+            none = [n for n, placed in by_folder.values() if not placed]
+            return {"folders": len(none), "files": sum(none)} if none else None
+        part("placeless_folders", placeless)
+        return counts
+
+    def make_todo():
+        started = time.monotonic()
+        counts = todo_counts()
+        return {"tasks": todo.tasks(counts), "summary": todo.summary(counts), "seconds": round(time.monotonic() - started, 2)}
+
+    kept_todo = guard.Kept(make_todo, 120, key=lambda: (written(), id(snap())))
+
+    @api.get("/todo", tags=["Library"])
+    def todo_list():
+        """What to do next: every task left, ranked (todo.py), each with how many, where, and how far the library
+        is; made again when the index changes (at most every 2 minutes otherwise)."""
+        return kept_todo()
 
     @api.post("/gaps/fill", tags=["Library"])
     def gaps_fill(body: dict, who=Depends(gate.principal)):

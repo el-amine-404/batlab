@@ -168,6 +168,20 @@ class WebTest(unittest.TestCase):
         self.client.__exit__(None, None, None)
         shutil.rmtree(self.tmp)
 
+    def test_to_do_lists_what_is_left_and_search_by_words_says_when_not_set_up(self):
+        c = db.connect(self.settings.database)
+        add(c, "b/2013-01-28_15h-48m-50s.jpg")  # a date its name says: a sure one to set
+        add(c, "b/x.jpg", taken="2014:01:01 10:00:00")
+        c.close()
+        self.sign_in()
+        r = self.client.get("/api/v1/todo")
+        self.assertEqual(r.status_code, 200, r.text)
+        got = r.json()
+        self.assertIn("fill-dates", [t["key"] for t in got["tasks"]])
+        self.assertEqual({s["key"] for s in got["summary"]} >= {"date", "gps"}, True)
+        self.assertEqual(self.client.get("/api/v1/library/files", params={"look": "a cake"}).status_code, 503)  # no text model here
+        self.assertEqual(self.client.get("/api/v1/search/shows", params={"warm": "true"}).status_code, 200)
+
     def test_typing_a_place_never_asks_the_internet_unless_asked(self):
         self.sign_in()
         from photoindex import lookup

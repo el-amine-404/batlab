@@ -12,6 +12,8 @@ says stays known and the History can put it back; written into the files in step
     there in step 7 (with its sidecars), never over another file.
 """
 
+import bisect
+import collections
 import re
 
 from . import db
@@ -330,16 +332,31 @@ def pending(connection):
 
 
 def _moves(connection):
-    """Each file to move, with its sidecars (an .xmp, an .aae of the same name) going along."""
+    """Each file to move, with its sidecars (an .xmp, an .aae of the same name) going along: those of it
+    (sidecar_of) and those whose path starts with its own without its extension and a dot, case aside (as SQL's
+    LIKE 'stem.%'). The paths are read once and looked up sorted: 469 moves in 25,000 files took 9 s one LIKE each."""
+    moves = connection.execute("SELECT f.id, f.path, m.folder FROM move_set m JOIN files f ON f.id = m.file_id AND f.present = 1 "
+                               "WHERE m.written_at IS NULL ORDER BY f.path").fetchall()
+    if not moves:
+        return []
+    side = lambda p: p.rsplit(".", 1)[-1].lower() in ("xmp", "aae", "json")  # noqa: E731
+    rows = [(r[0], r[1], r[2]) for r in connection.execute("SELECT id, path, sidecar_of FROM files WHERE present = 1") if side(r[1])]
+    by_owner = collections.defaultdict(list)
+    for i, p, owner in rows:
+        if owner is not None:
+            by_owner[owner].append((i, p))
+    ordered = sorted((p.lower(), i, p) for i, p, _ in rows)
+    keys = [k for k, _, _ in ordered]
     out = []
-    for fid, path, to in connection.execute("SELECT f.id, f.path, m.folder FROM move_set m JOIN files f ON f.id = m.file_id AND f.present = 1 "
-                                            "WHERE m.written_at IS NULL ORDER BY f.path"):
-        stem = path.rsplit(".", 1)[0]
-        along = [r[0] for r in connection.execute(
-            "SELECT path FROM files WHERE present = 1 AND id != ? AND (sidecar_of = ? OR path LIKE ? ESCAPE '!')",
-            (fid, fid, stem.replace("!", "!!").replace("%", "!%").replace("_", "!_") + ".%"))
-            if r[0].rsplit(".", 1)[-1].lower() in ("xmp", "aae", "json")]
-        out.append({"path": path, "to": to, "sidecars": sorted(set(along))})
+    for fid, path, to in moves:
+        start = path.rsplit(".", 1)[0].lower() + "."
+        along = {p for i, p in by_owner.get(fid, ()) if i != fid}
+        at = bisect.bisect_left(keys, start)
+        while at < len(keys) and keys[at].startswith(start):
+            if ordered[at][1] != fid:
+                along.add(ordered[at][2])
+            at += 1
+        out.append({"path": path, "to": to, "sidecars": sorted(along)})
     return out
 
 
