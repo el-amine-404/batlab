@@ -127,7 +127,7 @@ function SexRow({ sex, linked, onChange, onGuess, busy, error }: {
               onClick={() => { if (mine !== s) onChange(s); }}><Icon size={15} aria-hidden />{SEX_WORD[s]}</button>;
           })}
         </span>
-        {sex.from === "guess" && <span className="tag" title={why}><Sparkles size={13} aria-hidden />Guessed · {why}</span>}
+        {sex.from === "guess" && <span className="pd-guess" title="Guessed from their faces: tap Woman or Man to say it yourself"><Sparkles size={14} aria-hidden />Guessed: {why}</span>}
         {sex.from === "" && g && <span className="sub">Not sure ({why}): tap one.</span>}
         {sex.from === "" && !g && <button type="button" className="btn small ghost" onClick={onGuess} disabled={busy}><Sparkles size={14} aria-hidden />{busy ? "Looking at the faces…" : "Guess from the faces"}</button>}
         {error && <span className="error" role="alert">{error}</span>}

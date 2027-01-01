@@ -123,3 +123,5 @@
   .pd-row.top > .pd-label { padding-top: 0; }
 }
 .pd .seg { justify-self: start; width: fit-content; max-width: 100%; }
+.pd-guess { display: inline-flex; align-items: center; gap: var(--space-15); color: var(--muted); font-size: var(--text-sm); }
+.pd-guess svg { flex: none; color: var(--acc); }
