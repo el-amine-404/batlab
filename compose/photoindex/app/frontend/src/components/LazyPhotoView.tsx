@@ -1,5 +1,5 @@
 import "@/styles/lazyphotoview.css";
-import { Suspense, lazy, type ComponentProps } from "react";
+import { Suspense, lazy, useState, type ComponentProps } from "react";
 
 import type * as ViewerModule from "@/components/PhotoView";
 
@@ -24,7 +24,10 @@ export function preloadWhenIdle() {
 }
 
 export function PhotoView(props: ComponentProps<typeof ViewerModule.PhotoView>) {
-  if (ready) return <ready.PhotoView {...props} />;
+  // Chosen once, when it opens: switching from lazy() to the direct one later would make the viewer again (its
+  // note, its open panels lost at the first change after the code came).
+  const [direct] = useState(() => ready);
+  if (direct) return <direct.PhotoView {...props} />;
   return (
     <Suspense fallback={<div className="lightbox" role="dialog" aria-modal="true" aria-label="The whole photo" aria-busy="true" />}>
       <Viewer {...props} />

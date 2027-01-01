@@ -63,10 +63,10 @@ def keyframes(path, timeout=120):
     return frames
 
 
-def frame(path, t=1.0, short_side=480, timeout=60):
-    """One frame near second t (the first one when the video is shorter)."""
+def frame(path, t=1.0, short_side=480, timeout=60, first=True):
+    """One frame near second t (the first one when the video is shorter, unless first=False: then an error)."""
     scale = f"scale='if(gt(iw,ih),-2,{short_side})':'if(gt(iw,ih),{short_side},-2)'"
-    for at in (t, 0.0):
+    for at in ((t, 0.0) if first else (t,)):
         process = subprocess.run(
             ["ffmpeg", "-v", "error", "-threads", "2", "-ss", f"{at:.3f}", "-i", path, "-frames:v", "1",
              "-vf", scale, "-f", "image2pipe", "-c:v", "png", "-"], capture_output=True, timeout=timeout)

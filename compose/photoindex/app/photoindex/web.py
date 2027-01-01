@@ -2069,6 +2069,37 @@ def create_app(settings, schedule=True) -> FastAPI:
         change = people_call(lambda c: videopeople.answer(c, files, str(body.get("person") or ""), bool(body.get("yes")), who.name))
         return {"files": len(files), "change": getattr(change, "change", None)}
 
+    @api.get("/videos/{file_id}/faces", tags=["People"])
+    def video_faces(file_id: int):
+        """A video's faces, one row per person (videopeople.faces_in): each with its faces, the seconds it is seen
+        at, who it is if named, and the people named in the photos it looks most like, to pick from."""
+        found = people_call(lambda c: videopeople.faces_in(c, file_id))
+        if found is None:
+            raise HTTPException(404, "No such video.")
+        return {"people": found}
+
+    @api.post("/videos/{file_id}/faces", tags=["People"])
+    def video_faces_say(file_id: int, body: dict, who=Depends(gate.principal)):
+        """{faces: [ids of this video], person: p12 | name: someone new | not_family | not_a_face}: these faces
+        (one person's, in several frames) are them, or a stranger, or no face; one change in the History."""
+        ids = sorted({int(x) for x in body.get("faces") or [] if isinstance(x, int) and not isinstance(x, bool)})[:600]
+        person = str(body.get("person") or "")
+        if person and not (person[0] == "p" and person[1:].isdigit()):
+            raise HTTPException(422, "person: a person's key (p12).")
+        if not ids:
+            raise HTTPException(422, "faces: the faces of this video to name.")
+
+        def work(c):
+            mine = {r[0] for r in c.execute("SELECT id FROM faces WHERE file_id = ? AND t >= 0", (file_id,))}
+            if not set(ids) <= mine:
+                raise people.Refused("Those faces aren't this video's: reload it.")
+            if body.get("not_family"):
+                return people.not_family(c, f"f{ids[0]}", ids, who.name)
+            if body.get("not_a_face"):
+                return people.remove(c, f"f{ids[0]}", ids, who.name, not_a_face=True)
+            return people.set_faces(c, ids, person, who.name, str(body.get("name") or ""))
+        return done(people_call(work))
+
     @api.post("/photos/{file_id}/faces", tags=["People"])
     def photo_face_add(file_id: int, body: dict, who=Depends(gate.principal)):
         """{box, kind: face | unseen, person: p12 (who it is) or name (someone new)}: adds the face drawn (a

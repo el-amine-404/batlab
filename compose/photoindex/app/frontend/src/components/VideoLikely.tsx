@@ -45,13 +45,16 @@ export function LikelyVideos({ id, name, onDone }: { id: string; name: string; o
   const [data, setData] = useState<{ total: number; videos: Video[] } | null>(null);
   const [off, setOff] = useState<Set<number>>(new Set());
   const [shown, setShown] = useState(24);
-  const [open, setOpen] = useState<number | null>(null);
+  // The viewer goes through the list as it was when opened: a video named or answered in it stays in view.
+  const [open, setOpen] = useState<{ id: number; list: { file_id: number }[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const load = () => request<{ total: number; videos: Video[] }>(`/people/${id}/likely-videos`).then(setData, () => setData(null));
   // Unticked stays unticked when the list is read again (a video answered in the viewer): ticks go only with the page.
   useEffect(() => { setOff(new Set()); void load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!data || !data.total) return null;
+  // In the same place either way: the viewer isn't made again (and keeps its note) when the last video leaves the list.
+  const viewer = open ? <PhotoView fileId={open.id} list={open.list} onClose={() => setOpen(null)} onChanged={() => void load()} /> : null;
+  if (!data || !data.total) return <>{null}{viewer}</>;
   const first = name.split(" ")[0];
   const ticked = data.videos.filter((v) => !off.has(v.file_id)).map((v) => v.file_id);
   const flip = (f: number) => setOff((was) => { const n = new Set(was); if (n.has(f)) n.delete(f); else n.add(f); return n; });
@@ -63,7 +66,7 @@ export function LikelyVideos({ id, name, onDone }: { id: string; name: string; o
       await load();
     } catch (e) { setProblem(said(e)); } finally { setBusy(false); }
   };
-  return (
+  return (<>
     <section className="about" aria-labelledby="likely-h">
       <div className="about-head">
         <b id="likely-h"><Clapperboard size={16} aria-hidden /> Likely in {data.total === 1 ? "1 video" : `${fmt(data.total)} videos`}</b>
@@ -72,7 +75,7 @@ export function LikelyVideos({ id, name, onDone }: { id: string; name: string; o
       <ul className="likely-grid">
         {data.videos.slice(0, shown).map((v) => (
           <li key={v.file_id} className={off.has(v.file_id) ? "off" : undefined}>
-            <button type="button" className="likely-open" onClick={() => setOpen(v.file_id)} aria-label={`Open ${v.name}`} title={`${v.name} · ${frames(v.frames)}`}>
+            <button type="button" className="likely-open" onClick={() => setOpen({ id: v.file_id, list: data.videos.map((x) => ({ file_id: x.file_id })) })} aria-label={`Open ${v.name}`} title={`${v.name} · ${frames(v.frames)}`}>
               <img src={`/api/v1/files/${v.file_id}/thumb.jpg`} alt="" loading="lazy" decoding="async" width={112} height={112} />
               <span className="likely-frames">{frames(v.frames)}</span>
             </button>
@@ -89,7 +92,7 @@ export function LikelyVideos({ id, name, onDone }: { id: string; name: string; o
         {data.total > data.videos.length && <span className="sub">The first {fmt(data.videos.length)} of {fmt(data.total)}; the rest come next.</span>}
       </div>
       {problem && <Problem text={problem} />}
-      {open !== null && <PhotoView fileId={open} list={data.videos.map((v) => ({ file_id: v.file_id }))} onClose={() => setOpen(null)} onChanged={() => void load()} />}
     </section>
+    {viewer}</>
   );
 }

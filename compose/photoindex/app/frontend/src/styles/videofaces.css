@@ -1,0 +1,15 @@
+/* A video's faces, one per person, to name (VideoFaces.tsx). */
+.video-faces { display: grid; gap: var(--space-2); }
+.video-faces-head { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; }
+.video-faces-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.video-face { display: grid; justify-items: center; gap: 2px; width: 104px; min-height: 44px; padding: var(--space-1); cursor: pointer; text-align: center;
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: none; color: inherit; font: inherit; }
+.video-face img { width: 72px; height: 72px; object-fit: cover; border-radius: var(--radius-md); background: var(--soft); display: block; }
+.video-face b { font-size: var(--text-sm); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.video-face .sub { font-size: var(--text-xs); }
+.video-face.on { border-color: var(--acc); box-shadow: inset 0 0 0 1px var(--acc); }
+.video-face:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.video-face-mates { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
+.video-face-mates img { width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius-md); background: var(--soft); }
+.video-face-panel p { margin: 0; }
+.video-face-guess { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

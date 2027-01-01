@@ -1,5 +1,6 @@
 import "@/styles/photoview.css";
 import { VideoLikelyChips, type Likely } from "@/components/VideoLikely";
+import { VideoFaces, type PickerProps } from "@/components/VideoFaces";
 import { Calendar, Camera, CircleHelp, Folder, Check, RotateCw, Trash2, Network, UserRound, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Landmark, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Search, Sparkles, UserMinus, UserX, X } from "lucide-react";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
@@ -403,6 +404,7 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
             </ul>
           )}
           {data && video && !!data.likely?.length && <VideoLikelyChips fileId={data.file_id} likely={data.likely} onDone={() => { load(); onChanged?.(); }} />}
+          {data && video && <VideoFaces fileId={data.file_id} Picker={VideoWhoPicker} keyOf={keyOf} onSaved={(text) => { setNote(text); load(); onChanged?.(); }} />}
           <div className="lb-tools" role="toolbar" aria-label="What to do with it"
             onPointerOver={(e) => { if (e.pointerType === "mouse") setHint((e.target as HTMLElement).closest("button[title]")?.getAttribute("title") ?? null); }}
             onPointerLeave={() => setHint(null)}
@@ -871,8 +873,15 @@ function useTreeNames(again?: unknown) {
   return names;
 }
 
-function WhoPicker({ named, like, who, setWho, required }: {
-  named: Named[] | null; like?: Look["like"] | null; who: Who | null; setWho: (w: Who | null) => void; required: boolean;
+/** WhoPicker for a video's faces: the people named here, fetched once it opens; each guess says how alike. */
+function VideoWhoPicker({ like, who, setWho }: PickerProps) {
+  const [named, setNamed] = useState<Named[] | null>(null);
+  useEffect(() => { request<{ people: Named[] }>("/people").then((d) => setNamed(d.people.filter((p) => p.name)), () => setNamed([])); }, []);
+  return <WhoPicker named={named} like={like} who={who} setWho={setWho} required scores />;
+}
+
+function WhoPicker({ named, like, who, setWho, required, scores }: {
+  named: Named[] | null; like?: Look["like"] | null; who: Who | null; setWho: (w: Who | null) => void; required: boolean; scores?: boolean;
 }) {
   const [text, setText] = useState("");
   const inputId = useId();
@@ -900,7 +909,7 @@ function WhoPicker({ named, like, who, setWho, required }: {
           {(like ?? []).map((l) => {
             const p = named?.find((n) => n.key === l.key);
             return <button key={l.key} className="btn small" onClick={() => setWho({ key: l.key, name: l.name })} title={`${Math.round(l.score * 100)}% alike, by the closest of their faces`}>
-              {p?.faces[0] !== undefined && <img src={faceSrc(p.faces[0])} alt="" width={22} height={22} />}Looks like {l.name}</button>;
+              {p?.faces[0] !== undefined && <img src={faceSrc(p.faces[0])} alt="" width={22} height={22} />}{scores ? `Maybe ${l.name} · ${Math.round(l.score * 100)}%` : `Looks like ${l.name}`}</button>;
           })}
         </div>
       )}

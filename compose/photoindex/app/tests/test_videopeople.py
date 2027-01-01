@@ -78,5 +78,52 @@ class VideoPeopleTest(unittest.TestCase):
         self.assertEqual(videopeople.refresh(self.c)["videos"], 0)
 
 
+    def test_a_video_s_faces_come_one_row_per_person_with_guesses_and_a_row_is_named_at_once(self):
+        for k in range(2):
+            self.face(add(self.c, f"a/2020-01-01_TESTVILLE/k{k}.jpg"), vector(0, 0.01, k), person=1)
+            self.face(add(self.c, f"a/2020-01-01_TESTVILLE/t{k}.jpg"), vector(1, 0.01, 10 + k), person=2)
+        video = add(self.c, "a/2020-01-01_TESTVILLE/v.mp4", kind="video")
+        for t in range(3):  # Karim-like in three frames; Test Person-like beside him in the first two
+            self.face(video, vector(0, 0.03, 20 + t), t=float(t))
+        for t in range(2):
+            self.face(video, vector(1, 0.03, 30 + t), t=float(t))
+        self.face(video, vector(9, 0.02, 40), t=2.0)  # like no one named
+        rows = videopeople.faces_in(self.c, video)
+        self.assertEqual([len(r["faces"]) for r in rows], [3, 2, 1])
+        self.assertEqual([r["at"] for r in rows], [[0.0, 1.0, 2.0], [0.0, 1.0], [2.0]])
+        self.assertEqual([r["like"][0]["key"] if r["like"] else None for r in rows], ["p1", "p2", None])
+        self.assertTrue(all(x["score"] >= videopeople.GUESS_FROM for r in rows for x in r["like"]))
+        self.assertIsNone(videopeople.faces_in(self.c, add(self.c, "a/b/p.jpg")))
+        # Named: all the faces of the row at once, one change; the video is found with Karim, no longer suggested.
+        videopeople.refresh(self.c)
+        self.assertEqual([x["key"] for x in videopeople.of_video(self.c, video)], ["p1", "p2"])
+        key = people.set_faces(self.c, rows[0]["faces"], "p1", "me")
+        self.assertIn("Named 3 faces in v.mp4: Karim", key.what)
+        self.assertEqual([x["key"] for x in videopeople.of_video(self.c, video)], ["p2"])
+        again = videopeople.faces_in(self.c, video)
+        self.assertEqual((again[0]["key"], again[0]["name"], len(again[0]["faces"]), again[0]["like"]), ("p1", "Karim", 3, []))
+        with self.assertRaises(people.Refused):
+            people.set_faces(self.c, rows[0]["faces"], "p1", "me")
+        people.undo(self.c, key.change, "me")
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM faces WHERE file_id = ? AND person_id IS NOT NULL", (video,)).fetchone()[0], 0)
+
+    def test_a_video_s_face_is_cut_from_its_own_frame(self):
+        from unittest import mock
+        from PIL import Image
+        from photoindex import faces
+        video = add(self.c, "a/b/v.mp4", kind="video")
+        self.face(video, vector(0), t=10.0)
+        face = self.c.execute("SELECT id FROM faces WHERE file_id = ?", (video,)).fetchone()[0]
+        cache = os.path.join(self.tmp, "faces")
+        with mock.patch("photoindex.media.frame", return_value=Image.new("RGB", (640, 480), "gray")) as frame:
+            data = faces.crop(self.c, self.tmp, cache, face)
+        self.assertEqual(data[:2], b"\xff\xd8")
+        self.assertEqual(frame.call_args.args[1:], (10.0,))
+        self.assertIs(frame.call_args.kwargs["first"], False)
+        with mock.patch("photoindex.media.frame", side_effect=RuntimeError("no frame could be read")):
+            os.remove(os.path.join(cache, f"{face}.jpg"))
+            self.assertIsNone(faces.crop(self.c, self.tmp, cache, face))
+
+
 if __name__ == "__main__":
     unittest.main()

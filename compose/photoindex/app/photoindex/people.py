@@ -1005,41 +1005,52 @@ def from_tree(connection, gramps_id, by):
 def set_face(connection, face_id, person, by, new_name=""):
     """One face is this person: person = their key (p12), or new_name for someone new. Taken from whoever it
     was given to (marked not them, so it isn't suggested to them again), and out of the not-sure list."""
-    face_id = int(face_id)
+    return set_faces(connection, [face_id], person, by, new_name)
+
+
+def set_faces(connection, face_ids, person, by, new_name=""):
+    """These faces are this person (set_face for several: the faces of one person in a video), one change."""
+    face_ids = sorted({int(f) for f in face_ids})[:2000]
     new_name = proper(_clean(new_name, 120)) if not person else ""
     if not person and not new_name:
         raise Refused("Say who it is.")
+    if not face_ids:
+        raise Refused("Pick the faces first.")
     with db.transaction(connection):
-        row = connection.execute("SELECT fa.person_id, f.path FROM faces fa JOIN files f ON f.id = fa.file_id "
-                                 "WHERE fa.id = ?", (face_id,)).fetchone()
-        if not row:
-            raise Refused("That face is gone: reload the page.")
+        rows = _rows(connection, "SELECT fa.id, fa.person_id, f.path FROM faces fa JOIN files f ON f.id = fa.file_id "
+                                 "WHERE fa.id IN ({})", face_ids)
+        if len(rows) != len(face_ids):
+            raise Refused("That face is gone: reload the page." if len(face_ids) == 1 else "A face is gone: reload the page.")
         if new_name and connection.execute("SELECT 1 FROM people WHERE name = ? COLLATE NOCASE", (new_name,)).fetchone():
             raise Refused(f"There is already a person called {new_name}: pick them in the list.")
-        old = row["person_id"]
-        if person and old == int(person[1:]):
-            raise Refused("That face is theirs already.")
-        people, faces = _scope(connection, [], [face_id])
-        people = sorted(set(people) | ({old} if old else set()) | ({int(person[1:])} if person else set()))
+        olds = {r[1] for r in rows if r[1]}
+        if person and all(r[1] == int(person[1:]) for r in rows):
+            raise Refused("That face is theirs already." if len(rows) == 1 else "Those faces are theirs already.")
+        people, faces = _scope(connection, [], face_ids)
+        people = sorted(set(people) | olds | ({int(person[1:])} if person else set()))
         before = _snap(connection, people, faces)
-        old_who = connection.execute("SELECT name FROM people WHERE id = ?", (old,)).fetchone()["name"] if old else None
+        old_names = {r[0]: r[1] for r in _rows(connection, "SELECT id, name FROM people WHERE id IN ({})", sorted(olds))} if olds else {}
         now = db.now()
         if person:
             target = _person_for(connection, person, by)
         else:
             target = connection.execute("INSERT INTO people (name, gramps_id, created, changed, by_whom) "
                                         "VALUES (?, '', ?, ?, ?)", (new_name, now, now, by)).lastrowid
-        connection.execute("UPDATE faces SET person_id = ? WHERE id = ?", (target, face_id))
-        connection.execute("DELETE FROM face_marks WHERE face_id = ? AND person_id IN (?, ?, ?, 0)",
-                           (face_id, target, UNSURE, STRANGER))
-        if old:
-            connection.execute("INSERT OR REPLACE INTO face_marks (face_id, person_id, at, by_whom) VALUES (?, ?, ?, ?)",
-                               (face_id, old, now, by))
+        for face_id, old, _path in rows:
+            if old == target:
+                continue
+            connection.execute("UPDATE faces SET person_id = ? WHERE id = ?", (target, face_id))
+            connection.execute("DELETE FROM face_marks WHERE face_id = ? AND person_id IN (?, ?, ?, 0)",
+                               (face_id, target, UNSURE, STRANGER))
+            if old:
+                connection.execute("INSERT OR REPLACE INTO face_marks (face_id, person_id, at, by_whom) VALUES (?, ?, ?, ?)",
+                                   (face_id, old, now, by))
         connection.execute("UPDATE people SET changed = ?, by_whom = ? WHERE id = ?", (now, by, target))
         who = connection.execute("SELECT name FROM people WHERE id = ?", (target,)).fetchone()["name"] or "someone not named"
-        file = row["path"].rsplit("/", 1)[-1]
-        what = (f"Moved a face in {file} from {old_who or 'someone not named'} to {who}" if old
-                else f"Named a face in {file}: {who}")
+        file = ", ".join(sorted({r[2].rsplit("/", 1)[-1] for r in rows}))
+        n = "a face" if len(rows) == 1 else f"{len(rows):,} faces"
+        old_who = " and ".join(sorted(old_names[o] or "someone not named" for o in olds)) if olds else ""
+        what = (f"Moved {n} in {file} from {old_who} to {who}" if olds else f"Named {n} in {file}: {who}")
         return _record(connection, what, by, people, faces, before, key=f"p{target}")
 
 

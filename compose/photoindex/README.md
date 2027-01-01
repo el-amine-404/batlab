@@ -94,8 +94,7 @@ pairs of different photos:
 - Photos are decoded at 1280 px, turned as people see them; HEIC through
   pillow-heif. Faces keep their box and 5 landmarks (0-1 of the picture), so
   they can later be written as MWG regions.
-- **Who is likely in a video** (`videopeople.py`): a video's faces have no picture of their own to name, so
-  each frame's face is compared with every face named in the photos (filtered photos left out); the person of
+- **Who is likely in a video** (`videopeople.py`): each frame's face is compared with every face named in the photos (filtered photos left out); the person of
   the most alike, at 60 % or more, is seen in that frame, and someone seen in 2 frames or more is likely in it.
   The person's page lists those videos (Likely in N videos: open one to check, untick, then Yes or Not in
   these), and the photo view of a video shows them (In it / Not). Yes says they are in it as by hand
@@ -105,6 +104,14 @@ pairs of different photos:
   folder with named photos, 95 % name someone named in that folder's photos too. Not measured otherwise (no
   video was named to check against). Naming faces in photos does not teach the face model anything; the
   photo groups are made from the faces alone, and a group most of whose faces are named suggests the rest.
+- **A video's faces, named in the viewer** (Faces in it, `GET/POST /videos/{id}/faces`): one row per person,
+  the faces of different frames at least 45 % alike joined (two faces of one frame never: measured on 300
+  videos, two people in one frame reach 50 % in 0.2 % of pairs), each face's picture cut from its own frame
+  (`faces.crop`, once, kept). A row shows the 3 people named in the photos it is most like, from 40 %, with how
+  alike: a guess to check by eye, never named by itself; old small videos (352 × 288) give 40-60 %. Naming a
+  row names all its faces at once (`people.set_faces`, one change in the History): the video is then found
+  with them and no longer suggested; Not family, Not a person here as for a photo's face. 5-40 ms a video on
+  lab2 (the named faces kept in memory, read again after a change, 0.8 s).
 - The three networks are in `${VOLUMES_ROOT}/photoindex/models` and are checked
   against their SHA-256 (in `docker-compose.yml`) before use. SSCD was turned
   into ONNX from Meta's TorchScript file, giving the same numbers (cosine 1.0);

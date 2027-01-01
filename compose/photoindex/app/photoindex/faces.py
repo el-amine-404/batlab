@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import subprocess
 
 from PIL import Image
 
@@ -69,17 +70,26 @@ def best(connection, limit=36):
 
 
 def crop(connection, library, cache, face_id):
-    """The face's JPEG, or None when there is no such face (or not in a photo)."""
+    """The face's JPEG, or None when there is no such face. A video's face is cut from the frame it was found in
+    (that second, at the size the finder saw it: media.keyframes), None when that frame can't be read."""
     path = os.path.join(cache, f"{int(face_id)}.jpg")
     if os.path.isfile(path):
         with open(path, "rb") as file:
             return file.read()
-    row = connection.execute("SELECT fa.x1, fa.y1, fa.x2, fa.y2, fa.landmarks, f.path FROM faces fa JOIN files f ON f.id = fa.file_id "
-                             "WHERE fa.id = ? AND f.present = 1 AND f.kind = 'photo' AND fa.t = -1",
-                             (int(face_id),)).fetchone()
+    row = connection.execute("SELECT fa.x1, fa.y1, fa.x2, fa.y2, fa.landmarks, fa.t, f.path, f.kind FROM faces fa "
+                             "JOIN files f ON f.id = fa.file_id WHERE fa.id = ? AND f.present = 1 "
+                             "AND ((f.kind = 'photo' AND fa.t = -1) OR fa.t >= 0)", (int(face_id),)).fetchone()
     if not row:
         return None
-    return _cut(media.photo(os.path.join(library, row["path"])), row, path)
+    source = os.path.join(library, row["path"])
+    if row["t"] >= 0:
+        try:
+            image = media.frame(source, row["t"], first=False)
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            return None
+    else:
+        image = media.photo(source)
+    return _cut(image, row, path)
 
 
 def _cut(image, row, path):
