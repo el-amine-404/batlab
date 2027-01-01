@@ -1,7 +1,7 @@
 import "@/styles/photoview.css";
 import { VideoLikelyChips, type Likely } from "@/components/VideoLikely";
 import { VideoFaces, type PickerProps } from "@/components/VideoFaces";
-import { Calendar, Camera, CircleHelp, Folder, Check, RotateCw, Trash2, Network, UserRound, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Landmark, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Search, Sparkles, UserMinus, UserX, X } from "lucide-react";
+import { Cake, Calendar, Camera, CircleAlert, CircleHelp, Folder, Check, RotateCw, Trash2, Network, UserRound, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Film, Frame, ImageOff, Info, Landmark, Map as MapIcon, MapPin, Maximize, Users, Minus, Plus, RotateCcw, ScanFace, Search, Sparkles, UserMinus, UserX, X } from "lucide-react";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { CopyPath, useCopyRoot } from "@/components/Actions";
@@ -17,7 +17,8 @@ import { Tip } from "@/components/Tip";
 type Box = [number, number, number, number];
 type Face = { id: number; box: Box; key: string; name: string; source: string; group: number; stranger: boolean };
 export const FILTER_TEXT = "A filter or effect changed how this photo looks (like in Snapchat or Instagram: outlines, colours, a changed face), so the person may look different here.";
-type InPhoto = { file_id: number; path: string; camera?: string; kind?: "photo" | "video"; duration?: number | null; faces: Face[]; turn?: number; said?: { key: string; name: string }[]; likely?: Likely[]; shown?: Shown[]; width: number | null; height: number | null;
+type InPhoto = { file_id: number; path: string; camera?: string; kind?: "photo" | "video"; duration?: number | null; faces: Face[]; turn?: number; said?: { key: string; name: string }[]; likely?: Likely[];
+  ages?: Record<string, { age?: string; before?: boolean; born: number; name?: string }>; shown?: Shown[]; width: number | null; height: number | null;
   filter?: { filtered: boolean; found: boolean; by_hand: number | null }; gps?: { from: string; error_m: number | null } | null };
 type Named = { key: string; name: string; faces: number[] };
 type Look = { face: { box: Box; score: number; picture: string } | null; same: { id: number; name: string } | null; like: { key: string; name: string; score: number; from_video?: boolean }[] };
@@ -268,6 +269,12 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
   };
   // Faces still to name, not of anyone: the ones a crowd can be. Tiny ones next to the biggest start picked.
   const loose = (data?.faces ?? []).filter((f) => !f.name && !f.stranger && f.source !== "unseen");
+  // Who is in it with how old they were that day (ages.py, from the tree), each person once.
+  const aged = Object.entries(data?.ages ?? {}).filter(([, a]) => a.name);
+  // By first name (Karim, 12), or the whole name when two share one.
+  const firsts = aged.map(([, a]) => (a.name ?? "").split(" ")[0]);
+  const agesSaid = aged.flatMap(([, a], i) => (a.age ? [`${firsts.indexOf(firsts[i]) !== firsts.lastIndexOf(firsts[i]) ? a.name : firsts[i]}, ${a.age}`] : []));
+  const early = aged.flatMap(([key, a]) => (a.before ? [{ key, name: a.name ?? "", born: a.born }] : []));
   const startCrowd = () => {
     const widest = Math.max(...(data?.faces ?? []).map((f) => f.box[2] - f.box[0]), 0.0001);
     setPicked(null); setDrawing(null); setDrawn(null); setWhere(false); setNote(null);
@@ -337,7 +344,8 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
             : <span className="photo-wait lb-media" style={sized(1.5)} aria-hidden />}
           {boxes === "on" && data?.faces.map((f) => {
             const mine = f.id === faceId || (!!person && f.key === person);
-            const label = f.name || (f.stranger ? "not family" : mine ? "this face" : "?");
+            const ageHere = f.name ? data.ages?.[f.key]?.age : undefined;
+            const label = f.name ? (ageHere ? `${f.name}, ${ageHere}` : f.name) : (f.stranger ? "not family" : mine ? "this face" : "?");
             const cls = `face-box ${labelAt(turnBox(f.box, q))}${mine ? " mine" : ""}${f.source === "unseen" ? " unseen" : ""}${f.stranger ? " stranger" : ""}${crowd?.has(f.id) ? " crowd-on" : ""}${crowd && !crowd.has(f.id) ? " crowd-off" : ""}`;
             const added = ADDED[f.source] ? ` (added: ${ADDED[f.source]})` : "";
             return (
@@ -400,6 +408,9 @@ function OnePhoto({ fileId, faceId, mark, onClose, onChanged, person, nav }: {
               {(data.said ?? []).map((p) => <li key={p.key} className="lb-fact-link"><a href={`#/people/${p.key}`} title="Said to be in it, no box round the face">
                 <UserRound size={14} aria-hidden />{p.name || "someone"}</a></li>)}
               {!video && <li><ScanFace size={14} aria-hidden />{data.faces.length === 1 ? "1 face" : `${data.faces.length} faces`}{others ? `, ${others} besides this one` : ""}</li>}
+              {agesSaid.length > 0 && <li title="How old they were that day, from their birth date in the family tree"><Cake size={14} aria-hidden />{agesSaid.join(" · ")}</li>}
+              {early.map((p) => <li key={p.key} className="warn" title="The family tree says they were born later: the date or the name is wrong">
+                <CircleAlert size={14} aria-hidden />{p.name} not born yet ({p.born}): the date or the name is wrong</li>)}
               {data.filter?.filtered && <li className="warn"><Sparkles size={14} aria-hidden />filter or effect</li>}
             </ul>
           )}

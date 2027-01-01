@@ -11,9 +11,11 @@ import collections
 import json
 import concurrent.futures
 import csv
+import datetime
 import io
 import logging
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -28,7 +30,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import words, todo, writeplan, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
+from . import words, todo, writeplan, ages, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -369,13 +371,14 @@ def create_app(settings, schedule=True) -> FastAPI:
     def library_files(request: Request, folder: str = "", deep: bool = True, q: str = "", people_keys: str = Query("", alias="people"),
                       year: int | None = None, sort: str = "date", offset: int = 0, limit: int = 120, camera: str = "",
                       ids: str = "", people_any: bool = Query(False, alias="any"), shows: int | None = None, at: str = "",
-                      look: str = "", loose: bool = False):
+                      look: str = "", loose: bool = False, age: int | None = None, day: str = ""):
         """Every photo and video with what is known of it, filtered: facets as params, values comma separated
         (place=none,5km&faces=to_name; see browse.FACETS), a folder (and the ones in it, unless deep=false),
         words of the folder and name (search.py), people who are all in it (p1,p7), a year, a place it shows
         (shows: its id), a place found where they were taken (at: p12, a saved place; g35.12345,-5.12345, a group not
         saved), what they show (look: words, words.py; the closest first unless sorted otherwise; loose: the less
-        alike too). Each facet value
+        alike too), the age one person has in them (age, with one person: from their birth date in the tree, the
+        higher of a range), a day (day: YYYY-MM-DD). Each facet value
         comes with its count. limit=0: only {total, ids} of them all, to pick them all."""
         if sort not in browse.SORTS:
             raise HTTPException(422, f"sort is one of {', '.join(browse.SORTS)}.")
@@ -398,8 +401,16 @@ def create_app(settings, schedule=True) -> FastAPI:
         if at:
             there = kept_found().ids_at(at[:40])
             only = there if only is None else only & there
+        keys = [k for k in people_keys.split(",") if k][:10]
+        if age is not None and len(keys) == 1 and keys[0][1:].isdigit():
+            aged = ages.with_age(kept_births(), int(keys[0][1:]), s.items, x.people, int(age))
+            only = aged if only is None else only & aged
+        on = dashboard.parse_date(day) if day else None
+        if on:
+            that = {i.id for i in s.items if i.date == on}
+            only = that if only is None else only & that
         out = browse.find(s, x, browse.parse(request.query_params), folder, deep, q[:200],
-                          [k for k in people_keys.split(",") if k][:10], year, sort, max(offset, 0), 0 if limit == 0 else min(max(limit, 1), 500),
+                          keys, year, sort, max(offset, 0), 0 if limit == 0 else min(max(limit, 1), 500),
                           camera[:120], only, people_any, found)
         return Response(dashboard.dumps(out).encode(), media_type="application/json")
 
@@ -1328,6 +1339,64 @@ def create_app(settings, schedule=True) -> FastAPI:
         key = person_key(key)
         return done(people_call(lambda c: people.set_aside(c, key, who.name, bool(body.get("back")))))
 
+    kept_births = guard.Kept(lambda: people_call(ages.births), 300, key=lambda: written())
+
+    def ages_in(file_id, person_ids):
+        """How old each person of a file was on its date (ages.py): {p12: {age: "12", born: "2014"} or {before: True,
+        born}}, only those with a birth date in the tree."""
+        s = snap()
+        if items_by_id.get("snap") is not s:
+            items_by_id.update(snap=s, items={i.id: i for i in s.items})
+        item = items_by_id["items"].get(int(file_id))
+        born = kept_births()
+        if item is None or not item.date:
+            return {}
+        out = {}
+        for pid in dict.fromkeys(person_ids):
+            found = ages.age(born.get(pid), item.date)
+            if found:
+                birth = born[pid]
+                out[f"p{pid}"] = {"before": True, "born": birth[0]} if found.get("before") else {"age": ages.say(found), "born": birth[0]}
+        return out
+
+    @api.get("/people/{key}/ages", tags=["People"])
+    def person_ages(key: str):
+        """The ages one person has in their photos and videos (from their birth date in the tree): [{age, count}],
+        with how many have no date and how many are before their birth. null when the tree has no birth date."""
+        key = person_key(key)
+        if not key.startswith("p"):
+            return {"ages": None}
+        pid = int(key[1:])
+        s = snap()
+        c = connection()
+        try:
+            x = browse.extras(c, s)
+        finally:
+            c.close()
+        return {"ages": ages.of_person(kept_births(), pid, s.items, x.people)}
+
+    @api.get("/this-day", tags=["Library"])
+    def this_day(day: str = ""):
+        """The photos and videos taken on this day (day: MM-DD, the page's today) in the years before, the latest
+        first, each year with its count, a few files (the most faces first) and who is in them, with their age."""
+        m = re.fullmatch(r"(\d{2})-(\d{2})", day or "")
+        today = datetime.date.today()
+        month, dom = (int(m[1]), int(m[2])) if m else (today.month, today.day)
+        if not (1 <= month <= 12 and 1 <= dom <= 31):
+            raise HTTPException(422, "day: MM-DD.")
+        s = snap()
+        c = connection()
+        try:
+            x = browse.extras(c, s)
+            years = ages.this_day(kept_births(), s.items, x.people, month, dom, today.year)
+            ids = {p["id"] for y in years for p in y["people"]}
+            names = dict(c.execute(f"SELECT id, name FROM people WHERE id IN ({','.join('?' * len(ids))})", sorted(ids)).fetchall()) if ids else {}
+        finally:
+            c.close()
+        for y in years:
+            y["people"] = [{"key": f"p{p['id']}", "name": names.get(p["id"], ""), "age": p["age"]} for p in y["people"] if names.get(p["id"])]
+        return {"month": month, "day": dom, "years": years}
+
     @api.get("/photos/{file_id}/faces", tags=["People"])
     def photo_faces(file_id: int):
         """One photo and its faces (boxes, who), for the page's whole-photo view."""
@@ -1338,6 +1407,14 @@ def create_app(settings, schedule=True) -> FastAPI:
                 out["shown"] = shown.of_photo(c, file_id)
                 if out["kind"] == "video":
                     out["likely"] = videopeople.of_video(c, file_id)
+                    named = [r[0] for r in c.execute("SELECT DISTINCT person_id FROM faces WHERE file_id = ? AND t >= 0 "
+                                                     "AND person_id IS NOT NULL", (file_id,))]
+                else:
+                    named = []
+                out["ages"] = ages_in(file_id, named + [int(f["key"][1:]) for f in out["faces"] + out["said"] if f["key"].startswith("p")])
+                for key, value in out["ages"].items():
+                    found = c.execute("SELECT name FROM people WHERE id = ?", (int(key[1:]),)).fetchone()
+                    value["name"] = found[0] if found else ""
             return out
         found = people_call(work)
         if not found:
@@ -2199,6 +2276,17 @@ def create_app(settings, schedule=True) -> FastAPI:
             w = kept_write_plan()
             return {"files": w["totals"]["files"], "stop": sum(1 for c in w["clashes"] if c["level"] == "stop")}
         part("write", to_write)
+
+        def early():
+            s = snap()
+            c = connection()
+            try:
+                x = browse.extras(c, s)
+            finally:
+                c.close()
+            files = sorted({f for ids in ages.before_birth(kept_births(), s.items, x.people).values() for f in ids})
+            return {"files": len(files), "ids": files[:300]}
+        part("before_birth", early)
         def placeless():
             by_folder = collections.defaultdict(lambda: [0, 0])
             for i in items:

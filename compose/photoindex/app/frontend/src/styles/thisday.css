@@ -1,0 +1,15 @@
+/* On this day, on the Overview (components/ThisDay.tsx) */
+.thisday h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.thisday h2 svg { align-self: center; }
+.thisday h2 .sub { font-size: var(--text-sm); font-weight: 400; }
+.thisday-years { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: grid; gap: var(--space-4); }
+.thisday-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--space-2); }
+.thisday-head .sub { font-size: var(--text-sm); }
+.thisday-all { margin-left: auto; display: inline-flex; align-items: center; min-height: 32px; }
+.thisday-who { margin: var(--space-1) 0 var(--space-2); font-size: var(--text-sm); }
+.thisday-strip { list-style: none; margin: 0; padding: 2px; display: flex; gap: var(--space-2); overflow-x: auto; scrollbar-width: thin; }
+.thisday-strip li { flex: 0 0 auto; }
+.thisday-thumb { all: unset; cursor: pointer; display: block; border-radius: var(--radius-lg); }
+.thisday-thumb:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.thisday-thumb img { display: block; width: 96px; height: 96px; object-fit: cover; border-radius: var(--radius-lg); background: var(--line); }
+@media (max-width: 600px) { .thisday-thumb img { width: 84px; height: 84px; } }

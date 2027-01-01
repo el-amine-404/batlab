@@ -339,3 +339,16 @@ body.picking-band { cursor: crosshair; user-select: none; }
 .move-recent { display: flex; flex-wrap: wrap; gap: var(--space-15); align-items: center; }
 .move-here { display: grid; gap: var(--space-25); padding-top: var(--space-2); border-top: 1px solid var(--line); }
 .photos-main .empty { gap: var(--space-3); align-content: center; }
+
+/* One person picked: the ages they have in their photos (Photos.tsx, ages.py) */
+.photos-ages { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-2) 0; min-width: 0; }
+.photos-ages-label { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); color: var(--muted); flex: 0 0 auto; }
+.photos-ages-list { display: flex; gap: var(--space-1); overflow-x: auto; scrollbar-width: thin; padding: 2px; min-width: 0; }
+.photos-age { all: unset; box-sizing: border-box; display: grid; justify-items: center; min-width: 44px; min-height: 44px; padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line); border-radius: var(--radius-lg); cursor: pointer; line-height: 1.15; }
+.photos-age b { font-size: var(--text-md); font-variant-numeric: tabular-nums; }
+.photos-age span { font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.photos-age:hover { border-color: var(--acc); }
+.photos-age:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.photos-age.on { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
+.photos-age.on span { color: inherit; opacity: .85; }

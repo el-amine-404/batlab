@@ -1,5 +1,5 @@
 import "@/styles/photos.css";
-import { Check, Play, Maximize2, ArrowDownUp, Calendar, Camera, CheckSquare, ChevronDown, ChevronRight, Folder, RotateCcw, CircleHelp, Columns3, FolderOpen, SlidersHorizontal, Image as ImageIcon, LayoutGrid, Landmark, List, MapPin, RotateCw, ScanFace, ScanSearch, Search, Sparkles, UserRound, Users, X } from "lucide-react";
+import { Cake, CalendarDays, Check, Play, Maximize2, ArrowDownUp, Calendar, Camera, CheckSquare, ChevronDown, ChevronRight, Folder, RotateCcw, CircleHelp, Columns3, FolderOpen, SlidersHorizontal, Image as ImageIcon, LayoutGrid, Landmark, List, MapPin, RotateCw, ScanFace, ScanSearch, Search, Sparkles, UserRound, Users, X } from "lucide-react";
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { BulkBar, usePicked } from "@/components/Bulk";
@@ -64,6 +64,11 @@ function writeQuery(q: URLSearchParams) {
 const bytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e3)} kB`);
 
 /** #/photos: every photo and video with what is known of it; filter on any of it, to find and fix them. */
+type Ages = { birth: string; sure: boolean; ages: { age: number; count: number }[]; no_date: number; before_birth: number };
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const dayWords = (d: string) => { const [y, m, dd] = d.split("-").map(Number); return m ? `${dd} ${MONTH_NAMES[m - 1]} ${y}` : d; };
+const ageWords = (a: number) => (a === 0 ? "under 1" : `${a}`);
+
 export function PhotosPage({ path }: { path: string }) {
   useEffect(preloadWhenIdle, []);
   const narrow = useSmall(900);
@@ -130,8 +135,13 @@ export function PhotosPage({ path }: { path: string }) {
   const showsPlace = useData<{ name: string }>(shows ? `/shown/${shows}` : null, 3_600_000).data;
   const at = q.get("at") ?? "";
   const look = q.get("look") ?? "";
+  // One person picked: the ages they have in their photos (from the tree's birth date), to keep one.
+  const agedKey = people.length === 1 ? people[0] : "";
+  const ageRow = useData<{ ages: Ages | null }>(agedKey ? `/people/${agedKey}/ages` : null, 300_000).data?.ages ?? null;
+  const age = agedKey ? q.get("age") ?? "" : "";
+  const day = q.get("day") ?? "";
   const sort = q.get("sort") ?? (look ? "match" : "date");
-  const any = chosen.length > 0 || !!folder || people.length > 0 || !!q.get("q") || !!q.get("year") || !!camera || onlyPicked || !!shows || !!at || !!look || !!q.get("ids");
+  const any = chosen.length > 0 || !!folder || people.length > 0 || !!q.get("q") || !!q.get("year") || !!camera || onlyPicked || !!shows || !!at || !!look || !!q.get("ids") || !!age || !!day;
   const files = useMemo(() => [...(data?.files ?? []), ...added], [data, added]);
   const steps = useMemo(() => files.map((f) => ({ file_id: f.id })), [files]);
   const top = useRef<HTMLDivElement>(null);
@@ -247,7 +257,7 @@ export function PhotosPage({ path }: { path: string }) {
             </span>
           </span>
         </div>
-        {(chosen.length > 0 || people.length > 0 || folder || q.get("q") || camera || onlyPicked || shows || at || look || q.get("ids")) && (
+        {(chosen.length > 0 || people.length > 0 || folder || q.get("q") || camera || onlyPicked || shows || at || look || q.get("ids") || day) && (
           <ul className="photos-chosen" aria-label="Filters on">
             {q.get("ids") && !onlyPicked && <li className="chosen-chip"><CheckSquare size={14} aria-hidden />Only these {fmt(q.get("ids")!.split(",").filter(Boolean).length)}
               <button type="button" className="icon-btn" onClick={() => set({ ids: null })} aria-label="Show them all" title="Show them all"><X size={14} /></button></li>}
@@ -265,12 +275,26 @@ export function PhotosPage({ path }: { path: string }) {
               <button type="button" className="icon-btn" onClick={() => set({ picked: null })} aria-label="Show them all"><X size={14} /></button></li>}
             {camera && <li className="chosen-chip"><Camera size={14} aria-hidden /><a href={`#/devices/${encodeURIComponent(camera)}`} title="What this camera or phone is">{camera}</a>
               <button type="button" className="icon-btn" onClick={() => set({ camera: null })} aria-label="Every camera"><X size={14} /></button></li>}
-            {people.map((k) => <li key={k} className="chosen-chip"><UserRound size={14} aria-hidden />{nameOf(k)}
-              <button type="button" className="icon-btn" onClick={() => set({ people: people.filter((x) => x !== k).join(",") })} aria-label={`Not only with ${nameOf(k)}`} title={`Not only with ${nameOf(k)}`}><X size={14} /></button></li>)}
+            {day && <li className="chosen-chip"><CalendarDays size={14} aria-hidden />Taken {dayWords(day)}
+              <button type="button" className="icon-btn" onClick={() => set({ day: null })} aria-label="Any day" title="Any day"><X size={14} /></button></li>}
+            {people.map((k) => <li key={k} className="chosen-chip"><UserRound size={14} aria-hidden />{nameOf(k)}{age && k === agedKey ? `, ${ageWords(Number(age))}` : ""}
+              <button type="button" className="icon-btn" onClick={() => set({ people: people.filter((x) => x !== k).join(","), age: null })} aria-label={`Not only with ${nameOf(k)}`} title={`Not only with ${nameOf(k)}`}><X size={14} /></button></li>)}
             {chosen.map((c) => <li key={`${c.facet}:${c.value.id}`} className="chosen-chip" title={c.value.hint}><span className="sub">{FACET[c.facet]?.label}:</span> {c.value.label}
               <button type="button" className="icon-btn" onClick={() => toggle(c.facet, c.value.id)} aria-label={`Take away ${FACET[c.facet]?.label}: ${c.value.label}`} title="Take this filter away"><X size={14} /></button></li>)}
             {any && <li><button type="button" className="link-btn chips-clear" onClick={() => { setWords(""); writeQuery(new URLSearchParams()); }}>Clear all</button></li>}
           </ul>
+        )}
+        {ageRow && ageRow.ages.length > 1 && (
+          <div className="photos-ages" role="group" aria-label={`${nameOf(agedKey)}'s age in them`}>
+            <span className="photos-ages-label" title={`From the birth date in the family tree (${ageRow.birth}${ageRow.sure ? "" : ", not the full date: an age may be a year less"})`}>
+              <Cake size={14} aria-hidden />Age</span>
+            <div className="photos-ages-list">
+              {ageRow.ages.map((a) => (
+                <button key={a.age} type="button" className={`photos-age${String(a.age) === age ? " on" : ""}`} aria-pressed={String(a.age) === age}
+                  onClick={() => set({ age: String(a.age) === age ? null : String(a.age) })} title={`${fmt(a.count)} taken when ${nameOf(agedKey).split(" ")[0]} was ${ageWords(a.age)}`}>
+                  <b>{a.age}</b><span>{fmt(a.count)}</span></button>))}
+            </div>
+          </div>
         )}
         {error && <Problem text={error} />}
         {!data && !error && <Skeleton height={300} />}

@@ -103,6 +103,13 @@ def tasks(counts):
             add({"key": "tree-checks", "kind": EYE, "title": f"Look at {_plural(tree['checks'], 'thing')} the family tree may have wrong",
                  "about": "A family name missing, dates that can't both be right.", "count": tree["checks"], "href": "#/tree", "action": "Look at them",
                  "progress": None})
+    early = counts.get("before_birth")
+    if early and early.get("files"):
+        add({"key": "before_birth", "kind": EYE, "title": f"{_plural(early['files'], 'photo')} show someone before they were born",
+             "about": "A wrong date, or a wrong name (a parent named as their child): the tree's birth date says it can't be. "
+                      "Fix the date or the name.",
+             "count": early["files"], "href": "#/photos?ids=" + ",".join(str(i) for i in early["ids"][:300]), "action": "See them",
+             "progress": None})
     write = counts.get("write")
     if write and write.get("files"):
         stop = write.get("stop", 0)

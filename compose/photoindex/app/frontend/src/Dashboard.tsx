@@ -30,6 +30,7 @@ const CamerasCard = lazy(() => import("@/cards/Charts").then((m) => ({ default: 
 import { Chart } from "@/components/Chart";
 import { Later } from "@/components/Later";
 import { TodoNext, TodoPage } from "@/components/Todo";
+import { ThisDay } from "@/components/ThisDay";
 import { ViewPicker } from "@/components/ViewPicker";
 import { CopyPath, DownloadMenu, useCopyRoot } from "@/components/Actions";
 import { HeatChip, JobStrip } from "@/components/Status";
@@ -574,6 +575,7 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
         {overview.error && <Problem text={overview.error} />}
         <Totals o={overview.data} />
         <TodoNext />
+        <ThisDay />
         <Coverage rings={coverage.data} total={overview.data?.files ?? 0} p={p} />
         <Later id="map" height={620}><MapCard p={p} dark={dark} /></Later>
         <Later id="time" height={520}><TimelineCard p={p} /></Later>

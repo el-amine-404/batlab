@@ -337,6 +337,18 @@ pressed:
   sheet from the bottom, with Clear all and Show N files. The filters on are chips over the photos, each
   taken away with its ×. A computer has pages; a phone has Load more under the photos.
 
+### Ages, from the family tree
+
+A person linked to the tree with a birth date has an age in each photo with a date (`ages.py`): exact with a
+full birth date (in months under 2), a range with only a year or a month ("11 or 12"). The viewer puts it by
+their name on the face ("Karim, 12") and in its facts; Photos, with one person picked, shows the ages they
+have in their photos with how many, to keep one (`GET /people/{key}/ages`, `/library/files?people=p12&age=12`);
+the Overview shows what was taken on this day in the years before, with who was there and how old
+(`GET /this-day`, the page's date; each year opens on Photos with `day=`). A photo that shows someone before
+they were born is a sure mistake (a wrong date, or a parent named as their child): To do lists them. On the
+library (2027-01-01): 18 people with a birth date (14 full), an age in 13,707 files, 4 files before a birth;
+a day of the year has photos on 364 of 366 days (33 at the median).
+
 ### Videos learn from videos
 
 A face named in a video (Faces in it, in the viewer) is then used for the other videos too: their faces are
