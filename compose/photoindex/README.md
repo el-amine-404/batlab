@@ -337,6 +337,18 @@ pressed:
   sheet from the bottom, with Clear all and Show N files. The filters on are chips over the photos, each
   taken away with its ×. A computer has pages; a phone has Load more under the photos.
 
+### Events (`#/events`)
+
+The outings (`events.py`, `GET /events`, `GET /events/{id}`): in each folder (never across two: the folders are
+sorted by hand), the photos and videos in time order, a new event where 6 hours pass with nothing taken, 3 files
+or more. Measured on the library (2027-01-01): 1,163 events; of the 239 folders named with one day, 236 are one
+event (3 h: 92.9 %, 8 h: 99.6 % but evenings joined to next mornings in the phones' dumps); a trip's folder comes
+apart into its days, a phone's dump into its outings. Named after the folder (520), the saved place most of it
+was taken at (59), its town (66), who is in it when nothing else says (about 470), else its theme. Each has a
+cover (the photo with the most people named), who was there with their age, and, with GPS (298), its stops on a
+map in time order with the distance (67 with two stops or more). Listed the latest first, by year, found by words
+of the name, the folder or who was there. All worked out in 1.2 s, kept until the index changes.
+
 ### Ages, from the family tree
 
 A person linked to the tree with a birth date has an age in each photo with a date (`ages.py`): exact with a

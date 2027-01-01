@@ -1,4 +1,4 @@
-import { Building2, CalendarDays, Copy, FileJson, FilePen, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, ListChecks, LogOut, Map as MapIcon, MapPin, Menu, Monitor, Moon, Network, Sun, Trash2, User, Users, Wand2, X, ChevronDown } from "lucide-react";
+import { Building2, CalendarDays, CalendarRange, Copy, FileJson, FilePen, FileSpreadsheet, HeartPulse, Image as ImageIcon, Images, LayoutDashboard, ListChecks, LogOut, Map as MapIcon, MapPin, Menu, Monitor, Moon, Network, Sun, Trash2, User, Users, Wand2, X, ChevronDown } from "lucide-react";
 import { lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -17,6 +17,7 @@ const PeoplePage = lazy(() => import("@/cards/People").then((m) => ({ default: m
 const PlacesPage = lazy(() => import("@/components/Shown").then((m) => ({ default: m.PlacesPage })));
 const CirclePage = lazy(() => import("@/components/Orgs").then((m) => ({ default: m.CirclePage })));
 const OrganizationsPage = lazy(() => import("@/components/Orgs").then((m) => ({ default: m.OrganizationsPage })));
+const EventsPage = lazy(() => import("@/components/Events").then((m) => ({ default: m.EventsPage })));
 const WritePage = lazy(() => import("@/components/Write").then((m) => ({ default: m.WritePage })));
 const FillPage = lazy(() => import("@/components/Fill").then((m) => ({ default: m.FillPage })));
 const TrashPage = lazy(() => import("@/components/Trash").then((m) => ({ default: m.TrashPage })));
@@ -45,6 +46,7 @@ const SECTIONS = [
   { href: "#overview", label: "Overview", icon: LayoutDashboard, hint: "How much there is, and what is left to do" },
   { href: "#map", label: "Map", icon: MapIcon, hint: "Where the photos were taken" },
   { href: "#time", label: "Timeline", icon: CalendarDays, hint: "When they were taken" },
+  { href: "#/events", label: "Events", icon: CalendarRange, hint: "Your outings: the photos of one day out, with who and where" },
   { href: "#/photos", label: "Photos", icon: Images, hint: "Find and fix any photo or video" },
   { href: "#/people", label: "People", icon: Users, hint: "The faces, named" },
   { href: "#/tree", label: "Family", icon: Network, hint: "The family tree" },
@@ -58,11 +60,11 @@ const SECTIONS = [
   { href: "#/trash", label: "Trash", icon: Trash2, hint: "Photos put in the trash: restore them, or empty it" },
 ];
 // The row on a wide screen: the pages used most; the others under More.
-const MAIN = ["#overview", "#/todo", "#/photos", "#map", "#time", "#/people", "#/my-places"];
+const MAIN = ["#overview", "#/todo", "#/photos", "#map", "#time", "#/events", "#/people", "#/my-places"];
 const MORE_GROUPS = [{ title: "Who", hrefs: ["#/tree", "#/circles"] }, { title: "Tidy", hrefs: ["#/fill", "#/write"] }, { title: "Care", hrefs: ["#/duplicates", "#health", "#/trash"] }];
 // The phone menu's groups.
 const GROUPS: { title: string; hrefs: string[] }[] = [
-  { title: "The library", hrefs: ["#overview", "#/todo", "#/photos", "#map", "#time"] },
+  { title: "The library", hrefs: ["#overview", "#/todo", "#/photos", "#map", "#time", "#/events"] },
   { title: "Who and where", hrefs: ["#/people", "#/tree", "#/circles", "#/my-places"] },
   { title: "Tidy", hrefs: ["#/fill", "#/write"] },
   { title: "Care", hrefs: ["#/duplicates", "#health", "#/trash"] },
@@ -532,6 +534,14 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
       <>
         <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
         <Page fallback={PAGE_WAIT}><TodoPage /></Page>
+      </>
+    );
+  }
+  if (hash.startsWith("#/events")) {
+    return (
+      <>
+        <Header me={me} job={job.data} heat={heat.data} p={p} onSignedOut={onSignedOut} />
+        <Page fallback={PAGE_WAIT}><EventsPage hash={hash} dark={dark} p={p} /></Page>
       </>
     );
   }

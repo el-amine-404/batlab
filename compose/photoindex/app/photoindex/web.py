@@ -30,7 +30,7 @@ from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import words, todo, writeplan, ages, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
+from . import words, todo, writeplan, ages, events, address, addfaces, gaps, byimage, found, lookalike, models, guard, search, placetypes, trash, borders, satellite, scene, browse, circles, details, devices, exif, fixes, myplaces, links, filtered, lookup, nearby, orghints, play, shown, taken, changes, dashboard, db, dupes, faces, notyet, people, runner, schools, surnames, thermal, tiles, tree, treecheck, treefile, treefix, videopeople
 from .accounts import KEY_DEFAULT, PERMISSIONS, open_accounts
 
 log = logging.getLogger("photoindex")
@@ -1358,6 +1358,52 @@ def create_app(settings, schedule=True) -> FastAPI:
                 birth = born[pid]
                 out[f"p{pid}"] = {"before": True, "born": birth[0]} if found.get("before") else {"age": ages.say(found), "born": birth[0]}
         return out
+
+    def make_event_cards():
+        """Every event's card (events.py), worked out once for an index and its names."""
+        started = time.monotonic()
+        s = snap()
+        found = events.build(s.items)
+        c = connection()
+        try:
+            x = browse.extras(c, s)
+            myplaces.ensure(c)
+            saved = [dict(r) for r in c.execute("SELECT name, lat, lon, radius_m FROM saved_places")]
+            names = dict(c.execute("SELECT id, name FROM people WHERE name != ''").fetchall())
+        finally:
+            c.close()
+        born = kept_births()
+        context = (x.people, born, saved, dashboard.town_name, names)
+        cards = [events.summary(e, *context) for e in found]
+        log.info("events: %d in %.1f s", len(cards), time.monotonic() - started)
+        return {"cards": cards, "by_id": {e.id: e for e in found}, "context": context}
+
+    kept_events = guard.Kept(make_event_cards, 3600, key=lambda: (id(snap()), written()))
+
+    @api.get("/events", tags=["Library"])
+    def events_list(year: int | None = None, q: str = "", offset: int = 0, limit: int = 40):
+        """The outings (events.py): the files of one folder taken with no more than 6 hours between them, 3 or
+        more, the latest first; each with its name, dates, counts, cover, who is in it (with their age) and how
+        far it went. year: only that year's; q: words of the name, the folder or who is in it. years: how many
+        each year has."""
+        cards = kept_events()["cards"]
+        years = collections.Counter(int(cd["start"][:4]) for cd in cards)
+        words = search.words_of(q[:200])
+        chosen = [cd for cd in cards if (year is None or cd["start"].startswith(f"{year:04d}"))
+                  and (not words or search.matches(words, search.norm(" ".join([cd["name"], cd["folder"]] + [p["name"] for p in cd["people"]]))))]
+        limit = min(max(limit, 1), 100)
+        return {"total": len(chosen), "offset": max(offset, 0), "events": chosen[max(offset, 0):max(offset, 0) + limit],
+                "years": [{"year": y, "count": n} for y, n in sorted(years.items(), reverse=True)], "all": len(cards)}
+
+    @api.get("/events/{event_id}", tags=["Library"])
+    def event_page(event_id: str):
+        """One event: its card, every file in time order, everyone in it, and its stops on the map in time order
+        (the places it stayed at, with their saved place or town)."""
+        kept = kept_events()
+        found = kept["by_id"].get(event_id[:40])
+        if found is None:
+            raise HTTPException(404, "No such event: the photos may have moved. Open Events again.")
+        return events.detail(found, *kept["context"])
 
     @api.get("/people/{key}/ages", tags=["People"])
     def person_ages(key: str):
