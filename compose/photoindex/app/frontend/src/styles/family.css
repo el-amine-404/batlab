@@ -1,7 +1,7 @@
 /* The styles only cards/Family.tsx and the files loaded with it use: fetched with them, not on the first screen.
    Made from index.css by class; values come from tokens.css. */
 /* The family tree page: the picture, and the person in the middle beside it. */
-.tree-layout { display: grid; grid-template-columns: 1fr 320px; gap: var(--space-4); }
+.tree-layout { display: grid; grid-template-columns: 1fr 340px; gap: var(--space-4); }
 @media (max-width: 900px) { .tree-layout { grid-template-columns: 1fr; }
 }
 /* Full screen: the tree over the whole window, the side panel beside it (under it, scrolling, on a phone). */
@@ -40,7 +40,7 @@
 .f3 .tree-card.tree-card-unknown { opacity: .6; border-style: dashed; cursor: default; }
 
 /* The whole tree on one canvas (TreeCanvas) */
-.fc-wrap { height: max(560px, calc(100vh - 250px)); border-radius: var(--radius-3xl); overflow: hidden; border: 1px solid var(--line); position: relative; }
+.fc-wrap { scroll-margin-top: 72px; height: max(560px, calc(100vh - 250px)); border-radius: var(--radius-3xl); overflow: hidden; border: 1px solid var(--line); position: relative; }
 .fc-wrap .react-flow { --xy-background-color: var(--soft); --xy-node-background-color: var(--card); --xy-edge-stroke: color-mix(in srgb, var(--muted) 55%, transparent);
   --xy-controls-button-background-color: var(--card); --xy-controls-button-color: var(--ink); --xy-controls-button-border-color: var(--line);
   --xy-minimap-background-color: var(--card); --xy-background-pattern-dots-color: color-mix(in srgb, var(--muted) 30%, transparent); background: var(--soft); }
@@ -190,11 +190,96 @@
 .tf-done ul { margin: var(--space-1) 0 0; padding-left: var(--space-5); }
 
 /* To check in the tree (components/TreeChecks.tsx). */
-.tc-list { list-style: none; margin: var(--space-2) 0; padding: 0; display: grid; gap: var(--space-1); }
-.tc-list li { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-15) var(--space-2); border-radius: var(--radius-lg); background: var(--soft); }
-.tc-list .tc-warn { color: var(--warn, var(--acc2)); flex: none; margin-top: 3px; }
-.tc-foot { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; margin-top: var(--space-2); }
-.tc-plan { margin-top: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-lg); }
-.tc-plan ul { margin: 0 0 var(--space-2); padding-left: var(--space-4); }
-.tc-list .tc-check { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--acc); }
-.tc-list .link-btn { min-height: 24px; }
+/* The page's head: the title and a line of facts; how to show it, the search, and More. */
+.tree-head { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); align-items: end; justify-content: space-between; margin-bottom: var(--space-2); }
+.tree-head h1 { font-size: var(--text-xl); margin: 0; }
+.tree-stats { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--text-sm); }
+.tree-stats span + span::before { content: "·"; margin-right: var(--space-3); color: var(--line); }
+.tree-stats b { color: var(--ink); font-weight: var(--weight-semibold); }
+.tree-tools { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; flex: 1 1 520px; justify-content: flex-end; }
+.tree-find { flex: 1 1 220px; min-width: 0; max-width: 360px; }
+.tree-menu { position: relative; }
+.tree-menu [role="menu"] { top: calc(100% + 6px); min-width: 290px; display: grid; gap: var(--space-05); }
+.tree-menu [role="menu"] .btn { justify-content: flex-start; align-items: flex-start; text-align: left; min-height: 48px; padding: var(--space-2) var(--space-25); }
+.tree-menu [role="menu"] .btn svg { margin-top: 2px; flex: none; }
+.tree-menu [role="menu"] .btn span { display: grid; gap: 1px; }
+.tree-menu [role="menu"] small { color: var(--muted); font-weight: var(--weight-regular); font-size: var(--text-xs); }
+.tree-how { margin: 0 0 var(--space-3); font-size: var(--text-sm); color: var(--muted); }
+.tree-how summary { display: inline-flex; align-items: center; gap: var(--space-15); cursor: pointer; list-style: none; min-height: 32px; font-weight: var(--weight-semibold); color: var(--acc); }
+.tree-how summary::-webkit-details-marker { display: none; }
+.tree-how[open] .tree-how-chev { transform: rotate(180deg); }
+.tree-how-chev { transition: transform var(--duration-base); }
+.tree-how ul { margin: var(--space-1) 0 0; padding-left: var(--space-5); display: grid; gap: var(--space-1); max-width: 80ch; }
+.tree-how-far { display: inline-block; padding: 0 var(--space-15); border-radius: var(--radius-full); border: 1px dashed color-mix(in srgb, var(--acc) 55%, transparent); color: var(--acc);
+  font-size: var(--text-xs); font-weight: var(--weight-semibold); }
+
+/* The person picked: their actions, the main one first; fixing a mistake folded. */
+.tree-acts { display: flex; flex-wrap: wrap; gap: var(--space-15); }
+.tree-acts .btn { flex: 1 1 auto; justify-content: center; min-height: 40px; white-space: nowrap; }
+.tree-fix { border-top: 1px solid var(--line); padding-top: var(--space-2); }
+.tree-fix summary { display: inline-flex; align-items: center; gap: var(--space-1); cursor: pointer; list-style: none; min-height: 36px; font-size: var(--text-sm); color: var(--muted); }
+.tree-fix summary::-webkit-details-marker { display: none; }
+.tree-fix[open] summary svg { transform: rotate(180deg); }
+.tree-fix > div { display: flex; flex-wrap: wrap; gap: var(--space-15); }
+.tree-side .btn.danger-text { color: var(--bad); }
+.tree-side .btn.danger-text:hover { background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.tree-help { justify-items: start; }
+.tree-help-icon { color: var(--muted); }
+.tree-grab { display: none; }
+
+/* A phone or a narrow window: the person picked opens as a sheet over the bottom of the tree (the tree stays in
+   sight); the help with nobody picked is left out (the tree is the page). The canvas tools are one row of icons. */
+@media (max-width: 900px) {
+  .tree-layout > .tree-help { display: none; }
+  .tree-layout.picked > .tree-side { position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--layer-sheet); max-height: 62vh; overflow: auto; overscroll-behavior: contain;
+    background: var(--card); border-radius: var(--radius-3xl) var(--radius-3xl) 0 0; border-bottom: 0; box-shadow: 0 -12px 36px rgba(0, 0, 0, .28);
+    padding: var(--space-5) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom)); animation: tree-sheet-in var(--duration-base) ease-out; }
+  .tree-layout.picked > .tree-side .tree-grab { display: block; position: absolute; top: 8px; left: 50%; width: 40px; height: 4px; margin-left: -20px; border-radius: var(--radius-full);
+    background: color-mix(in srgb, var(--muted) 45%, transparent); }
+  .tree-layout.full.picked > .tree-side { max-height: 46vh; }
+  .tree-tools { justify-content: flex-start; flex-basis: 100%; }
+  .tree-find { max-width: none; }
+}
+@keyframes tree-sheet-in { from { transform: translateY(24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .tree-layout.picked > .tree-side { animation: none; } }
+@media (max-width: 600px) {
+  .tree-tools .seg { flex: 1 1 100%; }
+  .tree-tools .seg button { flex: 1; justify-content: center; }
+  .fc-tools { flex-wrap: nowrap; overflow-x: auto; max-width: calc(100% - 16px); scrollbar-width: none; }
+  .fc-tools .btn { flex: none; min-width: 40px; min-height: 40px; justify-content: center; }
+  .fc-tools .btn .lbl { display: none; }
+  .fc-tools .fc-hint { flex: none; }
+}
+
+/* To check in the tree: one fold per kind, its count always shown. */
+.tc-groups { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
+.tc-group { border: 1px solid var(--line); border-radius: var(--radius-2xl); background: var(--card); }
+.tc-group[open] { border-color: color-mix(in srgb, var(--acc) 35%, var(--line)); }
+.tc-group summary { display: flex; align-items: center; gap: var(--space-25); padding: var(--space-25) var(--space-3); cursor: pointer; list-style: none; min-height: 56px; }
+.tc-group summary::-webkit-details-marker { display: none; }
+.tc-icon { flex: none; color: var(--acc); }
+.tc-title { display: grid; gap: 2px; flex: 1; min-width: 0; line-height: 1.3; }
+.tc-title small { color: var(--muted); font-size: var(--text-xs); }
+.tc-chev { flex: none; color: var(--muted); transition: transform var(--duration-base); }
+.tc-group[open] .tc-chev { transform: rotate(180deg); }
+.tc-body { padding: 0 var(--space-3) var(--space-3); display: grid; gap: var(--space-2); }
+.tc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.tc-list li { display: flex; align-items: flex-start; gap: var(--space-25); padding: var(--space-2) var(--space-25); border-radius: var(--radius-lg); background: var(--soft); }
+.tc-group.clipped .tc-list li:nth-child(n + 13) { display: none; }
+.tc-text { display: grid; gap: 2px; min-width: 0; line-height: 1.35; }
+.tc-text .link-btn { justify-self: start; text-align: left; font-weight: var(--weight-semibold); text-decoration: none; }
+.tc-text .link-btn:hover { text-decoration: underline; }
+.tc-text .sub { font-size: var(--text-sm); }
+.tc-more { justify-self: start; }
+/* A checkbox drawn here (iOS draws its own black one in the dark): a box, the accent when ticked. */
+.tc-tick { position: relative; flex: none; width: 24px; height: 24px; cursor: pointer; }
+.tc-tick input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.tc-tick span { position: absolute; inset: 0; border-radius: var(--radius-md); border: 2px solid color-mix(in srgb, var(--muted) 70%, transparent); background: var(--card); pointer-events: none; }
+.tc-tick input:checked + span { background: var(--acc); border-color: var(--acc); }
+.tc-tick input:checked + span::after { content: ""; position: absolute; left: 7px; top: 3px; width: 6px; height: 11px; border: solid var(--on-acc); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+.tc-tick input:focus-visible + span { outline: 2px solid var(--acc); outline-offset: 2px; }
+.tc-tick input:disabled + span { opacity: .5; }
+.tc-foot { display: grid; gap: var(--space-2); justify-items: start; }
+.tc-plan { width: 100%; box-sizing: border-box; display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--soft); }
+.tc-plan ul { margin: 0; padding-left: var(--space-5); }
+.tc-plan-btns { display: flex; gap: var(--space-2); flex-wrap: wrap; }

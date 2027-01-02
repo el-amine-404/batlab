@@ -1,5 +1,5 @@
 import "@/styles/family.css";
-import { ExternalLink, FileText, GitFork, GitMerge, PenLine, Trash2, X, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
+import { ChevronDown, CircleHelp, Ellipsis, ExternalLink, FileText, GitFork, GitMerge, PenLine, Trash2, X, Images, Link2, Network, RefreshCw, UserPlus, UserRound } from "lucide-react";
 import { Crumbs } from "@/components/Crumbs";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as f3 from "family-chart";
@@ -14,7 +14,7 @@ import { TreeChecks } from "@/components/TreeChecks";
 import { TreeProfile, TreeSearch, faceSrc, years, type TreeData, type TreeDetail, type TreeFamily, type TreePerson } from "@/components/TreeBits";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post } from "@/lib/api";
-import { useData } from "@/lib/hooks";
+import { useData, useDismiss } from "@/lib/hooks";
 
 const initials = (name: string) => name.replace(/[^\p{L}\s]/gu, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 const small = () => window.matchMedia("(max-width: 700px)").matches;
@@ -77,44 +77,52 @@ export function FamilyPage({ path }: { path: string }) {
     <main className="wrap">
       <section className="card" aria-labelledby="fth">
         <Crumbs items={[{ label: "People", href: "#/people" }, { label: "Family tree" }]} />
-        <div className="head">
+        <div className="tree-head">
           <div>
-            <h1 id="fth" style={{ fontSize: "var(--text-xl)", margin: 0 }}>Family tree</h1>
-            <div className="sub" style={{ maxWidth: "80ch" }}>
-              {data ? <>{data.people.length} people in the family tree, {withPhotos} of them with photos here. </> : null}
-              {view === "all" ? "Everyone, by generation: click someone to see them and their close family; Edit to draw new links. " : "Click someone to put them in the middle. "}
-              Drag to move, pinch or scroll to zoom. The tree is kept in Gramps Web; this page shows a copy, read again every 5 minutes
-              {data?.synced ? `, last at ${new Date(data.synced * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : ""}.
-            </div>
+            <h1 id="fth">Family tree</h1>
+            {data && (
+              <p className="tree-stats">
+                <span><b>{data.people.length}</b> people</span>
+                <span><b>{withPhotos}</b> with photos</span>
+                {data.synced ? <span>read from Gramps Web at {new Date(data.synced * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</span> : null}
+              </p>
+            )}
           </div>
-          <div className="tools">
+          <div className="tree-tools">
             <div className="seg" role="group" aria-label="How to show the tree">
               <button aria-pressed={view === "all"} onClick={() => show("all")}><Network size={14} aria-hidden />Everyone</button>
               <button aria-pressed={view === "one"} onClick={() => show("one")}><GitFork size={14} aria-hidden />Around one person</button>
             </div>
-            {data && <TreeSearch people={data.people} onPick={(p) => pick(p.id)} placeholder="Find someone" more={missing.data?.people} onMore={toMissing} />}
-            <button className="btn" onClick={sync} disabled={busy || !data?.ready} title="Read the tree from Gramps Web again now (it is read every 5 minutes anyway)"><RefreshCw size={16} aria-hidden />{busy ? "Refreshing…" : "Refresh from Gramps"}</button>
-            <button className="btn" onClick={() => setAsText(true)} disabled={!data?.ready} title="The whole tree as a text file: to change many people at once, add people and families, then import it back (every change shown before it is written)"><FileText size={16} aria-hidden />As a text file</button>
-            {data?.url && <a className="btn" href={data.url} target="_blank" rel="noreferrer noopener"><ExternalLink size={16} aria-hidden />Gramps Web</a>}
+            {data && <div className="tree-find"><TreeSearch people={data.people} onPick={(p) => pick(p.id)} placeholder="Find someone" more={missing.data?.people} onMore={toMissing} /></div>}
+            <MoreMenu busy={busy} ready={!!data?.ready} url={data?.url} onSync={sync} onText={() => setAsText(true)} />
           </div>
         </div>
+        <details className="tree-how">
+          <summary><CircleHelp size={15} aria-hidden />How it works<ChevronDown size={15} aria-hidden className="tree-how-chev" /></summary>
+          <ul>
+            <li>{view === "all" ? "Everyone, one generation per row. Click or tap someone to see them and their close family." : "The person in the middle with their parents, partners and children. Click someone to put them in the middle."}</li>
+            <li>Drag to move, pinch or scroll to zoom. A <span className="tree-how-far">name ↗</span> beside a family is someone drawn far away: click it to go there.</li>
+            <li>To link two people, turn on Edit and drag from the knob under one to the other (or to an empty spot, to add someone new). Nothing is saved before you check it.</li>
+            <li>The tree is kept in Gramps Web. This page shows a copy, read again every 5 minutes.</li>
+          </ul>
+        </details>
         {asText && <TreeFile onClose={() => setAsText(false)} onDone={() => { void reload(); }} />}
         {data?.problem && <Problem text={`The last copy failed: ${data.problem}`} />}
         {problem && <Problem text={problem} />}
         {error ? <Problem text={error} /> : !data ? <Skeleton height={560} /> : data.people.length === 0 ? (
           <div className="empty">{data.ready ? "The family tree is empty, or not copied yet." : "photoindex has no account in the family tree yet."}</div>
         ) : (
-          <div className={`tree-layout${full && view === "all" ? " full" : ""}`} ref={layoutRef}>
+          <div className={`tree-layout${full && view === "all" ? " full" : ""}${start ? " picked" : ""}`} ref={layoutRef}>
             {view === "all"
               ? <TreeCanvas tree={data} main={start} onPick={pick} onChanged={reload} draw={draw} setDraw={setDraw} full={full} onFull={toggleFull} />
               : <Chart people={data.people} families={data.families ?? []} main={start} onPick={pick} />}
             {start
-              ? <Side id={start} url={data.url} onPick={pick} people={data.people} tree={data} onSaved={reload} onClose={view === "all" ? () => pick("") : undefined} onDraw={data.ready ? (d) => { show("all"); setDraw(d); } : undefined} />
+              ? <Side id={start} url={data.url} onPick={pick} people={data.people} tree={data} onSaved={reload} onClose={() => pick("")} onDraw={data.ready ? (d) => { show("all"); setDraw(d); } : undefined} />
               : <aside className="tree-side tree-help">
-                  <b>Nobody picked yet</b>
-                  <p className="note">Click someone on the canvas, or find them with the search, to see what the tree says about them here.</p>
-                  <p className="note">Everyone of the tree is on the canvas; the ones not linked to anyone yet are in rows under it.</p>
-                  <p className="note">To link two people, turn on <b>Edit</b> and drag a line from the knob under one to the other; drag it to an empty spot to add someone new. In Edit, click a line to take it away. Each is checked against the tree before anything is saved. Click an empty spot, or press Escape, to unselect.</p>
+                  <UserRound size={28} aria-hidden className="tree-help-icon" />
+                  <b>Pick someone</b>
+                  <p className="note">Click a card on the tree, or find them with the search: what the tree says about them shows here, with their photos and what you can change.</p>
+                  <p className="note">The ones not linked to anyone yet are in rows under the tree.</p>
                 </aside>}
           </div>
         )}
@@ -213,26 +221,32 @@ function Side({ id, url, onPick, people, onDraw, onClose, tree, onSaved }: { id:
   if (!data || data.id !== id) return <aside className="tree-side"><Skeleton height={300} /></aside>;
   return (
     <aside className="tree-side" aria-label={data.name}>
-      {onClose && <button className="icon-btn tree-side-close" aria-label="Unselect (Escape)" title="Unselect (Escape)" onClick={onClose}><X size={18} /></button>}
+      <span className="tree-grab" aria-hidden />
+      {onClose && <button className="icon-btn tree-side-close" aria-label="Close (Escape)" title="Close (Escape)" onClick={onClose}><X size={18} /></button>}
       <TreeProfile p={data} people={people} onPick={onPick} url={url} />
       <div className="tree-side-end">
         {data.key
           ? <a className="btn primary" href={`#/people/${data.key}`}><Images size={16} aria-hidden />Their photos</a>
-          : <span className="note"><UserRound size={14} aria-hidden /> No photos linked yet: on the People page, open their group of faces and link it to {data.id}.</span>}
-        {tree.ready && <button className="btn" onClick={() => setEditing(true)}><PenLine size={16} aria-hidden />Edit: names, dates, family</button>}
+          : <span className="note"><UserRound size={14} aria-hidden /> No photos linked yet. On the People page, open their group of faces and link it to {data.id}.</span>}
+        <div className="tree-acts">
+          {tree.ready && <button className="btn small" onClick={() => setEditing(true)}><PenLine size={15} aria-hidden />Edit</button>}
+          {onDraw && <button className="btn small" onClick={() => onDraw({ from: data.id, to: "" })}><Link2 size={15} aria-hidden />Link to…</button>}
+          {onDraw && <button className="btn small" onClick={() => onDraw({ from: data.id })}><UserPlus size={15} aria-hidden />Add relative</button>}
+        </div>
         {editing && (
           <Modal title={`Edit ${data.name}`} onClose={() => setEditing(false)} wide>
             <AddToTree tree={tree} edit={data.id} name={data.name} onCancel={() => setEditing(false)} onTreeChanged={async () => { await onSaved(); reload(); }}
               onDone={async () => { setEditing(false); await onSaved(); reload(); }} />
           </Modal>
         )}
-        {onDraw && <button className="btn" onClick={() => onDraw({ from: data.id, to: "" })}><Link2 size={16} aria-hidden />Link to someone in the tree</button>}
-        {onDraw && <button className="btn" onClick={() => onDraw({ from: data.id })}><UserPlus size={16} aria-hidden />Add someone new related to them</button>}
         {tree.ready && (
-          <div className="fx-side">
-            <button className="btn small" onClick={() => setFixing("merge")}><GitMerge size={15} aria-hidden />Same person as…</button>
-            <button className="btn small danger" onClick={() => setFixing("delete")}><Trash2 size={15} aria-hidden />Delete from the tree</button>
-          </div>
+          <details className="tree-fix">
+            <summary>Fix a mistake<ChevronDown size={14} aria-hidden /></summary>
+            <div>
+              <button className="btn small ghost" onClick={() => setFixing("merge")}><GitMerge size={15} aria-hidden />Same person as…</button>
+              <button className="btn small ghost danger-text" onClick={() => setFixing("delete")}><Trash2 size={15} aria-hidden />Delete from the tree</button>
+            </div>
+          </details>
         )}
         {fixing === "merge" && <MergeDialog tree={tree} person={data.id} onClose={() => setFixing("")}
           onDone={async (kept) => { setFixing(""); await onSaved(); onPick(kept); }} />}
@@ -243,3 +257,27 @@ function Side({ id, url, onPick, people, onDraw, onClose, tree, onSaved }: { id:
   );
 }
 
+
+/** Refresh, the text file and Gramps Web: used now and then, out of the way. */
+function MoreMenu({ busy, ready, url, onSync, onText }: { busy: boolean; ready: boolean; url?: string; onSync: () => void; onText: () => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useDismiss(box, open, () => setOpen(false));
+  const then = (f: () => void) => () => { setOpen(false); f(); };
+  return (
+    <div className="menu tree-menu" ref={box}>
+      <button className="btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {busy ? <RefreshCw size={16} aria-hidden className="spin" /> : <Ellipsis size={16} aria-hidden />}More</button>
+      {open && (
+        <div role="menu">
+          <button role="menuitem" className="btn ghost" onClick={then(onSync)} disabled={busy || !ready}><RefreshCw size={16} aria-hidden />
+            <span><b>Refresh from Gramps Web</b><small>It is read every 5 minutes anyway</small></span></button>
+          <button role="menuitem" className="btn ghost" onClick={then(onText)} disabled={!ready}><FileText size={16} aria-hidden />
+            <span><b>As a text file</b><small>Change many people at once, then import it back</small></span></button>
+          {url && <a role="menuitem" className="btn ghost" href={url} target="_blank" rel="noreferrer noopener" onClick={() => setOpen(false)}><ExternalLink size={16} aria-hidden />
+            <span><b>Open Gramps Web</b><small>The family tree itself</small></span></a>}
+        </div>
+      )}
+    </div>
+  );
+}

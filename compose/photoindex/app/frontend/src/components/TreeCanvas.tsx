@@ -374,6 +374,7 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
   const [saved, setSaved] = useState<string | null>(null);
   const [cut, setCut] = useState<{ person: string; family: string } | null>(null);
   const flow = useReactFlow();
+  const wrap = useRef<HTMLDivElement>(null);
   // Opened on someone (#/tree/I0003): straight to them, not first the whole tree shrunk to fit.
   const openedOn = useRef(main).current;
   const [nodes, setNodes, onNodesChange] = useNodesState<Shown>([]);
@@ -507,7 +508,13 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
     if (!main || main === last.current || !placed.at[main]) return;
     last.current = main;
     const { x, y } = placed.at[main];
-    window.setTimeout(() => flow.setCenter(x + W / 2, y + H / 2, { zoom: Math.max(flow.getZoom(), 0.85), duration: openedOn === main ? 0 : 450 }), 120);
+    // A phone: the panel opens as a sheet over the lower part, so the person goes in the upper part, the canvas
+    // brought to the top of the screen.
+    const narrow = window.matchMedia("(max-width: 900px)").matches;
+    if (narrow) wrap.current?.scrollIntoView({ block: "start", behavior: openedOn === main ? "auto" : "smooth" });
+    const zoom = Math.max(flow.getZoom(), 0.85);
+    const lift = narrow ? (wrap.current?.clientHeight ?? 500) * 0.27 / zoom : 0;
+    window.setTimeout(() => flow.setCenter(x + W / 2, y + H / 2 + lift, { zoom, duration: openedOn === main ? 0 : 450 }), 120);
   }, [main, placed, flow]);
 
   const connect = (c: Connection) => {
@@ -529,7 +536,7 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
   };
 
   return (
-    <div className={`fc-wrap${editing ? " editing" : ""}`} onKeyDown={(e) => { if (e.key !== "Escape" || draw || cut) return; if (full && onFull) onFull(); else if (main) onPick(""); }}>
+    <div ref={wrap} className={`fc-wrap${editing ? " editing" : ""}`} onKeyDown={(e) => { if (e.key !== "Escape" || draw || cut) return; if (full && onFull) onFull(); else if (main) onPick(""); }}>
       <ReactFlow<Shown, Line>
         nodes={shown} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={changes}
         onNodeClick={(_e, n) => { if (n.type === "person") onPick(n.id); else if (n.type === "jump") onPick((n.data as JumpData).to); }} onPaneClick={() => { setSaved(null); onPick(""); }}
@@ -544,14 +551,14 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
         <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={2} className="fc-minimap"
           nodeColor={(n) => (n.type === "family" ? "transparent" : n.id === main ? "var(--acc)" : (n.data as PersonData).p?.sex === "F" ? "#c86f97" : (n.data as PersonData).p?.sex === "M" ? "#4f8fd6" : "#8a8f98")} />
         <Panel position="top-left" className="fc-tools">
-          <button className={`btn small${editing ? " primary" : ""}`} aria-pressed={editing} onClick={() => setEditing(!editing)} disabled={!tree.ready}>
-            <PenLine size={14} aria-hidden />{editing ? "Editing: on" : "Edit"}</button>
-          <button className="btn small" onClick={() => setDraw({ from: "" })} disabled={!tree.ready}><UserPlus size={14} aria-hidden />Add someone</button>
-          <button className={`btn small${named ? " primary" : ""}`} aria-pressed={named} onClick={() => setNamed(!named)}><Tags size={14} aria-hidden />Name every line</button>
-          <button className={`btn small${showGen ? " primary" : ""}`} aria-pressed={showGen} onClick={() => { setShowGen(!showGen); localStorage.setItem("tree-generations", showGen ? "off" : "on"); }}><Rows3 size={14} aria-hidden />Generations</button>
-          <button className="btn small" onClick={() => arrange(true)} title="Put everyone back in order: cards moved by hand go back"><LayoutGrid size={14} aria-hidden />Tidy up</button>
-          {onFull && <button className={`btn small${full ? " primary" : ""}`} aria-pressed={!!full} onClick={onFull} title={full ? "Back to the page (Escape)" : "The tree on the whole screen"}>
-            {full ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}{full ? "Exit full screen" : "Full screen"}</button>}
+          <button className={`btn small${editing ? " primary" : ""}`} aria-pressed={editing} onClick={() => setEditing(!editing)} disabled={!tree.ready} title="Draw lines to link people" aria-label={editing ? "Editing: on" : "Edit"}>
+            <PenLine size={14} aria-hidden /><span className="lbl">{editing ? "Editing: on" : "Edit"}</span></button>
+          <button className="btn small" onClick={() => setDraw({ from: "" })} disabled={!tree.ready} title="Add someone" aria-label="Add someone"><UserPlus size={14} aria-hidden /><span className="lbl">Add someone</span></button>
+          <button className={`btn small${named ? " primary" : ""}`} aria-pressed={named} onClick={() => setNamed(!named)} title="Name every line" aria-label="Name every line"><Tags size={14} aria-hidden /><span className="lbl">Name every line</span></button>
+          <button className={`btn small${showGen ? " primary" : ""}`} aria-pressed={showGen} onClick={() => { setShowGen(!showGen); localStorage.setItem("tree-generations", showGen ? "off" : "on"); }} title="Show the generations" aria-label="Generations"><Rows3 size={14} aria-hidden /><span className="lbl">Generations</span></button>
+          <button className="btn small" onClick={() => arrange(true)} title="Put everyone back in order: cards moved by hand go back" aria-label="Tidy up"><LayoutGrid size={14} aria-hidden /><span className="lbl">Tidy up</span></button>
+          {onFull && <button className={`btn small${full ? " primary" : ""}`} aria-pressed={!!full} onClick={onFull} title={full ? "Back to the page (Escape)" : "The tree on the whole screen"} aria-label={full ? "Exit full screen" : "Full screen"}>
+            {full ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}<span className="lbl">{full ? "Exit full screen" : "Full screen"}</span></button>}
           {editing && (
             <p className="fc-hint">
               <Info size={14} aria-hidden /><span>Drag from the <span className="fc-knob" aria-hidden><Plus size={9} /></span> under someone to another person to link them, or to an empty spot to add someone new. Click a line to take it away. Nothing is saved before you check it.</span>
