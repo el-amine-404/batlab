@@ -86,7 +86,7 @@ export default function GeneralPage() {
             {data.reddit_user && (
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span>Reads Reddit as <strong>u/{data.reddit_user}</strong>.</span>
-                <Button type="button" variant="outline" size="sm" disabled={busy}
+                <Button type="button" variant="secondary" size="sm" disabled={busy}
                         onClick={() => void send({ reddit_feed_link: "" }, "Removed: subfeed reads Reddit signed out")}>
                   Remove
                 </Button>
