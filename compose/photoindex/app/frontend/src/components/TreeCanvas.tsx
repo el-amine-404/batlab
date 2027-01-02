@@ -25,7 +25,7 @@ type PersonData = { p: TreePerson; on: boolean; dim: boolean; editing: boolean; 
 type JumpData = { text: string; title: string; to: string; dim: boolean };
 type JumpNode = Node<JumpData, "jump">;
 type FamilyData = { f: TreeFamily; on: boolean; dim: boolean };
-type LabelData = { label: string; show: boolean; on: boolean; end: "source" | "target"; person?: string; family?: string };
+type LabelData = { label: string; show: boolean; on: boolean; end: "source" | "target"; person?: string; family?: string; bus?: number; sdx?: number; tdx?: number };
 type MissingData = { f: TreeFamily; slot: "father" | "mother"; dim: boolean; canAdd: boolean; onAdd: () => void };
 type MissingNode = Node<MissingData, "missing">;
 type PersonNode = Node<PersonData, "person">;
@@ -42,7 +42,10 @@ const offspring = (sex: string, kind?: string) =>
 // A line longer than this across the canvas (someone married into a branch far away) is drawn only while one
 // of its two is picked; else a link beside the family says who it is, and a mark on their card that it is far.
 const FAR = 1200;
-const GAP_COUPLE = 22, GAP_SIB = 26, GAP_GROUP = 60, GAP_TREE = 120, ROW = H + 100, GUTTER = 130;
+const GAP_COUPLE = 22, GAP_SIB = 26, GAP_GROUP = 60, GAP_TREE = 120, ROW = H + 124, GUTTER = 130;
+// Between two rows each family has its own height (a lane) for its across line, so no two lines run on one
+// another: lanes LANE apart, at most LANES a side of the family dot (more wrap round, rarely).
+const LANE = 8, LANES = 5;
 const born = (p?: TreePerson) => p?.birth_year ?? 9999;
 
 type Block = { members: string[]; groups: { f: TreeFamily; kids: Block[] }[] };
@@ -318,8 +321,20 @@ function NoteNode({ data }: NodeProps<Node<{ text: string }, "note">>) {
   return <div className="fc-note">{data.text}</div>;
 }
 
-function NamedLine({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data }: EdgeProps<Line>) {
-  const [path] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 10 });
+/** Down from one end to the family's own height (its lane), across, and down to the other end, round corners. */
+function lanePath(sx: number, sy: number, tx: number, ty: number, bus: number) {
+  if (Math.abs(tx - sx) < 1) return `M${sx},${sy} L${tx},${ty}`;
+  const r = Math.min(8, Math.abs(tx - sx) / 2, Math.abs(bus - sy), Math.abs(ty - bus));
+  const dir = tx > sx ? 1 : -1;
+  return `M${sx},${sy} L${sx},${bus - r} Q${sx},${bus} ${sx + dir * r},${bus} L${tx - dir * r},${bus} Q${tx},${bus} ${tx},${bus + r} L${tx},${ty}`;
+}
+
+function NamedLine({ id, sourceX: sx0, sourceY, targetX: tx0, targetY, sourcePosition, targetPosition, data }: EdgeProps<Line>) {
+  const sourceX = sx0 + (data?.sdx ?? 0), targetX = tx0 + (data?.tdx ?? 0);
+  // On its lane while the lane is between its two ends; else (a card moved by hand) the usual step line.
+  const onLane = data?.bus !== undefined && data.bus > sourceY && data.bus < targetY;
+  const path = onLane ? lanePath(sourceX, sourceY, targetX, targetY, data!.bus!)
+    : getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 10 })[0];
   const x = data?.end === "target" ? targetX : sourceX;
   const y = data?.end === "target" ? targetY - 15 : sourceY + 15;
   return (
@@ -369,6 +384,53 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
     return lines;
   }, [placed, byId]);
   const farIds = useMemo(() => new Set(far.map((l) => l.id)), [far]);
+  // Each family's two across lines (parents to the dot, the dot to the children) at their own height: families
+  // whose lines would share a stretch of the same band get different lanes (greedy, left to right). Someone in
+  // more than one family leaves (or enters) their card at a different point for each.
+  const routes = useMemo(() => {
+    const centre = (id: string) => (placed.at[id] ? placed.at[id].x + W / 2 : null);
+    const up = new Map<string, number>(), down = new Map<string, number>(), dx = new Map<string, number>();
+    const spread = (list: Map<string, string[]>) => {
+      for (const [person, fams] of list) {
+        const sorted = [...fams].sort((a, b) => (placed.at[`fam:${a}`]?.x ?? 0) - (placed.at[`fam:${b}`]?.x ?? 0));
+        sorted.forEach((f, i) => dx.set(`${person}|${f}`, (i - (sorted.length - 1) / 2) * 16));
+      }
+    };
+    const asParent = new Map<string, string[]>(), asChild = new Map<string, string[]>();
+    for (const f of placed.used) {
+      for (const p of [f.father, f.mother]) if (placed.at[p]) asParent.set(p, [...(asParent.get(p) ?? []), f.id]);
+      for (const c of f.children) if (placed.at[c]) asChild.set(c, [...(asChild.get(c) ?? []), f.id]);
+    }
+    spread(asParent); spread(asChild);
+    const lanes = (side: "up" | "down") => {
+      const bands = new Map<number, { f: string; l: number; r: number }[]>();
+      for (const f of placed.used) {
+        const dot = placed.at[`fam:${f.id}`];
+        if (!dot) continue;
+        const ends = (side === "up" ? [f.father, f.mother] : f.children)
+          .filter((id) => !farIds.has(side === "up" ? `${id}>${f.id}` : `${f.id}>${id}`))
+          .map((id) => { const c = centre(id); return c === null ? null : c + (dx.get(`${id}|${f.id}`) ?? 0); })
+          .filter((x): x is number => x !== null);
+        if (!ends.length) continue;
+        const xs = [...ends, dot.x + DOT / 2];
+        const band = Math.round(dot.y);
+        bands.set(band, [...(bands.get(band) ?? []), { f: f.id, l: Math.min(...xs), r: Math.max(...xs) }]);
+      }
+      const out = side === "up" ? up : down;
+      for (const [band, list] of bands) {
+        const lastRight: number[] = [];
+        for (const it of list.sort((a, b) => a.l - b.l)) {
+          let lane = lastRight.findIndex((r) => r < it.l - 12);
+          if (lane < 0) lane = lastRight.length;
+          lastRight[lane] = it.r;
+          const k = lane % LANES;
+          out.set(it.f, side === "up" ? band - 10 - k * LANE : band + DOT + 10 + k * LANE);
+        }
+      }
+    };
+    lanes("up"); lanes("down");
+    return { up, down, dx };
+  }, [placed, farIds]);
   const [editing, setEditing] = useState(false);
   const [named, setNamed] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
@@ -472,7 +534,7 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
         const parentWord = p.sex === "F" ? "mother" : p.sex === "M" ? "father" : "parent";
         const label = asChild || !(f.father && f.mother) ? parentWord : couple(f.type, p.sex);
         if (farIds.has(`${parent}>${f.id}`) && !on) continue;
-        out.push({ id: `${parent}>${f.id}`, source: parent, target: `fam:${f.id}`, type: "line", data: { label, on, show: named || on, end: "source", person: parent, family: f.id } });
+        out.push({ id: `${parent}>${f.id}`, source: parent, target: `fam:${f.id}`, type: "line", data: { label, on, show: named || on, end: "source", person: parent, family: f.id, bus: routes.up.get(f.id), sdx: routes.dx.get(`${parent}|${f.id}`) } });
       }
       for (const child of f.children) {
         const c = byId.get(child);
@@ -483,12 +545,12 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
         const sibling = c.sex === "F" ? "sister" : c.sex === "M" ? "brother" : "brother or sister";
         const label = asChild && child !== main ? `${raised ? `${raised.toLowerCase()} ` : ""}${sibling}` : offspring(c.sex, f.kinds[child]);
         if (farIds.has(`${f.id}>${child}`) && !on) continue;
-        out.push({ id: `${f.id}>${child}`, source: `fam:${f.id}`, target: child, type: "line", data: { label, on, show: named || on, end: "target", person: child, family: f.id } });
+        out.push({ id: `${f.id}>${child}`, source: `fam:${f.id}`, target: child, type: "line", data: { label, on, show: named || on, end: "target", person: child, family: f.id, bus: routes.down.get(f.id), tdx: routes.dx.get(`${child}|${f.id}`) } });
       }
     }
     for (const m of placed.missing) out.push({ id: `${m.id}>`, source: m.id, target: `fam:${m.f.id}`, type: "line", className: "fc-line-missing", data: { label: "", on: false, show: false, end: "source" } });
     return out;
-  }, [placed, byId, near, main, named, farIds]);
+  }, [placed, byId, near, main, named, farIds, routes]);
 
   // Opened with nobody picked: on the last one picked here, else on the one with the most relations, at a size
   // to read (the whole tree shrunk to fit is lines only).
