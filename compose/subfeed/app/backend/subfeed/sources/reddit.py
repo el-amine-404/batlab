@@ -101,11 +101,16 @@ class Reddit(Source):
         try:
             response = await self._fetch.get(f"https://www.reddit.com/r/{target}/new/.rss", {"limit": 100})
         except BadAnswer as exc:
-            # A subreddit banned, deleted or renamed: Reddit answers 404, and will every time.
-            if str(exc).endswith("answered 404"):
-                raise Gone(f"Reddit says r/{target} isn't there (404): banned, deleted or renamed",
-                           "Remove the feed, or change it to another subreddit.") from exc
-            raise
+            # 404: either Reddit shows the subreddit only to people signed in (marked 18+ or restricted:
+            # old.reddit then sends to its login page), or it is banned, deleted or renamed.
+            if not str(exc).endswith("answered 404"):
+                raise
+            status, location = await self._fetch.where(f"https://old.reddit.com/r/{target}/new/.rss")
+            if status in (301, 302, 303, 307, 308) and "/login" in location:
+                raise Gone(f"Reddit shows r/{target} only to people signed in (its feed answers 404 without)",
+                           "Reading it needs a Reddit account's private feed link; the subreddit itself is fine.") from exc
+            raise Gone(f"Reddit says r/{target} isn't there (404): banned, deleted or renamed",
+                       "Remove the feed, or change it to another subreddit.") from exc
         return parse_atom(response.text)
 
     async def history(self, target: str, before: float | None = None) -> list[Post]:

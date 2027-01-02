@@ -218,12 +218,21 @@ class Polling(Harness):
         self.poll()
         self.assertEqual(self.events[-1].name, "feed.recovered")
 
-    def test_reddit_saying_404_is_a_subreddit_gone_with_what_to_do(self):
+    def test_reddit_saying_404_is_told_apart_signed_in_only_or_gone(self):
         class NotThere:
+            def __init__(self, location):
+                self.location = location
             async def get(self, url, params=None):
                 raise BadAnswer("www.reddit.com answered 404")
+            async def where(self, url):
+                return (302, self.location) if self.location else (404, "")
         reddit = Reddit(None, "test")
-        reddit._fetch = NotThere()
+        reddit._fetch = NotThere("https://old.reddit.com/login/?reason=lor2&dest=x")
+        with self.assertRaises(Gone) as said:
+            asyncio.run(reddit.newest("SexyMusicVideos"))
+        self.assertIn("only to people signed in", str(said.exception))
+        self.assertIn("the subreddit itself is fine", said.exception.fix)
+        reddit._fetch = NotThere("")
         with self.assertRaises(Gone) as said:
             asyncio.run(reddit.newest("SexyMusicVideos"))
         self.assertIn("banned, deleted or renamed", str(said.exception))

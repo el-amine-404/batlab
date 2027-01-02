@@ -32,6 +32,21 @@ class Fetcher:
             finally:
                 self._last = time.monotonic()
 
+    async def where(self, url: str) -> tuple[int, str]:
+        """Only where the address sends to (status, Location), spaced out like a read: to tell why a read failed."""
+        async with self._lock:
+            wait = self._last + self._spacing - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            host = httpx.URL(url).host
+            try:
+                response = await self._http.head(url, headers=self._headers, timeout=TIMEOUT, follow_redirects=False)
+            except httpx.HTTPError as exc:
+                raise Unreachable(f"couldn't reach {host} ({exc.__class__.__name__})") from exc
+            finally:
+                self._last = time.monotonic()
+            return response.status_code, response.headers.get("location", "")
+
     async def _read(self, url: str, params: dict | None) -> httpx.Response:
         host = httpx.URL(url).host
         try:
