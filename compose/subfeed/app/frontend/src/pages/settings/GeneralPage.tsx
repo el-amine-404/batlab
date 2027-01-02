@@ -48,6 +48,18 @@ export default function GeneralPage() {
     await send(patch);
   };
 
+  // The rss file old.reddit downloads when its RSS button is tapped: its own address carries the key.
+  const fromFile = async (file: File | undefined) => {
+    if (!file) return;
+    const text = (await file.slice(0, 200_000).text()).replaceAll("&amp;", "&");
+    const feed = text.match(/[?&]feed=([0-9a-f]{16,64})/)?.[1];
+    const user = text.match(/[?&]user=([A-Za-z0-9_-]{3,20})/)?.[1];
+    if (!feed || !user) {
+      return toast.error("This file has no private feed key. Hold the RSS button instead, Copy Link, and paste it.");
+    }
+    await send({ reddit_feed_link: `https://old.reddit.com/.rss?feed=${feed}&user=${user}` }, `Saved: subfeed reads Reddit as u/${user}`);
+  };
+
   const send = async (patch: SettingsPatch, done = "Saved") => {
     if (!Object.keys(patch).length) return toast.info("Nothing changed.");
     setBusy(true);
@@ -95,6 +107,12 @@ export default function GeneralPage() {
             <Input id="reddit_feed_link" type="password" autoComplete="off" value={link}
                    placeholder={data.reddit_user ? "Paste another link to change it" : "https://old.reddit.com/.rss?feed=…&user=…"}
                    onChange={(e) => setLink(e.target.value)} />
+            <label className="text-sm">
+              <span className="text-muted-foreground">Or the rss file Reddit downloaded: </span>
+              <input type="file" accept=".rss,.xml,.txt,application/rss+xml,application/atom+xml,text/xml,*/*" disabled={busy}
+                     className="text-sm file:mr-2 file:rounded-md file:border file:border-border file:bg-secondary file:px-3 file:py-1.5"
+                     onChange={(e) => { void fromFile(e.target.files?.[0]); e.target.value = ""; }} />
+            </label>
             <p className="text-xs text-muted-foreground">
               For subreddits Reddit shows only to people signed in. Open old.reddit.com/prefs/feeds signed in, copy any
               RSS link, paste it here. The account needs Show mature content on for 18+ subreddits. Kept secret: never shown again.
