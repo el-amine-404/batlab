@@ -476,7 +476,11 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
       for (const child of f.children) {
         const c = byId.get(child);
         if (!c) continue;
-        const label = asChild && child !== main ? (c.sex === "F" ? "sister" : c.sex === "M" ? "brother" : "brother or sister") : offspring(c.sex, f.kinds[child]);
+        // Seen from a child: the others are brothers and sisters, "foster brother" when either of the two was
+        // raised in this family (not born in it), as Gramps says (Foster, Adopted…).
+        const raised = [f.kinds[child], f.kinds[main]].find((k) => k && k !== "Birth");
+        const sibling = c.sex === "F" ? "sister" : c.sex === "M" ? "brother" : "brother or sister";
+        const label = asChild && child !== main ? `${raised ? `${raised.toLowerCase()} ` : ""}${sibling}` : offspring(c.sex, f.kinds[child]);
         if (farIds.has(`${f.id}>${child}`) && !on) continue;
         out.push({ id: `${f.id}>${child}`, source: `fam:${f.id}`, target: child, type: "line", data: { label, on, show: named || on, end: "target", person: child, family: f.id } });
       }
