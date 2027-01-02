@@ -4,7 +4,7 @@ import {
   type Connection, type Edge, type EdgeProps, type FinalConnectionState, type Node, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Check, CircleHelp, LayoutGrid, Rows3, Heart, Images, Info, Maximize2, Minimize2, PenLine, Plus, Scissors, Tags, TriangleAlert, UserPlus, X } from "lucide-react";
+import { ArrowUpRight, Check, CircleHelp, LayoutGrid, Rows3, Heart, Images, Info, Maximize2, Minimize2, PenLine, Plus, Scissors, Tags, TriangleAlert, UserPlus, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Avatar, years, type TreeData, type TreeFamily, type TreePerson } from "@/components/TreeBits";
@@ -21,7 +21,9 @@ import { ApiError, post } from "@/lib/api";
 const W = 196, H = 58, DOT = 18;
 const said = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
 
-type PersonData = { p: TreePerson; on: boolean; dim: boolean; editing: boolean };
+type PersonData = { p: TreePerson; on: boolean; dim: boolean; editing: boolean; far?: string };
+type JumpData = { text: string; title: string; to: string; dim: boolean };
+type JumpNode = Node<JumpData, "jump">;
 type FamilyData = { f: TreeFamily; on: boolean; dim: boolean };
 type LabelData = { label: string; show: boolean; on: boolean; end: "source" | "target"; person?: string; family?: string };
 type MissingData = { f: TreeFamily; slot: "father" | "mother"; dim: boolean; canAdd: boolean; onAdd: () => void };
@@ -29,7 +31,7 @@ type MissingNode = Node<MissingData, "missing">;
 type PersonNode = Node<PersonData, "person">;
 type FamilyNode = Node<FamilyData, "family">;
 type GenNode = Node<{ g: Generation; width: number }, "gen">;
-type Shown = PersonNode | FamilyNode | MissingNode | GenNode | Node<{ text: string }, "note">;
+type Shown = PersonNode | FamilyNode | MissingNode | GenNode | JumpNode | Node<{ text: string }, "note">;
 type Line = Edge<LabelData, "line">;
 
 const couple = (type: string, sex: string) =>
@@ -37,10 +39,13 @@ const couple = (type: string, sex: string) =>
 const offspring = (sex: string, kind?: string) =>
   `${kind && kind !== "Birth" ? `${kind.toLowerCase()} ` : ""}${sex === "F" ? "daughter" : sex === "M" ? "son" : "child"}`;
 
+// A line longer than this across the canvas (someone married into a branch far away) is drawn only while one
+// of its two is picked; else a link beside the family says who it is, and a mark on their card that it is far.
+const FAR = 1200;
 const GAP_COUPLE = 22, GAP_SIB = 26, GAP_GROUP = 60, GAP_TREE = 120, ROW = H + 100, GUTTER = 130;
 const born = (p?: TreePerson) => p?.birth_year ?? 9999;
 
-type Block = { members: string[]; groups: { f: TreeFamily; kids: Block[] }[]; w: number; cw: number };
+type Block = { members: string[]; groups: { f: TreeFamily; kids: Block[] }[] };
 type Missing = { id: string; f: TreeFamily; slot: "father" | "mother" };
 export type Generation = { n: number; y: number; from: number | null; to: number | null };
 
@@ -139,7 +144,7 @@ function layout(people: TreePerson[], families: TreeFamily[]) {
         } else if (f.children.some(has)) {
           const mid = `missing:${slot}:${f.id}`;
           missing.push({ id: mid, f, slot });
-          missingGen.set(mid, Math.max(0, ...f.children.filter(has).map((c) => g(c) - 1), ...[f.father, f.mother].filter(has).map(g)));
+          missingGen.set(mid, Math.max(...f.children.filter(has).map((c) => g(c) - 1), ...[f.father, f.mother].filter(has).map(g)));
           if (slot === "father") members.unshift(mid); else members.push(mid);
         }
       }
@@ -149,7 +154,7 @@ function layout(people: TreePerson[], families: TreeFamily[]) {
       const kids = group.f.children.filter((c) => has(c) && !placed.has(c)).sort((a, b) => born(known.get(a)) - born(known.get(b)) || known.get(a)!.name.localeCompare(known.get(b)!.name));
       for (const c of kids) if (!placed.has(c)) group.kids.push(build([c], []));
     }
-    return { members, groups, w: 0, cw: 0 };
+    return { members, groups };
   };
   // The oldest first, and the biggest family: the tree grows from them; anyone not reached starts a tree of their own.
   const size = (id: string) => (asParent.get(id) ?? []).reduce((n, f) => n + f.children.length, 0);
@@ -164,32 +169,65 @@ function layout(people: TreePerson[], families: TreeFamily[]) {
   }
   for (const id of linked) if (!placed.has(id)) trees.push(build([id], []));
 
-  const measure = (b: Block): number => {
-    const bw = b.members.length * W + Math.max(0, b.members.length - 1) * GAP_COUPLE;
-    let cw = 0, groupsWithKids = 0;
-    for (const group of b.groups) {
-      if (!group.kids.length) continue;
-      cw += group.kids.reduce((n, k) => n + measure(k), 0) + (group.kids.length - 1) * GAP_SIB + (groupsWithKids++ ? GAP_GROUP : 0);
-    }
-    b.cw = cw;
-    b.w = Math.max(bw, cw);
-    return b.w;
-  };
-  const at: Record<string, { x: number; y: number }> = {};
+  // Each branch is put as close to the one before as their rows allow (a tidy tree): a branch is only as wide,
+  // row by row, as the people in that row, so a small family tucks in under a wide one's empty side.
   const rowOf = (id: string) => (id.startsWith("missing:") ? missingGen.get(id) ?? 0 : g(id));
-  const place = (b: Block, left: number) => {
-    const bw = b.members.length * W + Math.max(0, b.members.length - 1) * GAP_COUPLE;
-    b.members.forEach((m, i) => { at[m] = { x: GUTTER + left + (b.w - bw) / 2 + i * (W + GAP_COUPLE), y: rowOf(m) * ROW }; });
-    let x = left + (b.w - b.cw) / 2, groupsWithKids = 0;
-    for (const group of b.groups) {
-      if (!group.kids.length) continue;
-      if (groupsWithKids++) x += GAP_GROUP;
-      for (const k of group.kids) { place(k, x); x += k.w + GAP_SIB; }
-      x -= GAP_SIB;
-    }
+  type Laid = { pos: Map<string, number>; cont: Map<number, [number, number]> };
+  const widen = (cont: Laid["cont"], row: number, l: number, r: number) => {
+    const e = cont.get(row);
+    cont.set(row, e ? [Math.min(e[0], l), Math.max(e[1], r)] : [l, r]);
   };
-  let left = 0;
-  for (const t of trees) { measure(t); place(t, left); left += t.w + GAP_TREE; }
+  // The shift that puts `next` right of `laid` with `gap` between them in every row both have.
+  const beside = (laid: Laid, next: Laid, gap: number) => {
+    let shift = -Infinity;
+    for (const [row, [l]] of next.cont) { const e = laid.cont.get(row); if (e) shift = Math.max(shift, e[1] + gap - l); }
+    if (shift === -Infinity) {
+      const right = Math.max(...[...laid.cont.values()].map((v) => v[1])), left = Math.min(...[...next.cont.values()].map((v) => v[0]));
+      shift = right + gap - left;
+    }
+    return shift;
+  };
+  const join = (into: Laid, add: Laid, shift: number) => {
+    for (const [id, x] of add.pos) into.pos.set(id, x + shift);
+    for (const [row, [l, r]] of add.cont) widen(into.cont, row, l + shift, r + shift);
+  };
+  const lay = (b: Block): Laid => {
+    const out: Laid = { pos: new Map(), cont: new Map() };
+    let kidsL = Infinity, kidsR = -Infinity, any = false;
+    for (const group of b.groups) {
+      group.kids.forEach((k, i) => {
+        const sub = lay(k);
+        const shift = any ? beside(out, sub, i === 0 ? GAP_GROUP : GAP_SIB) : 0;
+        join(out, sub, shift);
+        any = true;
+        for (const m of k.members) { const x = out.pos.get(m)!; kidsL = Math.min(kidsL, x); kidsR = Math.max(kidsR, x + W); }
+      });
+    }
+    const bw = b.members.length * W + Math.max(0, b.members.length - 1) * GAP_COUPLE;
+    let start = any ? (kidsL + kidsR) / 2 - bw / 2 : 0;
+    // A couple whose row their children's branch already uses there (married across generations): beside it.
+    for (let tries = 0; tries < 50; tries++) {
+      const clash = b.members.map((m, i) => ({ row: rowOf(m), x: start + i * (W + GAP_COUPLE) }))
+        .map(({ row, x }) => { const e = out.cont.get(row); return e && x < e[1] + GAP_SIB && e[0] - GAP_SIB < x + W ? e[1] + GAP_SIB - x : 0; });
+      const push = Math.max(0, ...clash);
+      if (!push) break;
+      start += push;
+    }
+    b.members.forEach((m, i) => {
+      const x = start + i * (W + GAP_COUPLE);
+      out.pos.set(m, x);
+      widen(out.cont, rowOf(m), x, x + W);
+    });
+    return out;
+  };
+  const all: Laid = { pos: new Map(), cont: new Map() };
+  trees.forEach((t, i) => { const laid = lay(t); join(all, laid, i ? beside(all, laid, GAP_TREE) : 0); });
+  const minX = Math.min(0, ...[...all.cont.values()].map((v) => v[0]));
+  const at: Record<string, { x: number; y: number }> = {};
+  // Parents not known of the eldest are a row above the first generation: all rows go down one then.
+  const shift = -Math.min(0, ...missingGen.values());
+  for (const [id, x] of all.pos) at[id] = { x: GUTTER + x - minX, y: (rowOf(id) + shift) * ROW };
+  const left = Math.max(0, ...[...all.cont.values()].map((v) => v[1])) - minX + GAP_TREE;
 
   // Each family's dot: under the middle of its two parents, halfway to the children's row.
   for (const f of used) {
@@ -201,10 +239,10 @@ function layout(people: TreePerson[], families: TreeFamily[]) {
     at[`fam:${f.id}`] = { x: x - DOT / 2, y: y - DOT / 2 };
   }
 
-  const rows = Math.max(-1, ...[...linked].map(g));
+  const rows = Math.max(-1, ...[...linked].map(g)) + shift;
   const right = Math.max(GUTTER + left - GAP_TREE, 900);
   const generations: Generation[] = Array.from({ length: rows + 1 }, (_, n) => {
-    const years = [...linked].filter((id) => g(id) === n).map((id) => known.get(id)!.birth_year).filter((y): y is number => !!y);
+    const years = [...linked].filter((id) => g(id) + shift === n).map((id) => known.get(id)!.birth_year).filter((y): y is number => !!y);
     return { n, y: n * ROW, from: years.length ? Math.min(...years) : null, to: years.length ? Math.max(...years) : null };
   });
   const alone = people.filter((p) => !linked.has(p.id)).sort((a, b) => a.name.localeCompare(b.name));
@@ -223,6 +261,7 @@ function PersonCard({ id, data }: NodeProps<PersonNode>) {
     <div className={`fc-person sex-${p.sex}${on ? " on" : ""}${dim ? " dim" : ""}${target ? " drop" : ""}`} title={p.hint || p.id}>
       <Handle type="target" position={Position.Top} className={target ? "fc-in full" : "fc-in"} isConnectableStart={false} isConnectable={editing} />
       <Avatar face={p.face} name={p.name} sex={p.sex} size={38} />
+      {data.far && <span className="fc-far" title={data.far} aria-label={data.far}><ArrowUpRight size={11} aria-hidden /></span>}
       <span className="fc-text">
         <b>{p.name}</b>
         <span>{years(p) || p.id}{p.key ? <Images size={11} aria-label="has photos" /> : null}</span>
@@ -270,6 +309,11 @@ function GenBand({ data }: NodeProps<GenNode>) {
   );
 }
 
+/** Someone of this family drawn far away: their name, a click goes to them (and draws the line). */
+function JumpChip({ data }: NodeProps<JumpNode>) {
+  return <div className={`fc-jump${data.dim ? " dim" : ""}`} title={data.title}><span>{data.text}</span><ArrowUpRight size={12} aria-hidden /></div>;
+}
+
 function NoteNode({ data }: NodeProps<Node<{ text: string }, "note">>) {
   return <div className="fc-note">{data.text}</div>;
 }
@@ -290,7 +334,7 @@ function NamedLine({ id, sourceX, sourceY, targetX, targetY, sourcePosition, tar
   );
 }
 
-const nodeTypes = { person: PersonCard, family: FamilyDot, missing: MissingCard, gen: GenBand, note: NoteNode };
+const nodeTypes = { person: PersonCard, family: FamilyDot, missing: MissingCard, gen: GenBand, note: NoteNode, jump: JumpChip };
 const edgeTypes = { line: NamedLine };
 
 /** A line being made: from someone to someone (to "" asks who), or with no one at the end, someone new. */
@@ -306,6 +350,25 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
   const families = tree.families ?? [];
   const byId = useMemo(() => new Map(tree.people.map((p) => [p.id, p])), [tree.people]);
   const placed = useMemo(() => layout(tree.people, families), [tree.people, families]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The lines too long to draw all the time: person and family, each end's words.
+  const far = useMemo(() => {
+    const lines: { id: string; person: string; family: TreeFamily; word: string; as: "parent" | "child" }[] = [];
+    for (const f of placed.used) {
+      const dot = placed.at[`fam:${f.id}`];
+      if (!dot) continue;
+      const away = (id: string) => !!placed.at[id] && Math.abs(placed.at[id].x + W / 2 - dot.x - DOT / 2) > FAR;
+      for (const parent of [f.father, f.mother]) {
+        const p = byId.get(parent);
+        if (p && away(parent)) lines.push({ id: `${parent}>${f.id}`, person: parent, family: f, as: "parent", word: f.father && f.mother ? couple(f.type, p.sex) : p.sex === "F" ? "mother" : "father" });
+      }
+      for (const child of f.children) {
+        const c = byId.get(child);
+        if (c && away(child)) lines.push({ id: `${f.id}>${child}`, person: child, family: f, as: "child", word: offspring(c.sex, f.kinds[child]) });
+      }
+    }
+    return lines;
+  }, [placed, byId]);
+  const farIds = useMemo(() => new Set(far.map((l) => l.id)), [far]);
   const [editing, setEditing] = useState(false);
   const [named, setNamed] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
@@ -333,6 +396,22 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
     for (const p of tree.people) made.push({ id: p.id, type: "person", position: keep(p.id, placed.at[p.id]), data: { p, on: false, dim: false, editing: false }, width: W, height: H });
     for (const f of placed.used) made.push({ id: `fam:${f.id}`, type: "family", position: placed.at[`fam:${f.id}`], data: { f, on: false, dim: false }, width: DOT, height: DOT, selectable: false, draggable: false, focusable: false });
     for (const m of placed.missing) made.push({ id: m.id, type: "missing", position: keep(m.id, placed.at[m.id]), data: { f: m.f, slot: m.slot, dim: false, canAdd: false, onAdd: () => {} }, width: W, height: H, selectable: false, focusable: false });
+    // Each link at the first free spot right of its family's dot (cards, dots and links taken before it avoided).
+    const taken = made.filter((n) => n.type !== "gen").map((n) => ({ x: n.position.x, y: n.position.y, w: n.width ?? W, h: n.height ?? H }));
+    const free = (r: { x: number; y: number; w: number; h: number }) => !taken.some((t) => r.x < t.x + t.w + 4 && t.x < r.x + r.w + 4 && r.y < t.y + t.h + 2 && t.y < r.y + r.h + 2);
+    for (const l of far) {
+      const dot = placed.at[`fam:${l.family.id}`];
+      let spot = { x: dot.x + DOT + 8, y: dot.y - 2, w: 170, h: 22 };
+      search: for (const dy of [-2, -28, 24]) for (let dx = DOT + 8; dx < 1400; dx += 24) {
+        const r = { x: dot.x + dx, y: dot.y + dy, w: 170, h: 22 };
+        if (free(r)) { spot = r; break search; }
+      }
+      taken.push(spot);
+      const name = byId.get(l.person)!.name;
+      const others = [l.family.father, l.family.mother, ...l.family.children].filter((x) => x && x !== l.person && byId.has(x)).map((x) => byId.get(x)!.name);
+      made.push({ id: `jump:${l.id}`, type: "jump", position: { x: spot.x, y: spot.y }, width: 170, height: 22, selectable: false, draggable: false,
+        data: { text: `${l.word}: ${name}`, title: `${name}, ${l.word} in this family (${others.join(", ")}), is drawn far away with their own family: click to go there`, to: l.person, dim: false } });
+    }
     if (placed.alone) made.push({ id: "note:alone", type: "note", position: { x: 130, y: placed.aloneTop }, data: { text: `Not linked to anyone yet (${placed.alone}): turn on Edit and draw a line from them` }, selectable: false, draggable: false, focusable: false });
     return made;
   };
@@ -354,7 +433,13 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
   const shown = useMemo(() => nodes.map((n) => {
     if (n.type === "person") {
       const d = n.data as PersonData;
-      return { ...n, selected: n.id === main, data: { ...d, editing, on: n.id === main, dim: !!near && !near.people.has(n.id) } };
+      const mine = far.filter((l) => l.person === n.id);
+      const farText = mine.length ? `${mine.map((l) => l.as === "child" ? "Their parents" : `Their ${l.word === "wife" ? "husband" : l.word === "husband" ? "wife" : "family"}`).join(", ")} drawn far away: click them to see the line` : undefined;
+      return { ...n, selected: n.id === main, data: { ...d, editing, far: farText, on: n.id === main, dim: !!near && !near.people.has(n.id) } };
+    }
+    if (n.type === "jump") {
+      const d = n.data as JumpData;
+      return { ...n, data: { ...d, dim: !!near && !near.people.has(d.to) } };
     }
     if (n.type === "family") {
       const d = n.data as FamilyData;
@@ -371,7 +456,7 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
     }
     if (n.type === "gen") return { ...n, hidden: !showGen };
     return n;
-  }), [nodes, main, near, editing, byId, tree.ready, setDraw, showGen]);
+  }), [nodes, main, near, editing, byId, tree.ready, setDraw, showGen, far]);
 
   const edges = useMemo(() => {
     const out: Line[] = [];
@@ -385,18 +470,32 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
         // Seen from their child, or alone in their family (no partner known): father or mother.
         const parentWord = p.sex === "F" ? "mother" : p.sex === "M" ? "father" : "parent";
         const label = asChild || !(f.father && f.mother) ? parentWord : couple(f.type, p.sex);
+        if (farIds.has(`${parent}>${f.id}`) && !on) continue;
         out.push({ id: `${parent}>${f.id}`, source: parent, target: `fam:${f.id}`, type: "line", data: { label, on, show: named || on, end: "source", person: parent, family: f.id } });
       }
       for (const child of f.children) {
         const c = byId.get(child);
         if (!c) continue;
         const label = asChild && child !== main ? (c.sex === "F" ? "sister" : c.sex === "M" ? "brother" : "brother or sister") : offspring(c.sex, f.kinds[child]);
+        if (farIds.has(`${f.id}>${child}`) && !on) continue;
         out.push({ id: `${f.id}>${child}`, source: `fam:${f.id}`, target: child, type: "line", data: { label, on, show: named || on, end: "target", person: child, family: f.id } });
       }
     }
     for (const m of placed.missing) out.push({ id: `${m.id}>`, source: m.id, target: `fam:${m.f.id}`, type: "line", className: "fc-line-missing", data: { label: "", on: false, show: false, end: "source" } });
     return out;
-  }, [placed, byId, near, main, named]);
+  }, [placed, byId, near, main, named, farIds]);
+
+  // Opened with nobody picked: on the last one picked here, else on the one with the most relations, at a size
+  // to read (the whole tree shrunk to fit is lines only).
+  useEffect(() => {
+    if (openedOn || !tree.people.length) return;
+    const last = localStorage.getItem("tree-last") ?? "";
+    const links = (p: TreePerson) => p.parents.length + p.spouses.length + p.children.length;
+    const home = placed.at[last] ? last : [...tree.people].filter((p) => placed.at[p.id]).sort((a, b) => links(b) - links(a))[0]?.id;
+    if (!home) return;
+    const { x, y } = placed.at[home];
+    window.setTimeout(() => flow.setCenter(x + W / 2, y + H / 2, { zoom: 0.7, duration: 0 }), 60);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Picked from the search or the side: brought to the middle, at a size to read.
   const last = useRef("");
@@ -429,10 +528,10 @@ function Canvas({ tree, main, onPick, onChanged, draw, setDraw, full, onFull }: 
     <div className={`fc-wrap${editing ? " editing" : ""}`} onKeyDown={(e) => { if (e.key !== "Escape" || draw || cut) return; if (full && onFull) onFull(); else if (main) onPick(""); }}>
       <ReactFlow<Shown, Line>
         nodes={shown} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={changes}
-        onNodeClick={(_e, n) => n.type === "person" && onPick(n.id)} onPaneClick={() => { setSaved(null); onPick(""); }}
+        onNodeClick={(_e, n) => { if (n.type === "person") onPick(n.id); else if (n.type === "jump") onPick((n.data as JumpData).to); }} onPaneClick={() => { setSaved(null); onPick(""); }}
         onEdgeClick={(_e, edge) => { if (editing && edge.data?.person && edge.data.family) setCut({ person: edge.data.person, family: edge.data.family }); }}
         onConnect={connect} onConnectEnd={ended} connectionMode={ConnectionMode.Strict} connectionRadius={36}
-        nodesConnectable={editing} edgesFocusable={false} elementsSelectable fitView={!openedOn} fitViewOptions={{ padding: 0.08, maxZoom: 1, minZoom: 0.5 }}
+        nodesConnectable={editing} edgesFocusable={false} elementsSelectable fitView={false} fitViewOptions={{ padding: 0.08, maxZoom: 1, minZoom: 0.5 }}
         minZoom={0.15} maxZoom={2} proOptions={{ hideAttribution: true }} forceColorMode={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}
         deleteKeyCode={null} selectionKeyCode={null} multiSelectionKeyCode={null}
       >

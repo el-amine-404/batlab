@@ -44,7 +44,7 @@
 .fc-wrap .react-flow { --xy-background-color: var(--soft); --xy-node-background-color: var(--card); --xy-edge-stroke: color-mix(in srgb, var(--muted) 55%, transparent);
   --xy-controls-button-background-color: var(--card); --xy-controls-button-color: var(--ink); --xy-controls-button-border-color: var(--line);
   --xy-minimap-background-color: var(--card); --xy-background-pattern-dots-color: color-mix(in srgb, var(--muted) 30%, transparent); background: var(--soft); }
-.fc-person { width: 196px; height: 58px; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-25); padding: 0 var(--space-25); border-radius: var(--radius-2xl);
+.fc-person { position: relative; width: 196px; height: 58px; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-25); padding: 0 var(--space-25); border-radius: var(--radius-2xl);
   background: var(--card); border: 1px solid var(--line); border-left: 4px solid #8a8f98; color: var(--ink); transition: opacity .2s, box-shadow .2s; cursor: pointer; }
 .fc-person.sex-F { border-left-color: var(--person-f); }
 .fc-person.sex-M { border-left-color: var(--person-m); }
@@ -67,6 +67,15 @@
 .fc-family.on { border-color: var(--acc); }
 .fc-family.dim { opacity: .35; }
 .fc-line { stroke-width: 1.6; }
+/* Someone of the family drawn far away (TreeCanvas FAR): a link beside the family's dot, a mark on their card. */
+.fc-jump { max-width: 170px; height: 22px; box-sizing: border-box; display: inline-flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-2);
+  border-radius: var(--radius-full); background: var(--card); border: 1px dashed color-mix(in srgb, var(--acc) 55%, transparent); color: var(--acc);
+  font-size: var(--text-2xs); font-weight: var(--weight-semibold); cursor: pointer; white-space: nowrap; transition: opacity .2s; }
+.fc-jump span { overflow: hidden; text-overflow: ellipsis; }
+.fc-jump:hover { background: color-mix(in srgb, var(--acc) 10%, var(--card)); }
+.fc-jump.dim { opacity: .35; }
+.fc-far { position: absolute; top: 4px; right: 4px; width: 16px; height: 16px; border-radius: var(--radius-full); display: grid; place-items: center;
+  background: color-mix(in srgb, var(--acc) 14%, var(--card)); color: var(--acc); }
 .fc-line.on { stroke: var(--acc) !important; stroke-width: 2.4; }
 .fc-label { position: absolute; pointer-events: none; font-size: var(--text-2xs); font-weight: var(--weight-semibold); padding: 1px var(--space-2); border-radius: var(--radius-full);
   background: var(--card); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }

@@ -11,7 +11,7 @@ import { NotInTree, type MissingData } from "@/components/NotInTree";
 import { DeleteDialog, MergeDialog } from "@/components/TreeFix";
 import { TreeFile } from "@/components/TreeFile";
 import { TreeChecks } from "@/components/TreeChecks";
-import { TreeProfile, TreeSearch, faceSrc, years, type TreeData, type TreeDetail, type TreePerson } from "@/components/TreeBits";
+import { TreeProfile, TreeSearch, faceSrc, years, type TreeData, type TreeDetail, type TreeFamily, type TreePerson } from "@/components/TreeBits";
 import { Problem, Skeleton } from "@/components/ui";
 import { ApiError, post } from "@/lib/api";
 import { useData } from "@/lib/hooks";
@@ -66,7 +66,7 @@ export function FamilyPage({ path }: { path: string }) {
     if (view === "all") return "";
     return [...data.people].sort((a, b) => b.parents.length + b.spouses.length + b.children.length - (a.parents.length + a.spouses.length + a.children.length))[0].id;
   }, [data, main, view]);
-  const pick = (id: string) => { setMain(id); history.replaceState(null, "", id ? `#/tree/${id}` : "#/tree"); };
+  const pick = (id: string) => { setMain(id); if (id) localStorage.setItem("tree-last", id); history.replaceState(null, "", id ? `#/tree/${id}` : "#/tree"); };
   const sync = async () => {
     setBusy(true);
     setProblem(null);
@@ -107,7 +107,7 @@ export function FamilyPage({ path }: { path: string }) {
           <div className={`tree-layout${full && view === "all" ? " full" : ""}`} ref={layoutRef}>
             {view === "all"
               ? <TreeCanvas tree={data} main={start} onPick={pick} onChanged={reload} draw={draw} setDraw={setDraw} full={full} onFull={toggleFull} />
-              : <Chart people={data.people} main={start} onPick={pick} />}
+              : <Chart people={data.people} families={data.families ?? []} main={start} onPick={pick} />}
             {start
               ? <Side id={start} url={data.url} onPick={pick} people={data.people} tree={data} onSaved={reload} onClose={view === "all" ? () => pick("") : undefined} onDraw={data.ready ? (d) => { show("all"); setDraw(d); } : undefined} />
               : <aside className="tree-side tree-help">
@@ -126,16 +126,47 @@ export function FamilyPage({ path }: { path: string }) {
   );
 }
 
-function Chart({ people, main, onPick }: { people: TreePerson[]; main: string; onPick: (id: string) => void }) {
+/** The chart draws one father and one mother each: the family someone was born in (else the first that raised
+ * them), their children the ones born to them; whoever raised or adopted them is in the side panel. */
+export function chartRels(people: TreePerson[], families: TreeFamily[]) {
+  const known = new Set(people.map((p) => p.id));
+  const has = (id: string) => !!id && known.has(id);
+  const bornIn = new Map<string, TreeFamily>();
+  for (const f of families) {
+    for (const c of f.children) {
+      if (!has(c)) continue;
+      const birth = !f.kinds[c] || f.kinds[c] === "Birth";
+      const before = bornIn.get(c);
+      if (!before || (birth && before.kinds[c] && before.kinds[c] !== "Birth")) bornIn.set(c, f);
+    }
+  }
+  const rels = new Map(people.map((p) => [p.id, { parents: [] as string[], spouses: [] as string[], children: [] as string[] }]));
+  for (const [child, f] of bornIn) {
+    for (const parent of [f.father, f.mother]) {
+      if (!has(parent)) continue;
+      rels.get(child)!.parents.push(parent);
+      rels.get(parent)!.children.push(child);
+    }
+  }
+  for (const f of families) {
+    if (!has(f.father) || !has(f.mother) || f.father === f.mother) continue;
+    const a = rels.get(f.father)!, b = rels.get(f.mother)!;
+    if (!a.spouses.includes(f.mother)) a.spouses.push(f.mother);
+    if (!b.spouses.includes(f.father)) b.spouses.push(f.father);
+  }
+  return rels;
+}
+
+function Chart({ people, families, main, onPick }: { people: TreePerson[]; families: TreeFamily[]; main: string; onPick: (id: string) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<ReturnType<typeof f3.createChart> | null>(null);
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
-  const data = useMemo(() => people.map((p) => ({
+  const data = useMemo(() => { const rels = chartRels(people, families); return people.map((p) => ({
     id: p.id,
     data: { gender: p.sex as "M" | "F", name: p.name, years: years(p), state: p.state, face: p.face ?? null },
-    rels: { parents: p.parents, spouses: p.spouses, children: p.children },
-  })), [people]);
+    rels: rels.get(p.id)!,
+  })); }, [people, families]);
   useEffect(() => {
     if (!box.current) return;
     box.current.innerHTML = "";
