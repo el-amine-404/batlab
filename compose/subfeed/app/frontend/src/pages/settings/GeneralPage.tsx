@@ -29,6 +29,7 @@ export default function GeneralPage() {
   const { data, error, isPending, refetch } = useSettings();
   const [form, setForm] = useState<Record<keyof Settings, string>>();
   const [busy, setBusy] = useState(false);
+  const [link, setLink] = useState("");
 
   useEffect(() => {
     if (data) setForm(Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v)])) as Record<keyof Settings, string>);
@@ -43,11 +44,17 @@ export default function GeneralPage() {
     const patch: SettingsPatch = {};
     for (const { key } of NUMBERS) if (Number(form[key]) !== data[key]) patch[key] = Number(form[key]);
     if (form.public_url.trim() !== data.public_url) patch.public_url = form.public_url.trim();
+    if (link.trim()) patch.reddit_feed_link = link.trim();
+    await send(patch);
+  };
+
+  const send = async (patch: SettingsPatch, done = "Saved") => {
     if (!Object.keys(patch).length) return toast.info("Nothing changed.");
     setBusy(true);
     try {
       client.setQueryData(keys.settings, await api.saveSettings(patch));
-      toast.success("Saved");
+      setLink("");
+      toast.success(done);
     } catch (caught) {
       toast.error(errorText(caught, "Couldn't save the settings."));
     } finally {
@@ -73,6 +80,25 @@ export default function GeneralPage() {
             <Input id="public_url" type="url" value={form.public_url} placeholder="http://subfeed.homelab.lan"
                    onChange={(e) => setForm({ ...form, public_url: e.target.value })} />
             <p className="text-xs text-muted-foreground">For links in messages. Empty: messages carry none.</p>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="reddit_feed_link">Reddit account</Label>
+            {data.reddit_user && (
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span>Reads Reddit as <strong>u/{data.reddit_user}</strong>.</span>
+                <Button type="button" variant="outline" size="sm" disabled={busy}
+                        onClick={() => void send({ reddit_feed_link: "" }, "Removed: subfeed reads Reddit signed out")}>
+                  Remove
+                </Button>
+              </div>
+            )}
+            <Input id="reddit_feed_link" type="password" autoComplete="off" value={link}
+                   placeholder={data.reddit_user ? "Paste another link to change it" : "https://old.reddit.com/.rss?feed=…&user=…"}
+                   onChange={(e) => setLink(e.target.value)} />
+            <p className="text-xs text-muted-foreground">
+              For subreddits Reddit shows only to people signed in. Open old.reddit.com/prefs/feeds signed in, copy any
+              RSS link, paste it here. The account needs Show mature content on for 18+ subreddits. Kept secret: never shown again.
+            </p>
           </div>
           <Button type="submit" className="self-start" disabled={busy}>{busy && <Loader2 className="animate-spin" />} Save</Button>
         </Card>

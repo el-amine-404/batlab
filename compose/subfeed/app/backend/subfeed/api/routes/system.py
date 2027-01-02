@@ -50,5 +50,8 @@ def patch_settings(body: SettingsPatch, ctx: Ctx, who: Who):
     """Kept in subfeed's database; they win over the environment. 422 with
     the reason when a value isn't valid, and nothing is changed then."""
     saved = ctx.settings.update(body)
-    log.info("%s changed the settings: %s", who.name, body.model_dump(exclude_unset=True))
+    said = body.model_dump(exclude_unset=True)
+    if "reddit_feed_link" in said:
+        said["reddit_feed_link"] = "(set)" if said["reddit_feed_link"] else "(removed)"
+    log.info("%s changed the settings: %s", who.name, said)
     return saved

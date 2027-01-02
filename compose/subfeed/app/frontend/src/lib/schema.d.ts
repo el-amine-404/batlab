@@ -1200,6 +1200,12 @@ export interface components {
              * @description The page's address, for links in messages; empty leaves them out.
              */
             public_url: string;
+            /**
+             * Reddit User
+             * @description The Reddit account subfeed reads as (its private feed link is set), empty when none. The link itself is never answered.
+             * @default
+             */
+            reddit_user: string;
         };
         /**
          * SettingsPatch
@@ -1216,6 +1222,11 @@ export interface components {
             backfill_posts?: number | null;
             /** Public Url */
             public_url?: string | null;
+            /**
+             * Reddit Feed Link
+             * @description A private feed link of a Reddit account (old.reddit.com/prefs/feeds): subfeed then reads Reddit as it, and sees what only people signed in see. Empty removes it.
+             */
+            reddit_feed_link?: string | null;
         };
         /** SetupIn */
         SetupIn: {

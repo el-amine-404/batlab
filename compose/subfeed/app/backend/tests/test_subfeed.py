@@ -99,6 +99,7 @@ class FakeSource(Reddit):
         self.pages: list[list[Post]] = []
         self.fail: Exception | None = None
         self.refuse = False
+        self.private = lambda: None
 
     async def newest(self, target):
         if self.fail:
@@ -227,6 +228,12 @@ class Polling(Harness):
             async def where(self, url):
                 return (302, self.location) if self.location else (404, "")
         reddit = Reddit(None, "test")
+        reddit._fetch = NotThere("")
+        reddit.private = lambda: {"feed": "0123456789abcdef", "user": "Test_User"}
+        with self.assertRaises(Gone) as said:
+            asyncio.run(reddit.newest("SexyMusicVideos"))
+        self.assertIn("Show mature content for u/Test_User", said.exception.fix)
+        reddit.private = lambda: None
         reddit._fetch = NotThere("https://old.reddit.com/login/?reason=lor2&dest=x")
         with self.assertRaises(Gone) as said:
             asyncio.run(reddit.newest("SexyMusicVideos"))
@@ -237,6 +244,17 @@ class Polling(Harness):
             asyncio.run(reddit.newest("SexyMusicVideos"))
         self.assertIn("banned, deleted or renamed", str(said.exception))
         self.assertIn("Remove the feed", said.exception.fix)
+
+    def test_a_reddit_private_feed_link_is_kept_secret_and_read_with(self):
+        link = "https://old.reddit.com/.rss?feed=0123456789abcdef0123&user=Test_User"
+        saved = self.ctx.settings.update(SettingsPatch(reddit_feed_link=link))
+        self.assertEqual(saved.reddit_user, "Test_User")
+        self.assertNotIn("0123456789abcdef", json.dumps(saved.model_dump()))
+        self.assertEqual(self.source.private(), {"feed": "0123456789abcdef0123", "user": "Test_User"})
+        with self.assertRaises(ValueError):
+            SettingsPatch(reddit_feed_link="https://www.reddit.com/r/SexyMusicVideos/s/abc")
+        self.assertEqual(self.ctx.settings.update(SettingsPatch(reddit_feed_link="")).reddit_user, "")
+        self.assertIsNone(self.source.private())
 
     def test_new_posts_are_told_after_the_history(self):
         self.make()

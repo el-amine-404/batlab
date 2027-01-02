@@ -85,6 +85,8 @@ class Reddit(Source):
 
     def __init__(self, http: httpx.AsyncClient, user_agent: str, spacing: float = SPACING):
         self._fetch = Fetcher(http, user_agent, spacing)
+        # () -> {"feed", "user"} of a Reddit account's private feed link, or None: read as it.
+        self.private = lambda: None
 
     def normalize(self, raw: str) -> str:
         # "r/Name", "/r/Name/", "https://www.reddit.com/r/Name/" → "Name"
@@ -98,17 +100,23 @@ class Reddit(Source):
         return f"r/{target}"
 
     async def newest(self, target: str) -> list[Post]:
+        private = self.private()
         try:
-            response = await self._fetch.get(f"https://www.reddit.com/r/{target}/new/.rss", {"limit": 100})
+            response = await self._fetch.get(f"https://www.reddit.com/r/{target}/new/.rss",
+                                             {"limit": 100, **(private or {})})
         except BadAnswer as exc:
             # 404: either Reddit shows the subreddit only to people signed in (marked 18+ or restricted:
             # old.reddit then sends to its login page), or it is banned, deleted or renamed.
             if not str(exc).endswith("answered 404"):
                 raise
+            if private:
+                raise Gone(f"Reddit doesn't show r/{target} even to u/{private['user']} (404)",
+                           f"Turn on Show mature content for u/{private['user']} in Reddit's settings; if it is on, "
+                           "the subreddit is banned, deleted or renamed.") from exc
             status, location = await self._fetch.where(f"https://old.reddit.com/r/{target}/new/.rss")
             if status in (301, 302, 303, 307, 308) and "/login" in location:
                 raise Gone(f"Reddit shows r/{target} only to people signed in (its feed answers 404 without)",
-                           "Reading it needs a Reddit account's private feed link; the subreddit itself is fine.") from exc
+                           "Paste a Reddit account's private feed link in Settings, General; the subreddit itself is fine.") from exc
             raise Gone(f"Reddit says r/{target} isn't there (404): banned, deleted or renamed",
                        "Remove the feed, or change it to another subreddit.") from exc
         return parse_atom(response.text)
