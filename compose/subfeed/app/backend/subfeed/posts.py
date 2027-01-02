@@ -128,6 +128,9 @@ class PostStore:
     def total(self) -> int:
         return self._db.one("SELECT COUNT(*) AS n FROM posts")["n"]
 
+    def total_of(self, feed: str) -> int:
+        return self._db.one("SELECT COUNT(*) AS n FROM posts WHERE feed = ?", (feed,))["n"]
+
     def last_posted(self, feed: str) -> float | None:
         """When the newest post this feed has was posted."""
         row = self._db.one("SELECT MAX(posted_at) AS at FROM posts WHERE feed = ?", (feed,))

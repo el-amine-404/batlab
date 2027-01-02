@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 
+from .domain import Post
 from .events import Event
 from .feeds import FeedStore
 from .posts import PostStore
@@ -118,6 +119,21 @@ class Poller:
         if added and row["backfilled"]:
             self._tell_new(row, started, settings)
         log.info("feed %s: %s", slug, "; ".join(notes))
+
+    def deliver(self, row, posts: list[Post], via: str) -> int:
+        """Posts someone's browser saw on the community's page (the userscript): kept like a read's, told as
+        new posts, and the feed counts as working (it may be off: then only this fills it). The new ones."""
+        slug, settings, started = row["slug"], self._settings(), time.time()
+        added = self._posts.add(slug, posts)
+        if added:
+            self._feeds.touched(slug)
+        message = f"{added} new of {len(posts)} posts seen in {via}"
+        self._tell(row, True, 0, settings, message)
+        self._feeds.record(slug, True, message, row["next_at"], 0, False, None)
+        if added and self._posts.total_of(slug) > added:
+            self._tell_new(row, started, settings)
+        log.info("feed %s: %s", slug, message)
+        return added
 
     @staticmethod
     def _wait(every: float, failures: int, retry_after: float | None) -> float:

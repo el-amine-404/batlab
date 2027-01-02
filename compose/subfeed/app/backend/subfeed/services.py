@@ -112,10 +112,6 @@ def build(config: Config, sources: Mapping[str, Source] | None = None,
     http = http or outbound.client()
     sources = sources if sources is not None else registry(http, config.user_agent)
     settings = SettingsStore(db, config)
-    for source in sources.values():
-        # Reddit reads as the account whose private feed link is set, if one is.
-        if hasattr(source, "private"):
-            source.private = settings.reddit_private
     posts = PostStore(db)
     notifications = NotificationStore(db, TYPES)
     notifier = Notifier(notifications, http)

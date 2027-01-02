@@ -99,7 +99,6 @@ class FakeSource(Reddit):
         self.pages: list[list[Post]] = []
         self.fail: Exception | None = None
         self.refuse = False
-        self.private = lambda: None
 
     async def newest(self, target):
         if self.fail:
@@ -228,33 +227,44 @@ class Polling(Harness):
             async def where(self, url):
                 return (302, self.location) if self.location else (404, "")
         reddit = Reddit(None, "test")
-        reddit._fetch = NotThere("")
-        reddit.private = lambda: {"feed": "0123456789abcdef", "user": "Test_User"}
-        with self.assertRaises(Gone) as said:
-            asyncio.run(reddit.newest("SexyMusicVideos"))
-        self.assertIn("Show mature content for u/Test_User", said.exception.fix)
-        reddit.private = lambda: None
         reddit._fetch = NotThere("https://old.reddit.com/login/?reason=lor2&dest=x")
         with self.assertRaises(Gone) as said:
             asyncio.run(reddit.newest("SexyMusicVideos"))
         self.assertIn("only to people signed in", str(said.exception))
-        self.assertIn("the subreddit itself is fine", said.exception.fix)
+        self.assertIn("userscript", said.exception.fix)
         reddit._fetch = NotThere("")
         with self.assertRaises(Gone) as said:
             asyncio.run(reddit.newest("SexyMusicVideos"))
         self.assertIn("banned, deleted or renamed", str(said.exception))
         self.assertIn("Remove the feed", said.exception.fix)
 
-    def test_a_reddit_private_feed_link_is_kept_secret_and_read_with(self):
-        link = "https://old.reddit.com/.rss?feed=0123456789abcdef0123&user=Test_User"
-        saved = self.ctx.settings.update(SettingsPatch(reddit_feed_link=link))
-        self.assertEqual(saved.reddit_user, "Test_User")
-        self.assertNotIn("0123456789abcdef", json.dumps(saved.model_dump()))
-        self.assertEqual(self.source.private(), {"feed": "0123456789abcdef0123", "user": "Test_User"})
-        with self.assertRaises(ValueError):
-            SettingsPatch(reddit_feed_link="https://www.reddit.com/r/SexyMusicVideos/s/abc")
-        self.assertEqual(self.ctx.settings.update(SettingsPatch(reddit_feed_link="")).reddit_user, "")
-        self.assertIsNone(self.source.private())
+    def test_posts_a_browser_saw_are_kept_and_the_feed_counts_as_working(self):
+        self.make(enabled=False)
+        self.ctx.db.run("UPDATE feeds SET failures = 7, alerted = 1, alerted_at = 1")
+        client = TestClient(create_app(self.ctx))
+        self.addCleanup(client.close)
+        body = {"via": "Firefox", "posts": [
+            {"id": "a1", "title": "Song", "url": "https://www.reddit.com/r/X/comments/a1/song/", "author": "someone",
+             "posted_at": 1790000000, "link": "https://youtu.be/fLCd0tXSLZU"},
+            {"id": "b2", "title": "Talk", "url": "https://www.reddit.com/r/X/comments/b2/talk/", "posted_at": 1790000100,
+             "link": "https://www.reddit.com/r/X/comments/b2/talk/"}]}
+        self.assertEqual(client.post("/api/v1/feeds/sexymusicvideos/posts", json=body).status_code, 401)
+        reader, _ = self.ctx.accounts.create_key("reader", [], None)
+        self.assertEqual(client.post("/api/v1/feeds/sexymusicvideos/posts", json=body,
+                                     headers={"X-Api-Key": reader}).status_code, 403)
+        key, _ = self.ctx.accounts.create_key("userscript", ["feeds"], None)
+        keyed = {"X-Api-Key": key}
+        said = client.post("/api/v1/feeds/sexymusicvideos/posts", json=body, headers=keyed)
+        self.assertEqual(said.json(), {"added": 2, "seen": 2})
+        self.assertEqual(self.ids(providers=["youtube"]), ["a1"])
+        self.assertEqual(self.ids(kinds=["text"]), ["b2"])
+        feed = self.ctx.feeds.public(self.ctx.feeds.row("sexymusicvideos"), self.ctx.posts.counts())
+        self.assertEqual((feed["failures"], feed["last"]["ok"]), (0, True))
+        self.assertEqual([e.name for e in self.events], ["feed.recovered"])
+        again = client.post("/api/v1/feeds/sexymusicvideos/posts", json=body, headers=keyed)
+        self.assertEqual(again.json()["added"], 0)
+        bad = dict(body, posts=[dict(body["posts"][0], url="https://evil.example/x")])
+        self.assertEqual(client.post("/api/v1/feeds/sexymusicvideos/posts", json=bad, headers=keyed).status_code, 422)
 
     def test_new_posts_are_told_after_the_history(self):
         self.make()

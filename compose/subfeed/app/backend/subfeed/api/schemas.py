@@ -226,3 +226,8 @@ class SystemStatus(BaseModel):
     database_bytes: int
     last_round: float | None = Field(description="When the poller last went through the feeds.")
     sources: list[str]
+
+
+class Seen(BaseModel):
+    added: int = Field(description="Posts it didn't have.")
+    seen: int = Field(description="Posts sent.")
