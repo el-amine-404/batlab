@@ -131,7 +131,8 @@ class FeedStore:
             changes["enabled"] = int(changes["enabled"])
         if moved:
             # Another community: what the old one posted isn't this feed's.
-            changes.update(backfilled=0, failures=0, alerted=0, last_at=None, last_ok=None, last_message=None)
+            changes.update(backfilled=0, failures=0, alerted=0, alerted_at=None, ok_at=None, last_at=None, last_ok=None,
+                           last_message=None)
             self._db.run("DELETE FROM posts WHERE feed = ?", (slug,))
         changes.update(next_at=0, changed_at=time.time())
         assignments = ", ".join(f"{column} = ?" for column in changes)
@@ -168,10 +169,12 @@ class FeedStore:
         """Its posts changed."""
         self._db.run("UPDATE feeds SET changed_at = ? WHERE slug = ?", (time.time(), slug))
 
-    def record(self, slug: str, ok: bool, message: str, next_at: float, failures: int, alerted: bool) -> None:
+    def record(self, slug: str, ok: bool, message: str, next_at: float, failures: int, alerted: bool,
+               alerted_at: float | None = None) -> None:
+        now = time.time()
         self._db.run("UPDATE feeds SET last_at = ?, last_ok = ?, last_message = ?, next_at = ?, failures = ?, "
-                     "alerted = ? WHERE slug = ?",
-                     (time.time(), int(ok), message[:500], next_at, failures, int(alerted), slug))
+                     "alerted = ?, alerted_at = ?, ok_at = CASE WHEN ? THEN ? ELSE ok_at END WHERE slug = ?",
+                     (now, int(ok), message[:500], next_at, failures, int(alerted), alerted_at, int(ok), now, slug))
 
     def _source(self, key: str) -> Source:
         source = self._sources.get(key)

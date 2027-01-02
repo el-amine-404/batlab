@@ -21,7 +21,7 @@ const NUMBERS: { key: Numeric; label: string; help: string; min: number; max: nu
   { key: "keep_days", label: "Keep posts for (days)", min: 0, max: 3650,
     help: "Older posts are forgotten, and leave the feeds. 0 keeps them all." },
   { key: "failing_after", label: "A feed fails after (reads in a row)", min: 1, max: 50,
-    help: "Then it is said to be failing (the notification), once, until it works again." },
+    help: "Then it is said to be failing (the notification), and again every 3 days until it works again." },
 ];
 
 export default function GeneralPage() {

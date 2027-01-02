@@ -5,8 +5,9 @@ its history when the source refuses (Reddit's limits; PullPush stands in). A
 new feed first takes backfill_posts of its history. A read that fails waits
 longer before the next one (doubling, up to MAX_BACKOFF, never sooner than
 the source asked), and after failing_after failures in a row the feed is
-said to be failing (feed.failing), once, until a read works again
-(feed.recovered). Posts older than keep_days are forgotten.
+said to be failing (feed.failing), then reminded every REMIND_DAYS while it
+still fails (since when, its last new post, what to do), until a read works
+again (feed.recovered). Posts older than keep_days are forgotten.
 
 It never stops: one feed failing, or a round, is logged and the next goes
 on."""
@@ -23,12 +24,15 @@ from .feeds import FeedStore
 from .posts import PostStore
 from .settings import Settings
 from .sources import Refused, Source, SourceError
+from .sources.base import Gone
 
 log = logging.getLogger("subfeed.poller")
 
 TICK = 30
 MAX_BACKOFF = 6 * 3600
 FORGET_EVERY = 3600
+# A feed still failing is told again this often (a first alert is easy to miss).
+REMIND_DAYS = 3
 # What a posts.new event lists at most.
 NEW_POSTS_SHOWN = 10
 
@@ -98,7 +102,7 @@ class Poller:
                 notes.append(f"{source.label} refused ({exc}); {added} new from {source.archive_label}")
         except SourceError as exc:
             ok = False
-            notes.append(f"Failed: {exc}.")
+            notes.append(f"Failed: {exc}." + (f" {exc.fix}" if isinstance(exc, Gone) else ""))
             log.warning("feed %s: %s", slug, exc)
         except Exception as exc:
             ok = False
@@ -107,9 +111,10 @@ class Poller:
         if added:
             self._feeds.touched(slug)
         failures = 0 if ok else row["failures"] + 1
-        alerted = self._tell(row, ok, failures, settings, "; ".join(notes))
+        alerted_at = self._tell(row, ok, failures, settings, "; ".join(notes))
         self._feeds.record(slug, ok, "; ".join(notes), started + self._wait(row["poll_minutes"] * 60, failures,
-                                                                            retry), failures, alerted)
+                                                                            retry), failures, alerted_at is not None,
+                           alerted_at)
         if added and row["backfilled"]:
             self._tell_new(row, started, settings)
         log.info("feed %s: %s", slug, "; ".join(notes))
@@ -146,22 +151,30 @@ class Poller:
     def _feed_url(self, slug: str, settings: Settings) -> str | None:
         return f"{settings.public_url}/feeds/{slug}" if settings.public_url else None
 
-    def _tell(self, row, ok: bool, failures: int, settings: Settings, message: str) -> bool:
-        """feed.failing once a feed has failed failing_after times in a row,
-        feed.recovered on its next good read; whether it has been told."""
-        slug, title = row["slug"], row["title"]
+    def _tell(self, row, ok: bool, failures: int, settings: Settings, message: str) -> float | None:
+        """feed.failing once a feed has failed failing_after times in a row, again every REMIND_DAYS while it
+        still fails, feed.recovered on its next good read; when it was last told (None: not failing)."""
+        slug, title, now = row["slug"], row["title"], time.time()
+        told = row["alerted_at"] if row["alerted_at"] is not None else (0.0 if row["alerted"] else None)
         if ok:
             if row["alerted"]:
                 self._emit(Event("feed.recovered", f"{title} works again", (message,),
                                  self._feed_url(slug, settings), {"feed": slug}))
-            return False
-        if row["alerted"] or failures < settings.failing_after:
-            return bool(row["alerted"])
-        self._emit(Event("feed.failing", f"{title} fails",
-                         (f"{failures} reads in a row failed. The last: {message}",
-                          "subfeed keeps trying, less often, and says when it works again."),
-                         self._feed_url(slug, settings), {"feed": slug, "failures": failures}))
-        return True
+            return None
+        if failures < settings.failing_after and not row["alerted"]:
+            return None
+        if told is not None and now - told < REMIND_DAYS * 86400:
+            return told
+        day = lambda at: time.strftime("%-d %b %Y", time.localtime(at))  # noqa: E731
+        last_post = self._posts.last_posted(slug)
+        since = f"Failing since {day(row['ok_at'])}" if row["ok_at"] else "Failing"
+        lines = [f"{since}: {failures} reads in a row. The last: {message}"]
+        lines.append(f"Its last new post: {day(last_post)}." if last_post else "It has no post yet.")
+        lines.append("subfeed keeps trying, less often, and says when it works again; "
+                     f"until then it reminds every {REMIND_DAYS} days.")
+        self._emit(Event("feed.failing", f"{title} still fails" if told is not None else f"{title} fails", tuple(lines),
+                         self._feed_url(slug, settings), {"feed": slug, "failures": failures, "reminder": told is not None}))
+        return now
 
     def _tell_new(self, row, since: float, settings: Settings) -> None:
         found = self._posts.newest(row["slug"], since)

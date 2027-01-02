@@ -24,6 +24,7 @@ from subfeed.posts import PostQuery  # noqa: E402
 from subfeed.services import build  # noqa: E402
 from subfeed.settings import SettingsPatch  # noqa: E402
 from subfeed.sources import BadAnswer, Refused, Unreachable  # noqa: E402
+from subfeed.sources.base import Gone  # noqa: E402
 from subfeed.sources.reddit import Reddit, parse_atom, parse_pullpush  # noqa: E402
 
 ATOM = """<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">
@@ -194,6 +195,39 @@ class Polling(Harness):
         self.source.fail = None
         feed = self.poll()
         self.assertEqual((feed["failures"], [e.name for e in self.events]), (0, ["feed.failing", "feed.recovered"]))
+
+    def test_a_feed_still_failing_is_reminded_every_few_days_with_since_when_and_its_last_post(self):
+        self.make()
+        self.source.newest_posts = [post("a", 1790000000)]
+        self.poll()
+        self.source.fail = Gone("Reddit says r/SexyMusicVideos isn't there (404): banned, deleted or renamed",
+                                "Remove the feed, or change it to another subreddit.")
+        for _ in range(5):
+            feed = self.poll()
+        self.assertEqual([e.subject for e in self.events], ["r/SexyMusicVideos fails"])
+        self.assertIn("Remove the feed, or change it to another subreddit.", feed["last"]["message"])
+        first = "\n".join(self.events[0].lines)
+        self.assertIn("Failing since", first)
+        self.assertIn("Its last new post: ", first)
+        # Three days on, still failing: told again, once.
+        self.ctx.db.run("UPDATE feeds SET alerted_at = alerted_at - 3 * 86400 - 1")
+        self.poll()
+        self.poll()
+        self.assertEqual([e.subject for e in self.events], ["r/SexyMusicVideos fails", "r/SexyMusicVideos still fails"])
+        self.source.fail = None
+        self.poll()
+        self.assertEqual(self.events[-1].name, "feed.recovered")
+
+    def test_reddit_saying_404_is_a_subreddit_gone_with_what_to_do(self):
+        class NotThere:
+            async def get(self, url, params=None):
+                raise BadAnswer("www.reddit.com answered 404")
+        reddit = Reddit(None, "test")
+        reddit._fetch = NotThere()
+        with self.assertRaises(Gone) as said:
+            asyncio.run(reddit.newest("SexyMusicVideos"))
+        self.assertIn("banned, deleted or renamed", str(said.exception))
+        self.assertIn("Remove the feed", said.exception.fix)
 
     def test_new_posts_are_told_after_the_history(self):
         self.make()

@@ -128,6 +128,11 @@ class PostStore:
     def total(self) -> int:
         return self._db.one("SELECT COUNT(*) AS n FROM posts")["n"]
 
+    def last_posted(self, feed: str) -> float | None:
+        """When the newest post this feed has was posted."""
+        row = self._db.one("SELECT MAX(posted_at) AS at FROM posts WHERE feed = ?", (feed,))
+        return row["at"] if row else None
+
     def forget(self, before: float) -> list[str]:
         """Drops posts posted before then; the feeds that lost some."""
         feeds = [r["feed"] for r in self._db.all("SELECT DISTINCT feed FROM posts WHERE posted_at < ?", (before,))]

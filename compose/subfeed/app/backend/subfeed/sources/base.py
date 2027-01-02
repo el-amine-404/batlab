@@ -30,6 +30,15 @@ class BadAnswer(SourceError):
     """An answer that isn't what the source gives: changed, or not it."""
 
 
+class Gone(BadAnswer):
+    """What the feed reads isn't there any more (a community banned, deleted, renamed): it won't come back by
+    itself. fix: what to do, as a sentence."""
+
+    def __init__(self, message: str, fix: str):
+        super().__init__(message)
+        self.fix = fix
+
+
 class Source(ABC):
     key: ClassVar[str]
     label: ClassVar[str]

@@ -73,6 +73,9 @@ COLUMNS = (
     ("feeds", "failures", "INTEGER NOT NULL DEFAULT 0"),
     ("feeds", "alerted", "INTEGER NOT NULL DEFAULT 0"),
     ("feeds", "changed_at", "REAL NOT NULL DEFAULT 0"),
+    # The last read that worked, and when a failing feed was last told (to remind).
+    ("feeds", "ok_at", "REAL"),
+    ("feeds", "alerted_at", "REAL"),
 )
 
 

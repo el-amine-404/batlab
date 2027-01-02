@@ -19,7 +19,7 @@ import httpx
 
 from ..domain import Post
 from ..links import videos_in
-from .base import BadAnswer, Source
+from .base import BadAnswer, Gone, Source
 from .fetch import Fetcher
 
 SPACING = 10.0
@@ -98,7 +98,14 @@ class Reddit(Source):
         return f"r/{target}"
 
     async def newest(self, target: str) -> list[Post]:
-        response = await self._fetch.get(f"https://www.reddit.com/r/{target}/new/.rss", {"limit": 100})
+        try:
+            response = await self._fetch.get(f"https://www.reddit.com/r/{target}/new/.rss", {"limit": 100})
+        except BadAnswer as exc:
+            # A subreddit banned, deleted or renamed: Reddit answers 404, and will every time.
+            if str(exc).endswith("answered 404"):
+                raise Gone(f"Reddit says r/{target} isn't there (404): banned, deleted or renamed",
+                           "Remove the feed, or change it to another subreddit.") from exc
+            raise
         return parse_atom(response.text)
 
     async def history(self, target: str, before: float | None = None) -> list[Post]:
